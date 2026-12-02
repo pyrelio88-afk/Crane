@@ -1,0 +1,93 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.10.1-qa] — 2026-12-02
+
+**独立 QA 加固（安全、上游正确性、账本、UI）。** 每项均附回归测试，test:core 0 失败。
+
+- **安全**：Bot Key 与 Bot 代理密码登记脱敏；proxy-bridge 不再回传明文代理密码；git 调用禁用 core.fsmonitor 且拒写 `.git` 文件；插件 worker 启用 Node 权限模型；worktrees API 的 cwd 限定在已登记仓库；MCP 描述扫描识别 Crane 密钥路径。
+- **上游**：无结束标记即断开的流判为截断；网关已出字后不再切号重发；GLM 1302–1305 映为 429；event-stream 头但 JSON 错误体正确报错；网关候选循环纳入 BC-15；`choices: []` 不再记成功；整次回复时长上限可配置（`replyTimeoutMs` / `botApiReplyTimeoutMs`，默认 600 s）。
+- **账本**：新增 `outcome: "accepted"`（上游已受理后失败）；网关行记录 `servedModel`；追加前修补残缺行尾；Bot 崩溃后对已出字请求判为 `uncertain`，不再重试重复计费。
+- **界面**：历史思考时长正确显示；Bot 达到输出上限保留正文并提示「继续」；安全审计显示可读文案；额度页去掉重复操作。
+- **Code 收工门禁**：只改非代码文件时不再强制跑测试。
+
+## [0.10.1] — 2026-11-26
+
+**R17.7：质感、溢出、Bot 形象与原生页面隔离。** 共十轮迭代，详见 `docs/R17.7.md`。
+
+- **终端关闭后可以再次打开**：已退出的 shell 不会再被重新挂上。新建终端总是用新的 ID；已退出的终端以「终端 N · 已退出」保留，可以查看或丢弃。终端编号固定不变，状态条显示工作目录。
+- **网页 Bot 网络方式**：可选跟随系统代理（默认）、直连、专用代理；专用代理不可用时停止加载，不会改走其他网络。绑定平台账号的 Bot 跟随该账号的网络方式，在 Bot 算力舱中修改。
+- **应用内登录与权限提示**：OAuth / SSO 在同一分区的应用内子窗口完成；身份提供方拒绝内嵌登录时，提供恢复卡片。麦克风、摄像头、通知改为按 Bot 询问：允许一次、始终允许（此 Bot）或拒绝，可撤销。
+- 平台账号分区改为单射编码（`a.b` 与 `a_b` 不再相同）。旧分区只被一个账号使用时原样保留；发生冲突的账号迁到新分区，需要重新登录一次。
+- 全应用溢出治理：宽度 280–1280、缩放 1 与 1.5、亮暗主题、Code 与 Bot 两种模式下都没有横向溢出，也没有逐字竖排。「添加 Bot」在 1280×800 下，任何承载主机都不需要滚动。
+- Bot 形象：13 种造型在所有动画阶段，眼睛都留在安全区内；选中态改为细描边、光晕加角标；自定义 hex 颜色可以保存。
+- 质感：分层材质、纸纹与玻璃效果；统一的按钮体系（命中区不小于 32px）；统一的图标家族，每个动作只用一个图标。重新设计了新建房间、添加 Bot、命令面板、多模型评测、新建线程、算力舱的空状态 / 加载 / 失败状态。
+- 无障碍：Esc 关闭后焦点回到触发按钮；窄窗口的 Bot 详情抽屉会接管焦点，关闭后焦点回到「Bot 详情」；焦点可见；尊重「减少动态效果」设置。
+- 维护：`src/bot-accounts.ts`、`ui/src/components/BotPoolModal.tsx`、`ui/src/lib/bot-pool.ts` 的换行符由 CRLF 统一为 LF，只改变空白。版本号统一为 0.10.1（根包、桌面端、Android、Windows 启动器，以及对外如实上报的 `Crane/0.10.1` UA）。
+
+## [Unreleased] — R17.6 界面：按参考应用重建左右栏（2026-11-25）
+
+### Bot 模式（参考 BotArk）
+- 左栏：圆形头部按钮（收起 / 搜索 / 新建）、置顶 Bot 大磁贴、自定义分组（可折叠、计数、最后一条消息预览）、群聊（成员头像簇 + 最后一行）、底栏「设置与账号」。
+- 中栏：会话下拉 + Bot 胶囊 + 操作按钮；第二行「原生页面 ⇄ 对话视图」切换，按 Bot 记忆。
+- 右栏：按平台变化的分段标签；概览为可折叠分区（账号、协作调度、套餐与额度、审批、会话与控制、智能建议等），演示数据明确标注「演示数据」；房间检查器含成员与调度模式。
+- 新的动态头像 `CraneBotAvatar`：Crane 自有 SVG + CSS/rAF，随机眨眼、呼吸、指针跟随、思考状态、在线状态点，减少动态效果时为静帧；不同 Bot 不同形状与颜色。R17 表情状态机未改动。
+
+### Code 模式（参考 Claude Code 桌面版与 T3 Code）
+- 左栏：按项目分组、状态 / 环境筛选（持久保存，筛选胶囊可一键清除）、分支胶囊、草稿标记、归档与「已归档」列表。
+- 右栏：「会话」详情卡片（环境、上下文用量、改动、计划、任务、子代理、连接器，可拖动排序）+ 浏览器式可关闭工具标签（Diff / 终端 / 计划等，右键菜单、「+」打开工具）；顶栏分支 / 环境工具条与 Git 操作。
+
+### 应用图标
+- 应用图标换为 C5（白色圆角底 + 黑色鹤，自带圆角底板）。`scripts/make-icons.mjs` 与 `desktop/electron/prepare-icons.mjs` 不再额外加印章与圆角，避免二次圆角；可遮罩图标与 apple-touch-icon 为底板色 #FBFBFE 实底、鹤在安全区内。配对页的品牌图不再加边框与圆角。
+
+### 测试
+- 新增 `ui/src/__tests__/r17-6-panes.test.tsx`（21 项）；`test/desktop-icons.test.ts` 的图标断言改为 C5 的特征（透明外角、浅色底板、黑色墨迹、朱红鹤顶）。
+
+## [Unreleased] — R17.5 界面：左右侧栏与两种模式的质感（2026-11-25）
+
+### 左右侧栏（两种模式共用的机制）
+- 左右侧栏可分别收起 / 展开：顶栏按钮带 `aria-expanded` 与 `aria-controls`；快捷键 Ctrl/⌘+B（左），Ctrl/⌘+Alt+B 或 Ctrl/⌘+I（右）。快捷键集中在 `ui/src/lib/pane-shortcuts.ts`，富文本编辑器里 Ctrl+B 仍是加粗。
+- 拖动调宽：Code 左 220–440 / 右 300–680，Bot 左 240–420 / 右 300–600；双击把手恢复默认（Code 280 / 380，Bot 300 / 340），键盘 ←/→、Home/End、Esc 取消拖动，宽度与开合状态按模式分别保存在 `crane_layout_v1`。
+- 桌面收起为平滑滑出（内容宽度不变、不重排），减少动态效果时立即切换。
+- 断点统一：≤1100px 右栏变为浮层抽屉，≤760px 左右都变为带遮罩的抽屉，Esc 关闭、焦点进入抽屉并在关闭后回到触发按钮（沿用 `use-drawer-layer`）。
+- 右栏标签行不再截断：横向滚动，不省略文字。
+
+### 两种模式各自的设计
+- **Code 模式**（参考 Claude Code 桌面版与 T3 Code）：三栏贴边、细线分隔；左栏为按项目分组的紧凑线程树（项目色块字标、28px 行、运行中脉冲点、「运行中 / 待审批 / 失败」胶囊、顶部运行 / 待处理计数）；右栏为「改动 · PR 与工单 · 终端」下划线标签、等宽文件列表与状态字母；线程标题栏改为贴边的实底栏。收起左栏即完全隐藏。
+- **Bot 模式**（参考 BotArk）：暖纸色底，对话舞台与详情面板为浮起的圆角卡片；左栏置顶 Bot 为大头像磁贴，房间显示成员头像簇；收起左栏后保留 72px 头像栏；右栏以 Bot 头像、名字、在线状态开头，下接分段控件与分区卡片，新增「关于」卡片。
+- 朱红（鹤顶红）只作为很小的选中标记出现；深色模式两套独立配色，正文与辅助文字对比度均 ≥ 4.5:1。
+
+### 测试
+- 新增 `ui/src/__tests__/r17-5-sidebars.test.tsx`（13 项）：快捷键映射、按模式保存开合与宽度、断点一致、顶栏 ARIA、双击复位、Code 状态胶囊、Bot 头像栏、房间头像簇、Bot 详情头部与不截断的标签行。
+
+### 未改动
+- R17 Bot 表情形状与眼睛逻辑（`botFaceMark.ts`、`BotMotionAvatar.tsx`）、Core 运行时行为、应用图标。
+
+## [0.10.0] — 2026-11-18
+
+**Crane v0.10.0 正式版** —— 本地优先的个人多角色 Agent 运行时与原生客户端套件。
+
+### 核心运行时与角色体系
+- **角色即独立运行时**：每个角色拥有独立的人格（`persona`）、关键词触发世界书（`worldbook`）、长期记忆（`MEMORY.md`）、专属/共享号池绑定、工具白名单、声明式本地脚本工具（`scriptTools`）、细粒度权限规则（`deny` 优先）、独立文件系统工作区与影子 Git 快照库。
+- **单链防环角色继承（`extends`）**：支持最多 5 层父子角色配置继承与字段级增量覆盖，严格隔离派生角色的 `id`、记忆与工作区目录；角色编辑器内置离线人格与工具边界自检台（`POST /api/roles/:id/eval`），支持导入 SillyTavern v2/v3 角色卡。
+- **崩溃安全的事件溯源会话日志（`SessionLog`）**：每一步实时追加落盘并单调递增事件 ID，支持断线按 `Last-Event-ID` / `?since=` 续传回放、崩溃重启后待批请求重问、任意事件节点会话分叉（`POST .../fork`，含压缩边界 ID 自动重映射）、运行中插话与排队（`steer` / `queue`）、切换模型留痕（`model_switched`）及空回复单次重试（`retryEmptyOnce`）。
+- **Plan / Ask / Act 三态模式、双模型与自动压缩**：支持只读调查后提交计划卡片（`exit_plan`）、置顶待办清单（`todo`）、按可用账号最小上下文窗口触发自动压缩并从磁盘重建上下文、超长工具输出头尾保留与分段读取（`read_output`），以及 `model` / `fastModel` 双模型分工。
+- **跨角色任务委派与鹤群（Rooms）**：受 `delegates` 白名单、最大深度 4 层与总预算 8 子任务保护的隔离会话委派（`task`），以及支持 `@角色` 点名轮流发言的多角色群聊。
+- **技能（`SKILL.md`）、零依赖 MCP 与外部官方 CLI Runtime**：兼容 Agent Skills 规范（按需加载、SHA-256 变更追踪、`allowed-tools` 仅收窄权限）；内置零依赖双代际 MCP 客户端（`2026-07-28` 无状态与 `2025-11-25` 握手协议，含描述哈希固定 `mcp-pins`）；支持以 T3 Code 式外部 Runtime 驱动本机 Claude Code、Codex、Gemini CLI、Copilot、Qoder、Kimi、Cursor 等官方 CLI 并接入统一审批门禁。
+
+### 原生桌面、Android 客户端与免中继手机遥控
+- **原生桌面交付**：提供跨平台 Electron 桌面端（Windows NSIS 安装包 `Crane-Desktop-0.10.0-win-x64.exe` 与免安装版，另配置 macOS DMG/ZIP 与 Linux AppImage/deb 目标；内嵌 Core 进程、托盘状态与菜单）及零依赖 C# 5 编译的 Windows 便携启动器（`dist/Crane/Crane.exe`）。
+- **原生 Android 客户端（API 29+）**：Java 原生工程，采用 Android Keystore AES-GCM 加密保存服务器与设备令牌，支持 `crane://pair` 深链、多地址自动回退与 `&cert256=` 自签 TLS 证书叶子指纹钉扎。
+- **多链路发现与双向实时同步**：支持家庭 Wi-Fi 局域网、Tailscale / WireGuard CGNAT（`100.64.0.0/10`）与自有域名 HTTPS 反向代理（`--api-only --public-url`）；2 分钟一次性配对码与来源限速；通过 `/api/events` SSE 在桌面与手机间实时同步对话、模式、待办、四级权限审批与视频审片。
+
+### 活水号池与多网关路由引擎
+- **内置预设与官方登录**：内置 DeepSeek、Kimi（含 Kimi Code）、MiniMax M Plan、Xiaomi MiMo Token Plan、GLM / Z.ai、Qwen DashScope、OpenRouter、SiliconFlow、Gemini、OpenAI、Anthropic、Ollama、LM Studio、`hark2api`（`18611`）、`muse-local`（`18612`）、`new-api` 预设；原生实现官方公开的 Sign in with ChatGPT（PKCE + JWKS 验签 + `/v1/responses`）。
+- **10 种路由策略与错峰费率**：支持 `rotate`、`order`、`weight`、`cheap`、`expiring`、`usage`、`fast`（实测首字延迟）、`drain`、`smart`、`pace` 调度模式，支持跨午夜 `rateWindows` 时段倍率（同步计入成本账本）、`group/<id>` 路由组与可解释路由时间线。
+- **代理隔离、模型映射与 Magpie 用量无损同步**：支持 BotHub 式 1:1 固定代理池绑定（凭据密存、视图打码）、多分隔符批量导 Key、New API 通配 `modelMap` + `autoDisableAfter` 连续失败自动熔断、`magpie://` URI 导入、CC Switch 隔离 CLI 环境片段生成，以及 `~/.magpie/usage.jsonl` + CSV 历史账本无损去重同步。
+
+### 垂直角色工具链：视频工作室、科研溯源与安全守卫
+- **InkoAI 12 工具 AI 视频工作室**：`video-director` 角色卡刻意留空（`card-placeholder`），引擎注入端到端工作流；支持一句话策划与全自动管线（`video_plan` / `video_autopilot`）、Wan 异步生图生视频、多镜头非线性时间线装配（`video_edit`：剪裁、转场、SRT/WebVTT 字幕、人声+BGM 闪避混音）、EBU R128 `-16 LUFS` 响度均衡与 MP4 `+faststart` 优化（`video_optimize`，含零依赖纯 TS 媒体回退引擎）、RFC 9110 Range 流媒体审看（`video_review`）及五件套导出（`video_export`）。
+- **学者引文账本与五元组归档**：支持网页/本地文本逐字引文 SHA-256 登记与复核（`evidence_add` / `evidence_list` / `evidence_check`）、本地 Zotero 回环检索与 `.bib`/`.csl.json` 解析（`zotero_search`），以及 Claude Science 式五元组可复现归档导出（`provenance_export`）。
+- **守卫只读排查与可恢复隔离区**：提供脱敏密钥与依赖锁文件清点（`workspace_scan`，显式维持 `CVE=not_checked` 诚实边界）、经 `exec` 审批的 Windows 安全体检（`system_health`），以及经 `write` 审批的开发残余可恢复隔离与 SHA-256 校验还原工具（`workspace_quarantine`）。
+- **纵深安全基线**：子进程环境变量白名单清洗、逐跳 DNS 校验防 SSRF 与 DNS Rebinding、`lstat` 全祖先链防符号链接/Junction 逃逸、影子 Git 检查点无损回滚、全链路日志密钥脱敏及哈希链防篡改审计日志（`AuditLog`）。

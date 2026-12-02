@@ -1,0 +1,42 @@
+{
+  "name": "crane",
+  "version": "0.10.1",
+  "description": "Crane — local-first personal agent platform. Every role is an independent agent with its own persona, memory, account pool, tools and runtime.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "crane": "./bin/crane.js"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types --no-warnings src/cli.ts serve",
+    "dev:core": "node --experimental-strip-types --no-warnings src/cli.ts serve",
+    "dev:ui": "npm --prefix ui run dev",
+    "build:ui": "npm --prefix ui run build",
+    "chat": "node --experimental-strip-types --no-warnings src/cli.ts chat",
+    "test:core": "node scripts/test-core.mjs --test",
+    "test:ui": "npm --prefix ui run test",
+    "test": "npm run test:core && npm run test:ui",
+    "audit": "node --experimental-strip-types --no-warnings scripts/objective-audit.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint -c scripts/eslint.config.mjs --max-warnings 0 src scripts test bin desktop && npm run arch",
+    "arch": "node scripts/arch-metrics.mjs --check",
+    "arch:update": "node scripts/arch-metrics.mjs --update-baseline",
+    "review": "node --experimental-strip-types --no-warnings scripts/review.ts",
+    "test:frozen": "node --experimental-strip-types --no-warnings scripts/frozen/run.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.5",
+    "dependency-cruiser": "18.9.0",
+    "eslint": "^9.39.5",
+    "globals": "^17.14.0",
+    "knip": "5.88.1",
+    "madge": "8.0.0",
+    "playwright": "1.49.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.73.0"
+  }
+}

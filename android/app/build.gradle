@@ -1,0 +1,21 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ai.crane.android'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'ai.crane.android'
+        minSdk 29
+        targetSdk 34
+        versionCode 11
+        versionName '0.10.1'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

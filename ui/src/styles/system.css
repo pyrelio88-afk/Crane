@@ -1,0 +1,296 @@
+/* ==========================================================================
+   RB1 · Crane neutral design system — component rules. Spec: ops/design/REBUILD-SPEC.md §2–§3.
+   Loaded LAST (main.tsx). The `--cr-*` tokens and the re-point of legacy names
+   (--bg/--surface/--panel/--fg*, --line*, --shadow-*, --material-*, --r5-*, --r7-*, --r8-*, --bl/bc/bi-*, --code-*)
+   are defined in tokens.css (R1-07). Rules here use `:not(#\#)` (id-level specificity that matches
+   nothing extra) to beat the per-mode/per-theme selectors in modes/r176/r177 without !important.
+   Rules: no gradients, no glows, no textures, no multi-layer shadows, no warm tints.
+   Overlays (menus, popovers, dialogs) = 1px neutral border, no shadow — everywhere.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Geist";
+  src: url("../assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../assets/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap;
+}
+
+/* Tokens (--cr-* values, font tiers, and the legacy-name re-point) live in tokens.css since R1-07. */
+
+/* ------------------------------------------------------------------ ground: flat, no texture */
+:root:not(#\#) body,
+:root:not(#\#) #root { background: var(--cr-canvas); background-image: none; font-family: var(--font-ui); }
+:root:not(#\#) #root::before, :root:not(#\#) #root::after { background-image: none !important; opacity: 0 !important; }
+:root:not(#\#) .crane-native-feedback { background-image: none; }
+:root:not(#\#) [data-mode-stage] .crane-main { background: var(--cr-canvas); background-image: none; box-shadow: none; }
+:root:not(#\#) [data-mode-stage] .crane-workbench { background: var(--cr-raised); background-image: none; box-shadow: none; }
+:root:not(#\#) [data-mode-stage] .crane-navigation { background: var(--cr-side); box-shadow: none; }
+:root:not(#\#) .crane-topbar {
+  background: var(--cr-side); border-bottom: 1px solid transparent; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+code, kbd, pre, samp, .font-mono { font-family: var(--cr-font-mono); }
+
+/* ------------------------------------------------------------------ weights: titles 600 ink-1, body 400 */
+:root:not(#\#) h1, :root:not(#\#) h2, :root:not(#\#) h3, :root:not(#\#) dialog h2 { font-weight: var(--cr-w-title); color: var(--cr-ink-1); }
+:root:not(#\#) h1 { letter-spacing: -0.01em; }
+:root:not(#\#) body { font-weight: var(--cr-w-body); }
+
+/* ------------------------------------------------------------------ overlays: one 1px neutral border, no shadow, no blur */
+:root:not(#\#) dialog[open],
+:root:not(#\#) .crane-pop-menu, :root:not(#\#) .crane-sr-popover, :root:not(#\#) .crane-bot-menu, :root:not(#\#) .crane-bc-menu, :root:not(#\#) .crane-composer-popover,
+:root:not(#\#) .crane-select::picker(select) {
+  background: var(--cr-overlay) !important;
+  border: 1px solid var(--cr-edge) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  border-radius: var(--radius-lg);
+}
+:root:not(#\#) dialog::backdrop { background-color: var(--cr-scrim); -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* composer: a large container, hairline only */
+:root:not(#\#) .crane-composer-card, :root:not(#\#) .crane-bot-capsule-composer {
+  background: var(--cr-raised) !important;
+  border: 1px solid var(--cr-edge) !important;
+  box-shadow: none !important;
+  border-radius: var(--radius-lg) !important;
+}
+:root:not(#\#) .crane-composer-card:focus-within, :root:not(#\#) .crane-bot-capsule-composer:focus-within {
+  border-color: color-mix(in oklab, var(--cr-ink-1) 28%, transparent) !important;
+  box-shadow: none !important;
+}
+
+/* ------------------------------------------------------------------ app-shell spacing (8 × 1.5 grid) */
+
+/* ------------------------------------------------------------------ browser surfaces */
+::selection { background: var(--cr-accent-soft); color: inherit; }
+:root { caret-color: var(--cr-accent); }
+input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--cr-scrollbar); border-radius: var(--radius-full); border: 3px solid transparent; background-clip: padding-box; }
+
+/* ------------------------------------------------------------------ RB1 surface fixes seen in the real render */
+/* Code thread header: opaque canvas, no see-through text behind it */
+:root:not(#\#) [data-mode-stage] .crane-thread-toolbar {
+  background: var(--cr-canvas) !important; box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+/* Bot avatar: no box around the hero avatar; pinned tiles are flat (no outline card) */
+:root:not(#\#) .crane-bot-hero-btn, :root:not(#\#) .crane-bot-hero-btn:hover:not(:disabled) { border-color: transparent; background: transparent; }
+:root:not(#\#) .crane-bot-tile { border-color: transparent; background: transparent; box-shadow: none; }
+:root:not(#\#) .crane-bot-tile:hover { background: var(--cr-hover); border-color: transparent; box-shadow: none; }
+:root:not(#\#) .crane-bot-tile[data-active="true"] { background: var(--cr-fill); border-color: transparent; box-shadow: none; }
+/* project monogram: neutral tile (saturated content-colour tiles failed 4.5:1 and broke the neutral palette; RB3 swaps them for dots) */
+:root:not(#\#) .crane-project-mono { background: var(--cr-fill-2) !important; color: var(--cr-ink-1) !important; box-shadow: none !important; }
+
+/* ------------------------------------------------------------------ app-shell spacing on the 8 × 1.5 grid (12 / 18 / 24) */
+:root:not(#\#) .crane-topbar { padding-inline: var(--cr-sp-3); }
+:root:not(#\#) [data-mode-stage] .crane-navigation { padding-inline: var(--cr-sp-2); }
+:root:not(#\#) :is([data-mode-stage], .crane-shell-slot) .crane-thread-row { padding-inline: var(--cr-sp-2); border-radius: var(--radius-sm); }
+:root:not(#\#) .crane-bot-hero-inner, :root:not(#\#) .crane-bot-hero-btn:hover:not(:disabled) .crane-bot-hero-inner { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+
+/* ------------------------------------------------------------------ RB1b: contrast + de-decoration (composited ≥4.5:1 in light) */
+:root:not(#\#) .crane-project-mono { text-shadow: none !important; }
+:root:not(#\#) .crane-bl-count { opacity: 1; color: var(--cr-ink-2); }
+/* tool status: neutral label, the state colour lives only in the dot */
+
+/* ------------------------------------------------------------------ RB1b: real 1.5× whitespace (beats the unlayered workspace.css / r176 / r177 rules that pinned the old values) */
+:root:not(#\#) .crane-topbar { padding-inline: var(--cr-sp-4); }                               /* 16 → 24 */
+:root:not(#\#) :is([data-mode-stage="code"], .crane-shell-slot) .crane-thread-row { height: 38px; }                      /* 32 → 38 (≈1.2×; 48 would push rows off the 800px sidebar) */
+:root:not(#\#) :is([data-mode-stage], .crane-shell-slot) .crane-thread-row { padding-inline: var(--cr-sp-2); }
+:root:not(#\#) .crane-project-head { margin-top: 6px; }
+:root:not(#\#) .crane-bl-head { padding: 9px 15px 6px 18px; }                                    /* 6/10/4/12 → ×1.5 */
+:root:not(#\#) .crane-bl-row-main { min-height: 60px; padding: 12px 15px 12px 12px; gap: 12px; }   /* 8/10/8/8 → ×1.5 */
+/* composers: Code card 14/16/12 → 18/24, Bot capsule 6/6/6/8 → 9/9/9/12, dock 12/20 → 18/24 */
+:root:not(#\#) .crane-composer-card { padding: var(--cr-sp-3) var(--cr-sp-4) !important; }
+:root:not(#\#) [data-mode-stage="bot"] .crane-bot-capsule-composer { padding: 9px 9px 9px 12px; }
+:root:not(#\#) .crane-composer-dock { padding-top: var(--cr-sp-3); padding-bottom: var(--cr-sp-4); }
+/* transcript: turn gap 20 → 30 (Code + Bot logs), paragraph spacing .55em → .8em */
+:root:not(#\#) .crane-transcript > :not([hidden]) ~ :not([hidden]),
+:root:not(#\#) .crane-stream-log > div > :not([hidden]) ~ :not([hidden]) { margin-top: 30px; }
+:root:not(#\#) .prose-crane p, :root:not(#\#) .prose-crane ul, :root:not(#\#) .prose-crane ol { margin-block: 0.8em; }
+/* dialogs: head + body 24 */
+:root:not(#\#) dialog [data-dialog-body] { padding: var(--cr-sp-4); }
+:root:not(#\#) dialog :has(+ [data-dialog-body]) { padding: var(--cr-sp-4) var(--cr-sp-4) var(--cr-sp-2); }
+
+/* ------------------------------------------------------------------ RB2: one shell, one topbar, one column */
+:root:not(#\#) .crane-topbar { flex: 0 0 48px; height: 48px; min-height: 48px; }
+.crane-topbar-title {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  max-width: min(46vw, 520px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--cr-fs-3); font-weight: var(--cr-w-title, 600); color: var(--cr-ink-1); pointer-events: none;
+}
+@media (max-width: 560px) { .crane-topbar-title { display: none; } }
+:root:not(#\#) .crane-shell .crane-shell-nav { background: var(--cr-side); box-shadow: none; padding-inline: var(--cr-sp-1); }
+.crane-shell-stage > [data-mode-stage] { background: transparent; }
+.crane-shell-head { display: flex; align-items: center; gap: var(--cr-sp-1); padding: var(--cr-sp-1) var(--cr-sp-1) var(--cr-sp-1); }
+.crane-shell-search { flex: 1; min-width: 0; }
+.crane-shell-plus { flex: none; }
+.crane-shell-scroll { display: flex; flex-direction: column; gap: var(--cr-sp-1); padding-bottom: var(--cr-sp-2); overflow-x: hidden; }
+.crane-shell-section-head {
+  display: flex; width: 100%; align-items: center; gap: 6px; height: 30px; padding: 0 8px;
+  border-radius: var(--radius-sm); font-size: var(--cr-fs-2); font-weight: 600; color: var(--cr-ink-2);
+}
+.crane-shell-section-head:hover { background: var(--cr-hover); color: var(--cr-ink-1); }
+.crane-shell-section-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.crane-shell-slot[hidden] { display: none; }
+.crane-shell-slot:not([hidden]) { display: block; background: transparent; min-height: 0; }
+/* Re-hosted lists: no own frame, no own scroll — the column scrolls once. */
+.crane-shell .crane-embedded-list { min-height: 0; background: transparent; padding: 0; margin: 0; border: 0; width: auto; }
+.crane-shell .crane-embedded-list :is(.crane-code-tree, .crane-bl-scroll) { flex: none; overflow: visible; min-height: 0; }
+.crane-shell .crane-embedded-list .crane-nav-head { padding-top: 0; padding-bottom: 2px; }
+.crane-shell .crane-embedded-list .crane-bl-head:empty { display: none; }
+.crane-shell-foot { padding: var(--cr-sp-1) 2px; }
+.crane-shell-foot-main { width: 100%; display: flex; align-items: center; gap: 8px; }
+.crane-shell-menu {
+  position: absolute; z-index: var(--z-dropdown); min-width: 196px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  border-radius: var(--radius-lg); background: var(--cr-overlay); border: 1px solid var(--cr-edge);
+}
+.crane-shell-menu-plus { top: calc(100% + 6px); right: 0; }
+.crane-shell-menu-settings { bottom: calc(100% + 6px); left: 0; right: 0; }
+.crane-shell-menu-item {
+  display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-sm);
+  font-size: var(--cr-fs-3); color: var(--cr-ink-1); text-align: left; white-space: nowrap;
+}
+.crane-shell-menu-item:hover, .crane-shell-menu-item:focus-visible { background: var(--cr-hover); outline: none; }
+.crane-shell-menu-item svg { color: var(--cr-ink-2); flex: none; }
+.crane-shell-menu-item .crane-kbd { font-size: var(--cr-fs-1); color: var(--cr-ink-3); }
+.crane-bl-row-main { position: relative; }
+/* av3/icons: the platform's official mark sits inline before the name (never over the avatar): 14px, full colour. */
+.crane-bl-name-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.crane-bl-name-wrap > .crane-bl-name { flex: 0 1 auto; }
+.crane-bl-platform-mark {
+  flex: none; width: 14px; height: 14px; display: inline-grid; place-items: center; color: var(--cr-ink-1, var(--fg));
+  translate: 0 .5px; pointer-events: auto;
+}
+.crane-bl-platform-mark[data-kind="glyph"] span { color: inherit !important; }
+.crane-bl-platform-mark[data-kind="agent"] { color: var(--cr-ink-2); opacity: .8; }
+/* icons: one clip for every raster app icon (rounded square ≈ iOS 22.5%) */
+.crane-brand-raster { border-radius: 22.5%; }
+/* One hairline per raster tile so white (Muse) and black (Grok/Instabox) tiles keep an edge on same-colour surfaces; framed icons already get it from the frame border. */
+.crane-brand-raster--edge { box-shadow: 0 0 0 0.5px var(--line); }
+.crane-bl-row-line { align-items: center; }
+/* the column toggle sits below the topbar at the column's start: the head leaves room for it */
+.crane-shell-head { padding-inline-start: 40px; min-height: 44px; }
+
+/* ------------------------------------------------------------------ RB2b: four sections, header actions */
+.crane-shell-section-headrow { position: relative; display: flex; align-items: center; }
+.crane-shell-section-actions { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 2px; }
+.crane-shell-section-actions:empty { display: none; }
+@media (hover: hover) and (pointer: fine) and (min-width: 761px) {
+  .crane-shell-section-actions, .crane-bc-secondary-action { opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) ease; }
+  .crane-shell-section-headrow:is(:hover, :focus-within) .crane-shell-section-actions,
+  .crane-shell-section-actions:has([aria-expanded="true"], [data-on="true"]),
+  .crane-bc-top:is(:hover, :focus-within) .crane-bc-secondary-action,
+  .crane-bc-secondary-action[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+}
+.crane-shell-section-actions :is(.crane-icon-button, .crane-ui-icon-button) { width: 24px; height: 24px; min-width: 24px; min-height: 24px; }
+.crane-shell-section-actions .crane-sr-popover { right: 0; left: auto; }
+/* the embedded thread list no longer draws its own head row: only its dialogs and filter chips live there */
+.crane-shell .crane-embedded-list .crane-nav-head:not(:has(.crane-sr-active-filters, [role="alert"])) { padding: 0; min-height: 0; }
+/* Reserve the menu's hit area so preview truncation stays stable. */
+:root:not(#\#) .crane-bl-roster-row .crane-bl-row-main { min-height: 44px; padding: 6px 6px 6px 12px; gap: 12px; align-items: center; }
+.crane-bl-roster-row .crane-bl-more { position: relative; right: auto; top: auto; translate: none; flex: none; align-self: center; margin-inline-end: 4px; background: transparent; }
+.crane-bl-roster-row .crane-bl-more:is(:hover, [aria-expanded="true"]) { background: var(--cr-fill-2); }
+.crane-shell .crane-bl-roster-row:hover { background: var(--cr-hover); }
+.crane-shell .crane-bl-roster-row[data-active="true"] { border-color: var(--cr-line); background: var(--cr-fill); }
+.crane-shell .crane-bl-roster-row[data-active="true"] .crane-bl-name { font-weight: 600; color: var(--cr-ink-1); }
+.crane-shell .crane-embedded-list .crane-bl-scroll { gap: 2px; padding-block: 0; }
+.crane-bl-roster-row .crane-bl-name { font-weight: 500; color: var(--cr-ink-1); }
+.crane-bl-roster-row .crane-bl-preview { color: var(--cr-ink-2); font-weight: 400; font-size: var(--cr-fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.crane-bl-pin { flex: none; color: var(--cr-ink-3); }
+.crane-bl-dot { flex: none; margin-inline-start: 4px; }
+/* RB2b U2: while a Bot replies, its own small avatar (existing work animation) stands in for the typing dots */
+.crane-bot-turn .crane-avatar-think { display: none; }
+.crane-bot-turn[data-streaming="true"] .crane-stream-cursor { display: none; }
+.crane-bot-turn[data-streaming="true"] .crane-bot-turn-face { opacity: 1; }
+.crane-topbar-crumb { font-size: var(--cr-fs-2); font-weight: 500; color: var(--cr-ink-3); }
+/* RB2b S2: collapsed column rail — 「+」 then Bot avatars; leaves room for the column toggle at the top */
+.crane-shell-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 64px; flex: none; padding: 48px 0 12px; background: var(--cr-side); border-right: 1px solid var(--cr-line); }
+.crane-shell-rail-slot { display: flex; flex: 1; min-height: 0; width: 100%; }
+.crane-shell-rail .crane-bot-rail { width: 100%; margin: 0; padding: 0; background: transparent; }
+.crane-shell-rail .crane-bot-rail-item { width: 44px; height: 44px; }
+.crane-shell-rail .crane-bot-rail-item[data-active="true"]::before { left: -9px; }
+.crane-shell-menu-rail { top: 0; left: calc(100% + 8px); }
+@media (min-width: 761px) {
+  .crane-workspace.crane-shell[data-side-open="false"] .crane-navigation { display: none; }
+}
+@media (max-width: 760px) { .crane-shell-rail { display: none; } }
+
+.crane-shell-stage .crane-bot-center { border-color: transparent; border-radius: 0; }
+.crane-bot-center[data-bot-view="conversation"] .crane-bc-top { border-bottom: 0; box-shadow: none; }
+.crane-bot-center { --bot-chat-width: 696px; --bot-chat-gutter: clamp(12px, 4cqi, 24px); }
+.crane-bot-center .crane-bot-chat-log { padding-inline: var(--bot-chat-gutter); }
+.crane-bot-chat-content { width: 100%; max-width: var(--bot-chat-width); }
+.crane-bot-chat-log[data-welcome] { display: grid; align-items: safe center; }
+.crane-bot-chat-welcome { display: flex; flex-direction: column; align-items: center; text-align: center; padding-block: var(--cr-sp-4); }
+.crane-bot-chat-welcome .crane-bot-hero-btn { width: 120px; height: 120px; padding: 4px; margin: 0 0 var(--cr-sp-2); }
+.crane-bot-chat-welcome .crane-empty-title { margin: 0; max-width: 100%; font-size: var(--cr-fs-6); letter-spacing: -0.025em; overflow-wrap: anywhere; text-wrap: balance; }
+.crane-bot-chat-welcome .crane-starter-chips { margin-top: var(--cr-sp-4); max-width: 100%; gap: 8px; }
+.crane-bot-chat-welcome .crane-starter-chip { max-width: 100%; min-height: 34px; padding-inline: 13px; white-space: normal; text-wrap: balance; }
+.crane-bot-chat-dock { max-width: calc(var(--bot-chat-width) + 2 * var(--bot-chat-gutter)); padding-inline: var(--bot-chat-gutter); }
+:root:not(#\#) .crane-bot-chat-dock .crane-bot-capsule-composer { padding: 8px 10px !important; }
+.crane-bot-chat-dock .crane-bot-composer-row { align-items: end; gap: 4px; }
+.crane-execution-picker { max-width: min(320px, 70vw); }
+@media (max-width: 319px) {
+  .crane-execution-picker :is(.crane-execution-summary, .crane-execution-pending) { display: none; }
+}
+.crane-bot-chat-dock .crane-bot-composer-input {
+  min-height: 38px; height: 38px; max-height: 8lh; line-height: 22px; font-size: var(--cr-fs-4); overflow-y: auto;
+}
+@supports (field-sizing: content) {
+  .crane-bot-chat-dock .crane-bot-composer-input { field-sizing: content; height: auto; }
+}
+@container bot-stage (max-width: 360px) {
+  .crane-bot-chat-welcome .crane-bot-hero-btn { margin-bottom: var(--cr-sp-1); }
+  .crane-bot-chat-welcome .crane-starter-chips { margin-top: var(--cr-sp-3); }
+  .crane-bot-chat-welcome .crane-empty-title { font-size: var(--cr-fs-5); }
+  .crane-bot-chat-dock .crane-bot-composer-row .crane-round-btn-ghost,
+  .crane-bot-chat-dock .crane-send-btn { width: 34px; min-width: 34px; height: 34px; }
+}
+
+/* M1.3-F7: derived Bot sub-sessions nested under parent Bot row + origin link + mention menu */
+.crane-bl-subsessions { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 4px 28px; }
+.crane-bl-subrow { position: relative; display: flex; align-items: center; gap: 2px; border-radius: var(--radius-sm); min-height: 30px; }
+.crane-bl-subrow:hover { background: var(--cr-hover); }
+.crane-bl-subrow[data-active="true"] { background: var(--cr-fill); }
+.crane-bl-subrow-btn {
+  display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; padding: 4px 6px;
+  font-size: var(--cr-fs-2); color: var(--cr-ink-2); text-align: left;
+}
+.crane-bl-subrow[data-active="true"] .crane-bl-subrow-btn { color: var(--cr-ink-1); font-weight: 500; }
+.crane-bl-subrow-icon { flex: none; color: var(--cr-ink-3); width: 13px; height: 13px; }
+.crane-bl-subrow-title { min-width: 0; flex: 1; }
+.crane-bl-subrow-del { width: 22px; height: 22px; min-width: 22px; min-height: 22px; flex: none; margin-inline-end: 2px; }
+.crane-bc-origin-link {
+  margin-inline-start: auto; font-size: var(--cr-fs-1); color: var(--cr-ink-2);
+  padding: 2px 8px; border-radius: var(--radius-sm); background: transparent;
+}
+.crane-bc-origin-link:hover { background: var(--cr-hover); color: var(--cr-ink-1); }
+.crane-bc-origin-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* M2.2: neutralize vendor xterm scroll shadows & enforce pill buttons */
+:root:not(#\#) .xterm .xterm-scrollable-element > .shadow,
+:root:not(#\#) .xterm .xterm-scrollable-element > .shadow.top,
+:root:not(#\#) .xterm .xterm-scrollable-element > .shadow.left,
+:root:not(#\#) .xterm .xterm-scrollable-element > .shadow.top.left {
+  display: none !important;
+  box-shadow: none !important;
+}
+:root:not(#\#) .crane-primary,
+:root:not(#\#) .crane-secondary,
+:root:not(#\#) .crane-btn-sm {
+  border-radius: var(--radius-full);
+}
+
+/* ------------------------------------------------------------------ av3: icon rhythm (0.10.1: one size)
+   Every interface icon renders at the one Reicon Outline size, 16px (svg.reicon in r177.css). Reicon's outline is a
+   filled path drawn at 1.5 / 24 of the box, so an 18px or 14px icon would draw a 1.125px or 0.875px line beside the
+   1px line of every other icon: no per-surface sizes (the toolbars used to enlarge theirs to 18px). */
+.crane-execution-picker .crane-ui-icon-button svg[data-icon="ChevronDown"] { opacity: .72; }
+:is(.crane-topbar, .crane-thread-toolbar, .crane-composer-card) svg[data-icon] { shape-rendering: geometricPrecision; }

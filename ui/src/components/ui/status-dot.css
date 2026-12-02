@@ -1,0 +1,29 @@
+/* StatusDot (R1-24, ADR-0006): the one dot for session / Bot attention state (account-health `.crane-botpool-dot`
+   and terminal `.crane-terminal-strip-dot` still pending, DUPLICATES D-13 / TASKS R2-04a). One size everywhere; colour is the attention state
+   (`lib/attention.ts`), tokens only. Replaces `.crane-thread-dot` (tokens.css, workspace.css, modes.css, r176.css)
+   and `.crane-sr-idle` (r176.css). Unlayered, like the rules it replaces, so row/list styles cannot resize it;
+   call sites only add layout (margins). */
+.crane-ui-status-dot {
+  position: relative; width: 6px; height: 6px; flex-shrink: 0; border-radius: var(--radius-full);
+  background: transparent; border: 1px solid var(--line-2); box-shadow: none;
+}
+/* 空闲 is a hollow ring in the secondary-ink token at full strength: ≥3:1 on the sidebar, hover and selected fills in
+   both themes (non-text contrast, N-10); it used to be faded to .55 (≈2.2:1 light, ≈2.9:1 dark). */
+.crane-ui-status-dot[data-attention="idle"] { border: 1.25px solid var(--fg-3); }
+.crane-ui-status-dot[data-attention="running"] { background: var(--code-run); border-color: transparent; }
+.crane-ui-status-dot[data-attention="needsYou"] { background: var(--code-attn); border-color: transparent; }
+.crane-ui-status-dot[data-attention="error"] { background: var(--code-fail); border-color: transparent; }
+.crane-ui-status-dot[data-attention="doneUnread"] { background: var(--ok); }
+/* Running breathes and pings; every other state holds still. Nothing moves under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .crane-ui-status-dot[data-attention="running"] { animation: crane-dot-pulse var(--dur-breathe) var(--ease-in-out) infinite; }
+  .crane-ui-status-dot[data-attention="running"]::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit;
+    animation: crane-ui-dot-ping var(--dur-activity) var(--ease-out) infinite;
+  }
+}
+/* The breathing keyframes are the shared `crane-dot-pulse` (tokens.css, also used by `.crane-stream-cursor`). */
+@keyframes crane-ui-dot-ping { 75%, 100% { transform: scale(2.6); opacity: 0; } }
+@media (forced-colors: active) {
+  .crane-ui-status-dot { forced-color-adjust: none; }
+}

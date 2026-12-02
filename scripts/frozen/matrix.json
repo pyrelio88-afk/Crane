@@ -1,0 +1,366 @@
+{
+ "note": "Fixed inputs for the frozen-asset harness. Do NOT regenerate from the repo: the rows must stay stable across refactors so pixel diffs mean appearance changed. Generated once in R0 from r-base (brand list = ALIAS_MAP keys + unreferenced asset ids + regex-rule probes + fallback).",
+ "avatarSizes": [
+  30,
+  56,
+  126
+ ],
+ "brandSizes": [
+  14,
+  20,
+  28
+ ],
+ "shapes": [
+  "blob",
+  "pebble",
+  "square",
+  "sparkle",
+  "clover",
+  "heart",
+  "flower",
+  "drop",
+  "capsule",
+  "triangle",
+  "house",
+  "star",
+  "hexagon",
+  "rounded-diamond",
+  "sprout",
+  "sail",
+  "mitten",
+  "tide-pod"
+ ],
+ "shapeColors": [
+  null,
+  "blue",
+  "black",
+  "orange"
+ ],
+ "colors": [
+  "black",
+  "brown",
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "cyan",
+  "blue",
+  "violet",
+  "magenta",
+  "gray",
+  "#3a7bd5"
+ ],
+ "colorShapes": [
+  "blob",
+  "sparkle"
+ ],
+ "expressions": [
+  "calm",
+  "curious",
+  "cheery",
+  "sleepy",
+  "surprised",
+  "wink"
+ ],
+ "expressionShapes": [
+  "blob",
+  "square",
+  "heart",
+  "star"
+ ],
+ "accessorySets": [
+  [],
+  [
+   "crown"
+  ],
+  [
+   "crest"
+  ],
+  [
+   "crane-wing-left"
+  ],
+  [
+   "crane-wing"
+  ],
+  [
+   "crane-wings"
+  ],
+  [
+   "tail"
+  ],
+  [
+   "feather"
+  ],
+  [
+   "cap"
+  ],
+  [
+   "glasses"
+  ],
+  [
+   "bow"
+  ],
+  [
+   "crane-wings",
+   "tail"
+  ],
+  [
+   "crown",
+   "glasses"
+  ],
+  [
+   "cap",
+   "bow"
+  ],
+  [
+   "crest",
+   "crane-wings",
+   "tail"
+  ],
+  [
+   "crown",
+   "crane-wings",
+   "tail",
+   "glasses"
+  ],
+  [
+   "cap",
+   "glasses",
+   "bow",
+   "crane-wing"
+  ]
+ ],
+ "accessoryShapes": [
+  [
+   "blob",
+   "red"
+  ],
+  [
+   "house",
+   "blue"
+  ],
+  [
+   "tide-pod",
+   "black"
+  ]
+ ],
+ "smallSizes": [
+  14,
+  18,
+  20,
+  24,
+  28,
+  32,
+  40
+ ],
+ "smallAccessoryShapes": [
+  [
+   "blob",
+   "red"
+  ],
+  [
+   "tide-pod",
+   "black"
+  ]
+ ],
+ "legacy": [
+  {
+   "label": "avatarAccessory=crown (legacy single)",
+   "props": {
+    "seed": "legacy-1",
+    "avatarAccessory": "crown"
+   }
+  },
+  {
+   "label": "avatar spec crane:star:violet",
+   "props": {
+    "seed": "legacy-2",
+    "avatar": "crane:star:violet"
+   }
+  },
+  {
+   "label": "hebao:heart:green",
+   "props": {
+    "seed": "legacy-3",
+    "avatar": "hebao:heart:green"
+   }
+  },
+  {
+   "label": "botark:clover:cyan",
+   "props": {
+    "seed": "legacy-4",
+    "avatar": "botark:clover:cyan"
+   }
+  },
+  {
+   "label": "seed only (no shape/color)",
+   "props": {
+    "seed": "Synthetic Bot Alpha",
+    "name": "Synthetic Bot Alpha"
+   }
+  },
+  {
+   "label": "crane-seal",
+   "props": {
+    "seed": "legacy-5",
+    "avatar": "crane-seal:#C83E2B:x:鹤"
+   }
+  }
+ ],
+ "brands": [
+  "claude",
+  "claude-code",
+  "anthropic",
+  "codex",
+  "openai",
+  "dot",
+  "chatgpt-dot",
+  "chatgpt",
+  "hark",
+  "muse",
+  "meta-muse",
+  "hermes",
+  "cue",
+  "antigravity",
+  "antigravity-web",
+  "agy-cli",
+  "google",
+  "gemini",
+  "gemini-cli",
+  "copilot",
+  "github-copilot",
+  "deepseek",
+  "grok",
+  "xai",
+  "kiro",
+  "workbuddy",
+  "workbuddy-ai",
+  "trae",
+  "trae-cn",
+  "trae-global",
+  "codearts",
+  "huawei",
+  "minimax-code",
+  "minimax-code-global",
+  "minimax",
+  "zcode",
+  "qoder",
+  "kimi",
+  "moonshot",
+  "zed",
+  "factory",
+  "mimo",
+  "xiaomimimo",
+  "magpie",
+  "openrouter",
+  "nvidia",
+  "nvidia-nim",
+  "kilo",
+  "volcengine",
+  "doubao",
+  "hunyuan",
+  "stepfun",
+  "groq",
+  "mistral",
+  "cursor",
+  "qwen",
+  "dashscope",
+  "alibabacloud",
+  "glm",
+  "zhipu",
+  "zai",
+  "siliconflow",
+  "siliconcloud",
+  "ollama",
+  "lmstudio",
+  "cloudflare",
+  "vercel",
+  "perplexity",
+  "huggingface",
+  "bedrock",
+  "aws",
+  "azure",
+  "vertexai",
+  "cline",
+  "opencode",
+  "slack",
+  "slack-socket",
+  "telegram",
+  "discord",
+  "lark",
+  "feishu",
+  "larksuite",
+  "github",
+  "gitlab",
+  "gitea",
+  "forgejo",
+  "linear",
+  "wechat",
+  "weixin",
+  "wecom",
+  "wechat-work",
+  "dingtalk",
+  "dingding",
+  "qq",
+  "whatsapp",
+  "mcp",
+  "tokenrhythm",
+  "raccoon",
+  "officeace",
+  "crane",
+  "crane-role",
+  "crane-app",
+  "crane-color",
+  "instabox",
+  "vps",
+  "ai302-color",
+  "aigocode-color",
+  "aihubmix-color",
+  "baiducloud-color",
+  "cerebras",
+  "cherryin-color",
+  "codebuddy-color",
+  "commandcode",
+  "deepinfra-color",
+  "fireworks-color",
+  "gmicloud",
+  "gpustack-color",
+  "grok",
+  "hyperbolic-color",
+  "longcat",
+  "mlx-serve-color",
+  "modelscope-color",
+  "newapi-color",
+  "nousresearch",
+  "novita-color",
+  "omlx",
+  "pipellm-color",
+  "sambanova-color",
+  "sensenova-color",
+  "tencentcloud-color",
+  "together-color",
+  "vllm-color",
+  "voyage-color",
+  "wenxin-color",
+  "xinference-color",
+  "yylx",
+  "claude-3-5-sonnet",
+  "gpt-4o",
+  "gemini-2.5-pro",
+  "qwen-max",
+  "glm-4.6",
+  "doubao-pro",
+  "kimi-k2",
+  "minimax-m2",
+  "tencent",
+  "飞书",
+  "钉钉",
+  "企业微信",
+  "微信",
+  "playwright",
+  "律动",
+  "my-crane-role",
+  "",
+  "unknown-vendor-xyz"
+ ]
+}

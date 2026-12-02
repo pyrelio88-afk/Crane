@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <rect id="field" width="128" height="128" rx="25" fill="#142438"/>
+  <path id="crane" fill="#F7F3E8" fill-rule="evenodd" d="
+    M 15 30
+    C 34 37 52 46 65 56
+    L 73 75
+    C 79 72 81 67 83 61
+    C 86 51 92 47 98 49
+    C 103 50 106 53 114 55
+    L 118 56
+    L 103 56
+    C 94 56 90 60 87 69
+    C 81 86 70 92 54 92
+    C 45 92 43 90 36 92
+    L 20 96
+    L 42 71
+    L 29 61
+    Z
+    M 42 53
+    L 60 67
+    L 42 81
+    L 42 75
+    L 52 67
+    L 42 59
+    Z"/>
+  <path id="crown" fill="#EE674C" d="
+    M 85 57
+    C 89 49 94 46 99 46
+    C 103 46 106 48 108 51
+    L 105 54
+    C 99 50 92 52 85 57
+    Z"/>
+</svg>

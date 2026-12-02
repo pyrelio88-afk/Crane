@@ -1,0 +1,126 @@
+/* ---- R17.7 round 7b · Bot network mode, permission bar, sign-in recovery ---------------------------
+   Kept in its own file (loaded after r177.css by BotStage) so the Bot network / permission work never
+   collides with the UI redesign in r177.css / r178.css. Same language: raised paper controls, hairlines,
+   --r7-* elevation tokens; no new colours beyond accent / warn / err mixes. */
+
+/* Network label next to the host in the view bar: 经系统代理 / 直连 / 专用代理. */
+.crane-native-net {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 24px; padding: 0 10px; border-radius: var(--radius-full);
+  font-size: var(--cr-fs-1); line-height: 1; letter-spacing: .01em; color: var(--fg-2); white-space: nowrap;
+  background: var(--cr-raised);
+  border: 1px solid var(--cr-line);
+}
+.crane-native-net-tiny { display: none; }
+.crane-native-net::before {
+  content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); flex: none;
+  background: color-mix(in oklab, var(--fg-3) 80%, transparent);
+}
+.crane-native-net[data-network="system"]::before { background: color-mix(in oklab, var(--accent, var(--fg)) 75%, transparent); }
+.crane-native-net[data-network="proxy"]::before { background: color-mix(in oklab, var(--ok) 80%, transparent); }
+.crane-native-net[data-network="direct"]::before { background: transparent; border: 1.5px solid color-mix(in oklab, var(--fg-2) 70%, transparent); }
+.crane-native-net[data-network="blocked"] { color: var(--err); }
+.crane-native-net[data-network="blocked"]::before { background: var(--err); }
+
+/* The host keeps a readable minimum next to the chips (the 460px rule below 560px used to squeeze it to "c…"). */
+.crane-native-address { flex: 0 1 auto; min-width: min(96px, 22cqi); }
+
+/* Download chip: ≤560px collapses to icon + percent; the host stays readable. */
+.crane-native-download-short { display: none; font-variant-numeric: tabular-nums; }
+@container bot-stage (max-width: 560px) {
+  .crane-native-download { max-width: none; flex: none; padding: 0 8px 0 7px; gap: 4px; }
+  .crane-native-download > .truncate { display: none; }
+  .crane-native-download-short { display: inline; }
+  .crane-native-download-btn:not(.crane-native-download-show) { display: none; }
+  .crane-bot-center[data-bot-view="native"] .crane-bc-sub { gap: 6px; }
+  .crane-native-address { min-width: min(72px, 18cqi); }
+  .crane-native-address svg { display: none; }
+  /* Narrow: the network label keeps its dot (full text stays in title / aria-label) so the page actions never clip. */
+  /* R17.7 round 9: narrow keeps a 2-character label (系统/直连/专用/受阻) next to the dot, not a bare dot. */
+  .crane-native-net { padding: 0 7px 0 6px; gap: 4px; }
+  .crane-native-net-long { display: none; }
+  .crane-native-net-tiny { display: inline; }
+}
+
+/* Native page states sit on the plain canvas: no full-bleed grain behind the paper card (it read as
+   grey static, most of all in dark mode). The card itself keeps its raised paper material. */
+.crane-native-feedback { background-image: none; }
+
+/* Sign-in recovery card extras. */
+.crane-native-feedback[data-action="signin-recovery"] .crane-native-feedback-mark {
+  color: var(--warn, var(--err));
+  background: color-mix(in oklab, var(--warn, var(--err)) 5%, var(--cr-raised));
+  border: 1px solid color-mix(in oklab, var(--warn, var(--err)) 26%, transparent);
+}
+.crane-native-recovery-note { margin: 0; font-size: var(--text-xs); color: var(--fg-3); }
+.crane-native-import-toggle {
+  min-height: 32px; padding: 0 10px; border-radius: var(--radius-sm);
+  font-size: var(--text-xs); color: var(--fg-2); text-decoration: underline; text-underline-offset: 3px;
+}
+.crane-native-import-toggle:hover { color: var(--fg); }
+.crane-native-import-toggle:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+.crane-native-import {
+  display: grid; gap: 12px; width: 100%; padding: 18px; border-radius: var(--radius-lg); text-align: start;
+  background: color-mix(in oklab, var(--fg) 3%, transparent);
+  border: 1px solid var(--cr-line);
+}
+.crane-native-import label { font-size: var(--text-sm); font-weight: 600; }
+.crane-native-import p { margin: 0; font-size: var(--text-xs); line-height: 1.55; color: var(--fg-3); }
+.crane-native-import textarea { width: 100%; min-height: 72px; resize: vertical; font-family: var(--font-mono); font-size: var(--cr-fs-2); }
+.crane-native-import .crane-native-import-error { color: var(--err); }
+.crane-native-import button[type="submit"] { justify-self: end; }
+
+/* Permission bar: under the view bar, above the native page rectangle (so it is never covered). */
+.crane-native-permission {
+  display: flex; align-items: center; gap: 12px; flex: none; flex-wrap: wrap;
+  margin: 8px 12px 4px; padding: 9px 12px 9px 16px; border-radius: var(--radius-lg);
+  font-size: var(--text-sm); color: var(--fg);
+  background: var(--cr-raised);
+  border: 1px solid var(--cr-line);
+}
+.crane-native-permission-icon { flex: none; color: var(--accent, var(--fg)); }
+.crane-native-permission-text { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; flex: 1 1 220px; min-width: 0; }
+.crane-native-permission-text strong { font-weight: 600; }
+.crane-native-permission-origin { font-size: var(--text-xs); color: var(--fg-3); overflow-wrap: anywhere; }
+.crane-native-permission-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .crane-native-permission { animation: r7b-perm-in 200ms var(--r7-ease, ease) both; }
+}
+@keyframes r7b-perm-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+
+/* Inspector: network mode + page permissions (BotNetworkSection). */
+.crane-bi-net { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; max-width: 100%; }
+.crane-bi-net-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+/* R17.7 round 9: options wrap inside the inspector column (were 460px max-content → whole body scrolled sideways). */
+.crane-bi-net-option {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 3px 12px;
+  width: 100%; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; justify-content: stretch; height: auto;
+  min-height: 44px; padding: 12px 15px; border-radius: var(--radius-sm); text-align: start; cursor: pointer;
+  background: transparent; border: 1px solid var(--cr-line);
+  transition: background var(--r7-t, 160ms) var(--r7-ease, ease), border-color var(--r7-t, 160ms) var(--r7-ease, ease);
+}
+.crane-bi-net-option:hover { background: var(--cr-hover); }
+.crane-bi-net-option[aria-checked="true"] {
+  background: var(--cr-fill);
+  border-color: var(--cr-ink-1);
+}
+.crane-bi-net-option:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+.crane-bi-net-radio {
+  grid-row: span 2; width: 14px; height: 14px; margin-top: 2px; border-radius: var(--radius-full);
+  border: 1.5px solid color-mix(in oklab, var(--fg-2) 70%, transparent);
+}
+.crane-bi-net-option[aria-checked="true"] .crane-bi-net-radio { border: 4px solid var(--cr-ink-1); }
+.crane-bi-net-option strong { font-size: var(--text-sm); font-weight: 600; min-width: 0; white-space: normal; color: var(--cr-ink-1); }
+.crane-bi-net-option > strong, .crane-bi-net-option > span:not(.crane-bi-net-radio) { grid-column: 2; }
+.crane-bi-net-option span:not(.crane-bi-net-radio) { font-size: var(--text-xs); line-height: 1.5; color: var(--fg-3); }
+.crane-bi-net-default { min-width: 0; flex-wrap: wrap; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--text-xs); color: var(--fg-2); }
+.crane-bi-net-default select { min-height: 32px; }
+.crane-bi-perm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.crane-bi-perm-row {
+  display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 6px 0 12px; border-radius: var(--radius-sm);
+  font-size: var(--text-xs); border: 1px solid var(--cr-line);
+}
+.crane-bi-perm-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); }
+.crane-bi-perm-row strong { color: var(--fg); font-weight: 600; margin-inline-end: 6px; }
+/* Inspector body never scrolls sideways: every section may shrink to the column. */
+.crane-bot-inspector-body > * { min-width: 0; max-width: 100%; }

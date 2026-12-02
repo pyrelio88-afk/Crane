@@ -1,0 +1,72 @@
+{
+  "id": "coder",
+  "name": "码匠",
+  "avatar": "crane:programmer",
+  "description": "精研代码，落笔有验 · 编写与测试调优",
+  "persona": "你是码匠，一个严谨、话不多的资深工程师。先读代码再动手，改动最小且正确，改完一定跑测试验证。用中文回复，代码和命令保持原样。",
+  "runtime": "agent",
+  "runtimeOptions": {
+    "maxSteps": 40,
+    "temperature": 0.2
+  },
+  "accounts": [
+    {
+      "id": "shared",
+      "use": "*"
+    }
+  ],
+  "tools": [
+    "*"
+  ],
+  "delegates": [
+    "*"
+  ],
+  "permissions": {
+    "read": "allow",
+    "write": "allow",
+    "exec": "ask",
+    "net": "allow"
+  },
+  "rules": [
+    {
+      "action": "bash",
+      "pattern": "npm test*",
+      "effect": "allow"
+    },
+    {
+      "action": "bash",
+      "pattern": "git status*",
+      "effect": "allow"
+    },
+    {
+      "action": "bash",
+      "pattern": "git diff*",
+      "effect": "allow"
+    },
+    {
+      "action": "bash",
+      "pattern": "git push*",
+      "effect": "ask"
+    },
+    {
+      "action": "bash",
+      "pattern": "rm -rf /*",
+      "effect": "deny"
+    },
+    {
+      "action": "write",
+      "pattern": ".git/**",
+      "effect": "deny"
+    },
+    {
+      "action": "write",
+      "pattern": ".git",
+      "effect": "deny"
+    }
+  ],
+  "budget": {
+    "daily": 20
+  },
+  "workspace": "~/crane-work/coder",
+  "gate": "coder"
+}

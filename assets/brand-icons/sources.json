@@ -1,0 +1,437 @@
+{
+  "ai302-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/ai302-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "aigocode-color.png": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/aigocode.png resized to 64px",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "derived: resized, visually matched (mean pixel diff < 25/255)"
+  },
+  "aihubmix-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/aihubmix-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "alibabacloud-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/alibabacloud-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "anthropic.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/anthropic.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "antigravity-color.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/antigravity-color.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "aws.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/aws.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "azure-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/azure-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "baiducloud-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/baiducloud-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "bailian-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/bailian-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "bedrock-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/bedrock-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "cerebras.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/cerebras.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "cherryin-color.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/cherryin-color.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "claude-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/claude-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "cline.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/cline.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "cloudflare-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/cloudflare-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "codebuddy-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/codebuddy-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "codex-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/codex-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "commandcode.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/commandcode.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "cue-color.svg": {
+    "source": "https://cue.im/assets/cue/favicon.svg (per SOURCES.md)",
+    "license": "Cue trademark, nominative use to identify the platform",
+    "verification": "per SOURCES.md, not re-downloaded in R12"
+  },
+  "cursor.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/cursor.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "deepinfra-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/deepinfra-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "deepseek-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/deepseek-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "doubao-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/doubao-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "factory.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/factory.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "fireworks-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/fireworks-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "gemini-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/gemini-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "githubcopilot.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/githubcopilot.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "gmicloud.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/gmicloud.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "google-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/google-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "gpustack-color.png": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/gpustack.png resized to 64px",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "derived: resized, visually matched (mean pixel diff < 25/255)"
+  },
+  "grok.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/grok.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "groq.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/groq.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "hark.svg": {
+    "source": "https://app.hark.com/favicon.svg normalized to currentColor (per SOURCES.md)",
+    "license": "Hark trademark, nominative use to identify the platform",
+    "verification": "per SOURCES.md, not re-downloaded in R12"
+  },
+  "hermes-color.png": {
+    "source": "github.com/qybaihe/botark v0.14.1 src/renderer/src/assets/platforms/hermes.png",
+    "license": "MIT (BotArk); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "huawei-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/huawei-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "huaweicloud-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/huaweicloud-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "huggingface-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/huggingface-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "hunyuan-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/hunyuan-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "hyperbolic-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/hyperbolic-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "kilo.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/kilo.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "kimi.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/kimi.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "kiro-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/kiro-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "lmstudio.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/lmstudio.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "longcat.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/longcat.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "magpie.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/magpie.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "minimax-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/minimax-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "mistral-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/mistral-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "mlx-serve-color.png": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/mlx-serve.png resized to 64px",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "derived: resized, visually matched (mean pixel diff < 25/255)"
+  },
+  "modelscope-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/modelscope-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "moonshot.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/moonshot.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "muse-color.svg": {
+    "source": "github.com/qybaihe/botark v0.14.1 src/renderer/src/assets/platforms/muse.svg",
+    "license": "MIT (BotArk); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "newapi-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/newapi-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "nousresearch.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/nousresearch.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "novita-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/novita-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "nvidia-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/nvidia-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "ollama.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/ollama.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "omlx.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/omlx.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "openai.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/openai.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "opencode.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/opencode.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "openrouter.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/openrouter.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "perplexity-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/perplexity-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "pipellm-color.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/pipellm-color.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "qoder.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/qoder.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "qwen-color.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/qwen-color.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "sambanova-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/sambanova-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "sensenova-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/sensenova-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "siliconcloud-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/siliconcloud-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "stepfun-color.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/stepfun-color.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "tencentcloud-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/tencentcloud-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "together-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/together-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "trae.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/trae.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "vercel.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/vercel.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "vertexai-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/vertexai-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "vllm-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/vllm-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "volcengine-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/volcengine-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "voyage-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/voyage-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "wenxin-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/wenxin-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "workbuddy-color.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/workbuddy-color.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "xai.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/xai.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "xiaomimimo.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/xiaomimimo.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "xinference-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/xinference-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "yylx.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/yylx.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "zai.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/zai.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  },
+  "zcode-color.png": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/zcode.png resized to 64px",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "derived: resized, visually matched (mean pixel diff < 25/255)"
+  },
+  "zed.svg": {
+    "source": "github.com/yetone/magpie internal/gui/assets/icons/zed.svg",
+    "license": "MIT (Magpie, (c) 2026 yetone); brand mark remains a trademark of its owner",
+    "verification": "byte-identical"
+  },
+  "zhipu-color.svg": {
+    "source": "@lobehub/icons-static-svg@1.106.0 icons/zhipu-color.svg (github.com/lobehub/lobe-icons)",
+    "license": "MIT (lobe-icons); brand marks remain trademarks of their owners",
+    "verification": "byte-identical"
+  }
+}

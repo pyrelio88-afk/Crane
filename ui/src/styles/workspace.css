@@ -1,0 +1,134 @@
+/* R13 / material-led workspace. The transcript toolbar samples the actual scroll
+   backdrop; it is not a native lens or a screenshot texture. Content stays solid.
+   Layout overrides are deliberately unlayered to outrank old utility geometry. */
+.crane-workspace {
+  padding: 0 18px 18px;
+  background: var(--bg);
+}
+.crane-topbar { border-bottom: 0; }
+.crane-wordmark { font-size: var(--cr-fs-4); letter-spacing: -0.035em; margin-right: 12px; }
+.crane-demo-label {
+  padding: 4px 12px; border: 1px solid var(--line-2); border-radius: var(--radius-sm);
+  font-size: var(--cr-fs-2); font-weight: 600; white-space: nowrap; color: var(--fg-2);
+}
+.crane-navigation {
+  border: 0; margin-right: 6px;
+  background: transparent;
+}
+.crane-main {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+/* WebContentsView is a separate native surface: CSS clipping/backdrop filters do
+   not apply to it. Keep its bottom edge rectangular rather than promise rounded
+   clipping we cannot enforce in the renderer. Host bounds still own positioning. */
+.crane-main[data-native-webview="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
+/* BotStage can sit in an error-banner wrapper. Flex sizing remains unchanged. */
+.crane-thread-title { font-size: var(--cr-fs-4); line-height: 1.4; font-weight: 600; letter-spacing: -0.018em; }
+.crane-thread-scroll { padding: 18px 24px 36px; scroll-padding-top: 140px; }
+.crane-thread-toolbar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; flex-shrink: 0; gap: 12px;
+  min-height: 64px; padding: 12px 18px; margin-bottom: 30px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-lg);
+  background: var(--material-solid);
+  box-shadow: none;
+}
+.crane-toolbar-group { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; }
+.crane-thread-toolbar .crane-ui-icon-button { width: 32px; min-width: 32px; height: 36px; padding-inline: 4px; }
+.crane-transcript { padding-inline: 18px; }
+.crane-stream-log { line-height: 1.65; }
+.crane-nav-head { padding: 18px 18px 6px 6px; gap: 12px; }
+.crane-nav-new { border-radius: var(--radius-sm); box-shadow: none; background: var(--surface); }
+.crane-nav-new .crane-kbd { opacity: 1; }
+.crane-nav-search { font-size: var(--cr-fs-3); }
+.crane-nav-group > button:first-child { font-size: var(--cr-fs-2); font-weight: 600; min-height: 32px; }
+.crane-thread-row { border: 1px solid transparent; margin-block: 2px; }
+.crane-thread-select { min-height: 36px; padding: 6px 12px; }
+.crane-thread-row[data-selected="true"] {
+  border-color: var(--line); background: var(--surface);
+  box-shadow: none;
+}
+.crane-row-meta { font-size: var(--cr-fs-2); max-width: 36px; overflow: hidden; text-overflow: clip; }
+.crane-nav-foot { border-top-color: var(--line-2); margin-top: 12px; padding-block: 18px; }
+/* Inspectors are reading/content surfaces, not another glass sheet. */
+.crane-workbench {
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--surface); margin-left: 6px; box-shadow: none;
+}
+.crane-workbench > header, .crane-workbench > div:first-child { min-height: 56px; }
+.crane-inspector-section { padding-block: 18px; }
+.crane-inspector-accounts { padding-bottom: 18px; gap: 18px; }
+.crane-composer-dock { padding-top: 18px; padding-bottom: 24px; }
+.crane-composer-card {
+  border-radius: var(--radius-lg); padding: 18px 24px; background: var(--panel);
+  box-shadow: var(--raise);
+}
+.crane-composer-card textarea { min-height: 64px; font-size: 1rem; line-height: 1.6; }
+.crane-composer-card:focus-within { border-color: var(--cr-ink-1); box-shadow: none; }
+.crane-composer-card button[aria-label="发送 Bot 消息"],
+.crane-composer-card button[aria-label="发送开发指令"] { width: 36px; height: 36px; }
+dialog { background: var(--material-solid); border-radius: var(--radius-lg); }
+.crane-botpool-group ul, .crane-botpool-add, .crane-botpool-stat { background: transparent; }
+.crane-botpool-row { padding: 15px 12px; }
+.crane-botpool-cell, .crane-botpool-status { font-size: var(--cr-fs-2); }
+/* Pane gutters remain draggable; drawer behavior is owned by the existing
+   responsive/focus-trap code, not replaced with a fixed desktop-only mockup. */
+@media (max-width: 1100px) {
+  .crane-workbench { right: 12px; inset-block: 0 12px; }
+}
+@media (max-width: 760px) {
+  .crane-workspace { padding: 0 4px 4px; }
+  .crane-main { border-radius: var(--radius-lg); }
+  .crane-navigation { left: 4px; inset-block: 0 4px; margin-right: 0; border: 1px solid var(--line-2); border-radius: var(--radius-lg); }
+  .crane-thread-scroll { padding: 8px 8px 20px; }
+  .crane-thread-toolbar { flex-wrap: wrap; gap: 4px; padding: 10px; margin-bottom: 20px; }
+  .crane-thread-toolbar > div:first-child { flex-basis: 100%; }
+  .crane-thread-toolbar .crane-ui-icon-button { height: 32px; }
+  .crane-thread-title { font-size: var(--cr-fs-4); }
+  .crane-demo-label { display: none; }
+  .crane-transcript { padding-inline: 4px; }
+  .crane-composer-dock { padding-bottom: 12px; }
+  .crane-composer-card { padding: 10px 12px; border-radius: var(--radius-lg); }
+  .crane-workbench { right: 4px; inset-block: 0 4px; }
+}
+/* These explicit selectors beat layout-specific surfaces in every appearance.
+   No transparency preference can restore the filter or a translucent fill. */
+:root[data-glass="off"] .crane-thread-toolbar {
+  background: var(--material-solid);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .crane-thread-toolbar { background: var(--material-solid); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .crane-nav-new:active, .crane-nav-foot-main:active, .crane-botpool-platform:active { transform: none; }
+}
+@media (prefers-contrast: more) {
+  .crane-thread-toolbar, .crane-navigation, .crane-main, .crane-workbench, .crane-composer-card {
+    border: 1px solid var(--fg-2); box-shadow: none;
+  }
+  .crane-thread-toolbar { background: var(--material-solid); }
+  .crane-thread-row[data-selected="true"] { border-color: var(--fg); }
+}
+@media (forced-colors: active) {
+  .crane-thread-toolbar, .crane-main, .crane-workbench, .crane-composer-card { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+  .crane-thread-row[data-selected="true"] { outline: 1px solid Highlight; }
+}
+
+/* Persistent Bot character in the conversation header: large enough that 3D
+   lighting and pointer tilt are obvious at 1:1, including mid-transcript. */
+.crane-transcript > [data-event-id] { scroll-margin-top: 140px; }
+
+/* Reserved rail between the transcript and the composer. The chip never
+   overlays message pills because it is not in the scroll surface. */
+.crane-jump-rail {
+  display: none;
+  flex-shrink: 0;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 12px 8px;
+  background: var(--surface);
+}
+.crane-jump-rail[data-open="true"] { display: flex; }

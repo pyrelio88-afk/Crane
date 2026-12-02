@@ -1,0 +1,11 @@
+/* Skeleton (R1-26, ADR-0006). Replaces `.crane-botpool-skel` + `r9-shimmer` (r179.css). Tokens only; the bar's
+   height comes from the call site. With motion allowed the bar breathes (opacity); the old rule animated
+   background-position over a flat colour, so it never visibly moved. Under reduced motion the bar is still. */
+.crane-ui-skeleton {
+  display: block; border-radius: var(--radius-sm); border: 1px solid var(--cr-line);
+  background: color-mix(in oklab, var(--fg) 4%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .crane-ui-skeleton { animation: crane-ui-skeleton-pulse var(--dur-activity) var(--ease-in-out) infinite; }
+}
+@keyframes crane-ui-skeleton-pulse { 50% { opacity: .55; } }

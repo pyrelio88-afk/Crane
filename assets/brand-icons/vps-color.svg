@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="vps_bg" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#334155"/>
+      <stop offset="1" stop-color="#1E293B"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="url(#vps_bg)"/>
+  <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" stroke="#64748B" stroke-opacity="0.35" stroke-width="0.75"/>
+  <rect x="5.5" y="6.3" width="13" height="4.6" rx="1.5" fill="#F8FAFC"/>
+  <rect x="5.5" y="13.1" width="13" height="4.6" rx="1.5" fill="#E2E8F0"/>
+  <circle cx="8" cy="8.6" r="0.95" fill="#0EA5E9"/>
+  <circle cx="8" cy="15.4" r="0.95" fill="#10B981"/>
+  <path d="M11.2 8.6H16.1M11.2 15.4H16.1" stroke="#475569" stroke-width="1.3" stroke-linecap="round"/>
+</svg>

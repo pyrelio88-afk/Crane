@@ -1,0 +1,82 @@
+.crane-bi .crane-glide-tabs[data-thumb="false"] .crane-bot-tab[aria-selected="true"] {
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.crane-isec-heading {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.crane-isec-heading > .crane-isec-toggle {
+  width: 100%;
+}
+
+.crane-web-inspector {
+  display: grid;
+  gap: 12px;
+}
+
+.crane-web-inspector-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.crane-web-inspector-target > svg {
+  flex-shrink: 0;
+}
+
+.crane-web-inspector-target strong,
+.crane-web-inspector-target strong + span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crane-web-inspector-target strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.crane-web-inspector-target strong + span {
+  color: var(--fg-2);
+  font-size: 11.5px;
+}
+
+.crane-web-inspector-policy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.crane-web-inspector-primary,
+.crane-web-inspector-external {
+  justify-content: center;
+  text-align: center;
+}
+
+/* The inspector's Bot name is its own rename control: it reads as the heading, a hover only hints it is editable. */
+.crane-bi-name-btn {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.crane-bi-name-btn:hover {
+  background: var(--hover);
+}

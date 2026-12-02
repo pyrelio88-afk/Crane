@@ -1,0 +1,112 @@
+/* Unified sidebar (R2a, ADR-0007): one row style for every conversation (Code session, Bot conversation, room).
+   Tokens only (no raw colours, no literal radii); hierarchy from spacing, weight and the selected fill. */
+.crane-sb { display: flex; flex-direction: column; gap: 2px; }
+.crane-sb-body { padding: 2px 0 var(--cr-sp-1); }
+
+.crane-sb-row { position: relative; display: flex; align-items: center; min-height: 32px; border-radius: var(--radius-sm); }
+.crane-sb-row:hover, .crane-sb-row[data-menu-open] { background: var(--cr-hover); }
+.crane-sb-row[data-selected="true"] { background: var(--cr-fill-2); }
+/* Row and project head share one box; only colour and weight differ. */
+.crane-sb-main, .crane-sb-project-toggle {
+  display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px;
+  border-radius: var(--radius-sm); font-size: var(--cr-fs-3); text-align: left;
+}
+.crane-sb-main { color: var(--cr-ink-2); }
+.crane-sb-main:focus-visible, .crane-sb-project-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.crane-sb-row:hover .crane-sb-main, .crane-sb-row[data-selected="true"] .crane-sb-main { color: var(--cr-ink-1); }
+.crane-sb-row[data-selected="true"] .crane-sb-title { font-weight: 500; }
+.crane-sb-title { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.crane-sb-lead { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; }
+.crane-sb-lead[data-lead="room"] { display: inline-flex; place-items: initial; align-items: center; }
+/* Up to three faces overlap (mock). Every room lead is as wide as three (3 × 14 − 2 × 6 px), so room titles line up
+   with each other whatever the member count, as in the mock's 群聊 section. */
+.crane-sb-lead[data-lead="room"] { width: 30px; }
+.crane-sb-lead[data-lead="room"] .crane-sb-face + .crane-sb-face { margin-left: -6px; }
+.crane-sb-face { display: inline-flex; border-radius: var(--radius-full); box-shadow: 0 0 0 1.5px var(--cr-side); }
+.crane-sb-hold { display: inline-block; flex: none; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--fg) 4%, transparent); }
+.crane-sb-hold[data-round] { border-radius: var(--radius-full); }
+.crane-sb-mark { flex: none; display: inline-grid; place-items: center; width: 12px; height: 12px; }
+.crane-sb-pin { flex: none; width: 12px; height: 12px; color: var(--cr-ink-3); }
+.crane-sb-time { flex: none; font-size: var(--cr-fs-1); color: var(--cr-ink-3); font-variant-numeric: tabular-nums; }
+.crane-sb-main > .crane-sb-dot { margin-inline: 2px 3px; }
+.crane-sb-rename {
+  min-width: 0; flex: 1; height: 24px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--radius-sm);
+  background: transparent; color: var(--cr-ink-1); font-size: var(--cr-fs-3); outline: none;
+}
+.crane-sb-more { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; border-radius: var(--radius-sm); color: var(--cr-ink-2); }
+.crane-sb-more:hover { background: var(--cr-fill-2); color: var(--cr-ink-1); }
+/* Secondary actions appear on hover or keyboard focus; the time and dot they replace stay put otherwise
+   (a row clicked with the mouse keeps focus but shows its time and status, as in the mock). */
+@media (hover: hover) and (pointer: fine) {
+  .crane-sb-row .crane-sb-more, .crane-sb-project-head .crane-sb-more { position: absolute; right: 0; opacity: 0; pointer-events: none; }
+  .crane-sb-row:is(:hover, :has(:focus-visible), [data-menu-open]) .crane-sb-more,
+  .crane-sb-project-head:is(:hover, :has(:focus-visible)) .crane-sb-more { opacity: 1; pointer-events: auto; background: var(--cr-hover); }
+  .crane-sb-row:is(:hover, :has(:focus-visible), [data-menu-open]) :is(.crane-sb-time, .crane-sb-dot),
+  .crane-sb-project-head:is(:hover, :has(:focus-visible)) .crane-sb-time { visibility: hidden; }
+}
+
+.crane-sb-project-head { position: relative; display: flex; align-items: center; border-radius: var(--radius-sm); }
+.crane-sb-project-head:hover { background: var(--cr-hover); }
+.crane-sb-project-toggle { font-weight: 500; color: var(--cr-ink-1); }
+/* BU-05: the project that holds the selected thread cannot fold; its head reads as not clickable (review N-5). */
+.crane-sb-project-toggle[aria-disabled="true"] { cursor: default; }
+.crane-sb-project-body { padding-left: 14px; }
+/* The only empty line left (search / filter found nothing): one faint line starting where row titles start (8 + 20 + 8 px). */
+.crane-sb-empty { padding: 6px 8px 6px 36px; font-size: var(--cr-fs-2); color: var(--cr-ink-3); }
+
+/* .crane-shell-menu is anchored (absolute); a row menu escapes the scrolling column: the Menu primitive places it fixed
+   (overlay.css [data-floating="fixed"], --z-floating). */
+.crane-sb-menu { max-width: min(280px, calc(100vw - 16px)); }
+.crane-sb-menu-list { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; }
+.crane-sb-menu .crane-shell-menu-item:disabled { opacity: .45; }
+.crane-sb-menu .crane-shell-menu-item[aria-checked="true"] { font-weight: 500; }
+.crane-sb-menu-sep { height: 1px; margin: 4px; background: var(--cr-line); }
+.crane-sb-menu .crane-shell-menu-item[data-danger="true"]:not(:disabled), .crane-sb-menu .crane-shell-menu-item[data-danger="true"]:not(:disabled) svg { color: var(--cr-err); }
+
+/* Filter entry beside the search box: the popover spans the column head instead of hanging off the small button. */
+.crane-shell-head { position: relative; }
+.crane-shell-head .relative:has(> .crane-sb-filter-pop) { position: static; }
+.crane-sb-filter-pop { left: var(--cr-sp-1); right: var(--cr-sp-1); width: auto; }
+/* Stands in for the fields while they load on first open (S-3): the same height, so the popover never grows. */
+.crane-sb-filter-hold { height: 295.5px; }
+.crane-shell-nav > .crane-sr-active-filters { padding: 0 var(--cr-sp-2) var(--cr-sp-1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .crane-sb-more { transition: none; }
+}
+@media (forced-colors: active) {
+  .crane-sb-row[data-selected="true"] { outline: 2px solid Highlight; }
+}
+
+
+/* Bot rows (spec §4): small avatar, the name, and the last message as one truncated plain line under it. */
+.crane-sb-text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; padding-block: 5px; }
+.crane-sb-text > .crane-sb-title { flex: none; }
+.crane-sb-preview { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--cr-fs-1); color: var(--cr-ink-3); }
+
+/* The Code list's 已归档 / 延后 view (opened from the settings menu) takes the column's place while it is open. */
+.crane-sb:has(.crane-sr-archived) > .crane-shell-section { display: none; }
+
+/* Lean column (user, 2026-12-03): section heads are small muted text labels — no icon, no fill, no rule; the chevron
+   is always shown, faint while open and full on hover/focus or while folded, so every head reads as foldable (user, 2026-12-03). */
+.crane-shell .crane-shell-section-head {
+  height: 26px; margin-top: var(--cr-sp-1); font-size: var(--cr-fs-1); font-weight: 500; color: var(--cr-ink-3); letter-spacing: .01em;
+}
+.crane-shell .crane-shell-section-head { cursor: pointer; border-radius: var(--radius-sm); }
+.crane-shell .crane-shell-section-head:hover { background: var(--cr-hover); color: var(--cr-ink-2); }
+.crane-sb-head-chevron { width: 12px; height: 12px; opacity: .45; transition: opacity var(--dur-fast) ease, transform var(--dur-fast) ease; }
+.crane-shell-section-head:is(:hover, :focus-visible) .crane-sb-head-chevron, .crane-sb-head-chevron[data-open="false"] { opacity: 1; }
+.crane-shell-section[hidden] { display: none; }
+/* No divider lines anywhere in the column: the bottom entry is set off by space only. */
+.crane-shell .crane-shell-foot { border-top: 0; margin-top: 0; }
+
+/* The Bot section's last row: the Bot list's library actions (import, archived Bots), always visible (no hover). */
+.crane-sb-library { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 36px; }
+.crane-sb-library-label { flex: 1; min-width: 0; font-size: var(--cr-fs-2); color: var(--cr-ink-3); }
+.crane-sb-library-actions { display: flex; align-items: center; gap: 2px; }
+.crane-sb-library-actions :is(.crane-icon-button, .crane-ui-icon-button) { width: 24px; height: 24px; min-width: 24px; min-height: 24px; color: var(--cr-ink-3); }
+/* Group actions have nothing to act on in the column (spec §4: no group heads in the Bot area). */
+.crane-sb-library-actions :is([aria-label="新建分组"], [aria-label="配置分组"]) { display: none; }
+/* The filter popover's 已归档 / 延后 links. */
+.crane-sb-filter-views { display: flex; flex-wrap: wrap; gap: 6px; padding-top: var(--cr-sp-1); }
+.crane-sb-filter-views .crane-sr-fopt { display: inline-flex; align-items: center; gap: 6px; }
