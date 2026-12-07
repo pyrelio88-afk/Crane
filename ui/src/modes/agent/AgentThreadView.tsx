@@ -7,6 +7,7 @@ import { Button, IconButton } from "../../components/ui/Button.tsx";
 import { StreamingMessage, useDeterministicScroll } from "../../stream/StreamingMessage.tsx";
 import type { ThreadSummaryItem } from "./types.ts";
 import { TurnReviewBadge } from "./TurnReviewBadge.tsx";
+import { useThreadWindow } from "./thread-window.ts";
 
 export interface SessionEventRecord {
   id: number;
@@ -103,6 +104,7 @@ export function AgentThreadView({ thread, events, projectName, actionButtons, br
     `${thread.key}:${visible.at(-1)?.id}:${visible.length}`,
     { scrollKey: `code:${thread.key}`, targetEventId: locateEventId, onLocated },
   );
+  const { shown, hidden, showEarlier } = useThreadWindow(thread.key, visible, scrollRef, locateEventId);
 
   async function checkpointAction(action: () => Promise<void>) {
     if (checkpointPending.current) return;
@@ -251,11 +253,12 @@ export function AgentThreadView({ thread, events, projectName, actionButtons, br
               ))}
             </div>
           </div>}
-          {visible.map((event, index) => {
+          {hidden > 0 && <div className="flex justify-center"><Button variant="ghost" size="sm" onClick={showEarlier}>显示更早的 {hidden} 条</Button></div>}
+          {shown.map((event, index) => {
             const turnKey = event.liveTurnId || event.stableTurnId || `${thread.key}:${event.id}`;
-            const key = event.liveTurnId || event.stableTurnId || event.id || index;
+            const key = event.liveTurnId || event.stableTurnId || event.id || hidden + index;
             const eventIdAttr = event.id > 0 ? String(event.id) : undefined;
-            const perfCls = index < visible.length - 8 ? "crane-msg-row-offscreen" : "";
+            const perfCls = index < shown.length - 8 ? "crane-msg-row-offscreen" : "";
             if (event.type === "user") {
               return <div key={key} data-event-id={eventIdAttr} className={`flex justify-end ${perfCls}`}><div className="crane-user-bubble max-w-[85%] rounded-[var(--radius-lg)] bg-[var(--surface-2)] px-5 py-3 text-[1rem] leading-relaxed">
                 {event.images?.length ? <div className="mb-2 flex flex-wrap gap-2">{event.images.map((path) => <ThreadImage key={path} thread={thread} path={path} />)}</div> : null}
