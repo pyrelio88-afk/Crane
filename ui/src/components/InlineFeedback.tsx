@@ -83,12 +83,16 @@ export function InlineBanner({
 
 function BannerText({ message }: { message: string }) {
   const copy = describeError(message);
+  // The button is hidden while its target is already open: the banner is then drawn inside that panel.
+  const targetOpen = useAppStore((s) => (copy?.action?.kind === "plugins" ? s.pluginsOpen : s.quotaOpen || s.botPoolOpen));
   if (!copy) return <>{message}</>;
+  const act = () => (copy.action?.kind === "plugins" ? useAppStore.getState().setModal("pluginsOpen", true) : useAppStore.getState().openAccountPool());
   return (
     <>
       <span className="block font-medium">{copy.title}</span>
       {copy.detail && <span className="block text-[var(--fg-2)]">{copy.detail}</span>}
-      <details className="mt-1 text-[11px] text-[var(--fg-3)]"><summary className="cursor-pointer">技术细节</summary>{message}</details>
+      {copy.action && !targetOpen && <Button variant="secondary" size="sm" className="mt-1.5" onClick={act}>{copy.action.label}</Button>}
+      <details className="mt-1 text-[11px] text-[var(--fg-3)]"><summary className="cursor-pointer">技术细节</summary><span>{message}</span></details>
     </>
   );
 }
