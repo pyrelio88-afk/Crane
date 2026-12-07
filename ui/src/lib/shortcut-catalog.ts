@@ -2,7 +2,7 @@
  * UX batch 1: the one list of global keyboard shortcuts. The settings 快捷键 tab draws it, the command palette
  * shows each action's keys from it, and Ctrl+/ (⌘/) opens that tab. Keys are written Ctrl-style; macOS uses ⌘.
  */
-export interface ShortcutEntry {
+interface ShortcutEntry {
   keys: string;
   label: string;
 }

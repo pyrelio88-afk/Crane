@@ -3,7 +3,7 @@
  * Unknown messages pass through unchanged (never hide the original detail).
  */
 /** Where the banner's button takes the user: the compute pool of the current conversation kind, or the plugin store. */
-export type ErrorActionKind = "compute" | "plugins";
+type ErrorActionKind = "compute" | "plugins";
 
 export interface ErrorCopy {
   title: string;

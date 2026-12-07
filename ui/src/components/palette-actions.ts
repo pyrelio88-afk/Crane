@@ -8,7 +8,7 @@ import { paletteKeys } from "../lib/shortcut-catalog.ts";
 import { openCreateFlow } from "./UnifiedShell.tsx";
 import { CircleUserRound, Columns3, CraneBot, CraneQuill, Gauge, Keyboard, PanelLeftClose, PanelRight, Puzzle, Settings } from "./Icons.tsx";
 
-export interface PaletteAction {
+interface PaletteAction {
   id: string;
   title: string;
   /** Extra words the query may match (English names, synonyms); never shown. */
