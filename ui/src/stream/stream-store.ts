@@ -15,6 +15,8 @@ export interface StreamTurnState {
 type Listener = () => void;
 
 const MAX_TAIL_SPANS = 24;
+/** UX batch 1: idle turns (nobody subscribed, nothing pending, not streaming) kept at most; the oldest go first. */
+export const MAX_RETAINED_TURNS = 300;
 
 /**
  * FlowDown-inspired external mutable StreamStore with single-rAF batching.
@@ -41,8 +43,23 @@ export class StreamStore {
         revision: 0,
       };
       this.turns.set(turnId, st);
+      this.prune(turnId);
     }
     return st;
+  }
+
+  get retainedTurns(): number {
+    return this.turns.size;
+  }
+
+  /** A dropped turn reads back as an empty placeholder, so the message falls back to its own static text. */
+  private prune(keep?: string) {
+    if (this.turns.size <= MAX_RETAINED_TURNS) return;
+    for (const [id, st] of this.turns) {
+      if (this.turns.size <= MAX_RETAINED_TURNS) break;
+      if (id === keep || this.listeners.has(id) || this.pendingDeltas.has(id) || (st.revision > 0 && !st.isComplete)) continue;
+      this.turns.delete(id);
+    }
   }
 
   subscribe(turnId: string, fn: Listener): () => void {
@@ -51,7 +68,7 @@ export class StreamStore {
     set.add(fn);
     return () => {
       set!.delete(fn);
-      if (!set!.size) this.listeners.delete(turnId);
+      if (!set!.size) { this.listeners.delete(turnId); this.prune(); }
     };
   }
 
