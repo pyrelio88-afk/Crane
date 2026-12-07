@@ -318,7 +318,7 @@ Reads and writes are confined to the role's own working directory. Writing files
 <details>
 <summary><b>What happens when a proxy drops?</b></summary>
 
-Chat requests bound to a dedicated proxy fail with an error instead of switching to a direct connection. Note: the “Test” button in the channel list does not go through the proxy yet.
+Chat requests bound to a dedicated proxy fail with an error instead of switching to a direct connection. The “Test” button in the channel list uses the same proxy and fails the same way when it is down.
 
 </details>
 

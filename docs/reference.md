@@ -1,15 +1,15 @@
 # Crane 技术参考
 
-> 本文是 0.10.1 之前 README 的完整技术内容（角色契约、号池路由、安全架构、HTTP API、目录结构），首页 README 精简后移到这里，内容未删改。
+> 本文是 0.10.1 之前 README 的完整技术内容（角色契约、号池路由、安全架构、HTTP API、目录结构），首页 README 精简后移到这里，并按当前代码校正。
 
 ## 一览：为何为「鹤」
 
-Crane 提供 **Code 模式**与 **Bot 模式**。两个模式各自管理算力和账号，`Ctrl+U` 打开当前模式的算力舱。
+Crane 不再区分 Code / Bot 模式：视图跟着侧栏选中的东西走，选项目会话看代码和终端，选 Bot 看对话和详情；`Ctrl+U` 打开算力舱与额度。
 
 - **Crane 自带网关**。Code 通过 Crane 的 `/v1` 接口和共享渠道处理模型请求、路由与用量记录。需要固定本地端口的客户端可以在 Code 算力舱启用独立监听。
 - **迁移本机数据**。从 Magpie 导入直连供应商、兼容插件账号和历史账单，从 BotArk 导入 Bot、房间、文本历史与账号记录，从 T3 Code 导入隔离 CLI 实例。BotArk 目录须勾选后授权，平台账号在 Crane 的独立分区内登录。
-- **Bot 形象**。内置 13 种造型和 11 种适配深浅色的颜色。对话形象支持眨眼、视线跟随与点击反馈，也可上传自定义头像。
-- **双模式可选角色卡注入**：无论在 Agent 模式还是 Bot 模式，每轮对话均可自由选择 **`不注入角色卡 (纯净直连)`**（剥离 System Persona 与世界书，纯净调用底层模型）或 **`动态注入任意指定角色卡`**。
+- **Bot 形象**。内置 19 种造型、12 种适配深浅色的颜色、6 种表情和 10 种配饰。对话形象支持眨眼、视线跟随与点击反馈，也可上传自定义头像。
+- **双模式可选角色卡注入**：无论在项目会话还是 Bot 对话中，每轮对话均可自由选择 **`不注入角色卡 (纯净直连)`**（剥离 System Persona 与世界书，纯净调用底层模型）或 **`动态注入任意指定角色卡`**。
 
 在 Crane 中，角色不是一段薄薄的 System Prompt，而是一份自足、隔离、可审计的工程契约：
 
@@ -44,7 +44,7 @@ Crane 提供 **Code 模式**与 **Bot 模式**。两个模式各自管理算力�
 
 ---
 
-## 五羽分工：内置角色
+## 六羽分工：内置角色
 
 首次启动时，Crane 会在 `~/.crane/roles.d/` 落盘内置角色模板（仅增量补充，绝不覆盖你的本地修改）：
 
@@ -53,6 +53,7 @@ Crane 提供 **Code 模式**与 **Bot 模式**。两个模式各自管理算力�
 - **学者（`writer`）** —— 讲求出处的研究员。通过回环接口检索本机 Zotero 文献库（`127.0.0.1:23119`）与工作区 `.bib` / `.csl.json`（`zotero_search`），对关键论断建立 SHA-256 逐字引文台账（`evidence_add` / `evidence_check`），并导出含消息、代码哈希、日志、去敏环境与证据复核的五元组可复现包（`provenance_export`）。
 - **守卫（`guard`）** —— 克制诚实的本机安全员。只读扫描工作区疑似凭据与 `package-lock` 清单（`workspace_scan`，无漏洞库时显式标注 `CVE=not_checked`，绝不虚报安全）；经 `exec` 单独批准后采集只读 Windows 安全体检（`system_health`）；经 `write` 批准后将研发残余移入 `.crane-quarantine/<batchId>` 可恢复隔离区并校验 SHA-256 原位还原（`workspace_quarantine`）。不做任何攻击或越权操作。
 - **视频导演（`video-director`）** —— 全流程 AI 视频工作台入口。AIGC 角色立绘卡当前刻意留空（`card-placeholder`），由引擎注入参照 DomoAI InkoAI 的 12 工具管线：一句话解析平台画幅与分镜锚点（`video_plan` / `video_autopilot`）→ 费用预估确认 → Wan 文生图/图生视频与配音生成 → 多轨非线性剪辑、SRT/WebVTT 字幕与人声压低配乐闪避混音（`video_edit`）→ EBU R128 `-16 LUFS` 响度标准化与 MP4 `+faststart` 优化（`video_optimize`）→ 人工审看通过后导出五件套成片包（`video_export`）。
+- **小鹤（`companion`）** —— 温和俏皮的日常聊天伙伴（`chat` 运行时，挂共享号池 `use: "*"`）。用 `remember` 记住用户说过的重要事情，并通过 `recall_memory` 在之后的对话里自然用上；回答简短，像朋友发消息。
 
 ---
 
@@ -91,7 +92,7 @@ Crane 交付真正的原生桌面与移动客户端，而非套壳网页：
    ```bash
    node bin/crane.js serve --lan --tls
    ```
-   本机自动签发 TLS 证书并计算叶子证书 SHA-256 指纹；打开「设置 › 连接与设备」生成 **2 分钟有效的一次性配对二维码**（支持在多块网卡与 `100.64.0.0/10` Tailscale 地址间一键切换），手机扫码即完成 `crane://pair?...&cert256=` 指纹钉扎配对。
+   本机自动签发 TLS 证书并计算叶子证书 SHA-256 指纹；打开「设置 › 设备与局域网接入」生成 **2 分钟有效的一次性配对二维码**（支持在多块网卡与 `100.64.0.0/10` Tailscale 地址间一键切换），手机扫码即完成 `crane://pair?...&cert256=` 指纹钉扎配对。
 2. **自有服务器 / 域名反向代理（API-only 模式）**：
    ```bash
    node bin/crane.js serve --api-only --public-url https://crane.example.com
@@ -126,7 +127,7 @@ Crane 将密钥管理与模型调度拆分为两层：**加密保险库（`Provi
 | 类别 | `preset` 标识 | 协议与特性说明 |
 |---|---|---|
 | **主流大模型官方 API** | `deepseek` / `deepseek-anthropic`、`kimi-cn` / `kimi-intl`、`glm-cn` / `zai`、`qwen-cn` / `qwen-intl`、`gemini`、`openai`、`anthropic` | 自动填充官方端点、认证头与默认环境变量名；支持角色级模型别名映射（绝不静默降级）。 |
-| **会员 / Token Plan 官方 Key** | `kimi-code-cn` / `intl`（含 Anthropic 协议）、`minimax-m-plan*`、`mimo-token-plan-*`（CN / SGP / AMS） | 严格遵循各家公开文档要求（如真实上报 `User-Agent: Crane/0.10.1`），不仿冒私有客户端 ID。 |
+| **会员 / Token Plan 官方 Key** | `kimi-code-cn` / `intl`（含 Anthropic 协议）、`minimax-m-plan*`、`mimo-token-plan-*`（CN / SGP / AMS） | 严格遵循各家公开文档要求（如真实上报 `User-Agent: Crane/<当前版本>`，即 `package.json` 的 version），不仿冒私有客户端 ID。 |
 | **聚合路由与本地推理** | `openrouter`、`siliconflow-cn` / `intl`、`ollama`（`:11434`）、`lmstudio`（`:1234`） | 本地无密钥服务自动启用 `keyOptional: true`。 |
 | **自建多号池与本地网关** | `hark2api`（`:18611`）、`muse-local`（`:18612`）、`new-api`（`:3000`，兼容 One API / BotHub） | 支持 `crane://import-provider` 链接导入（`magpie://import` 仅作一次性迁移入口）、通配模型映射与独立代理槽。Magpie 不作为网关或运行时依赖。 |
 | **原生 ChatGPT 登录** | 号池面板「用 ChatGPT 登录」 | 依 OpenAI 公开开源规范实现动态客户端注册、PKCE S256、JWKS RS256 验签与令牌轮换，直连 `/v1/responses`（`store: false`）。 |
@@ -249,7 +250,7 @@ src/
 ui/                                               # React 19 + Vite + Tailwind v4 双模式工作台（84 品牌矢量图标与灵动 Bot 造型）
 desktop/                                          # Electron 跨平台桌面壳 (desktop/electron/) 与 Windows C# 启动器
 android/                                          # Android 10+ 原生客户端（Keystore 加密 + 证书指纹钉扎）
-roles/ · docs/ · test/                            # 内置角色卡、架构边界文档与 700+ 本地假服务器回归测试套件
+roles/ · docs/ · test/                            # 内置角色卡、架构边界文档与 2000+ 本地假服务器回归测试（core + UI）
 ```
 
 ---
