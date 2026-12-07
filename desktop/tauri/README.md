@@ -22,6 +22,21 @@ npm --prefix desktop/tauri run build    # src-tauri/target/release/bundle/
 CI：`.github/workflows/tauri.yml` 在 ubuntu / macos / windows 上跑 `cargo test` 和 `tauri build`，并把 Tauri 与 Electron 安装包体积写进任务摘要。
 CI: `.github/workflows/tauri.yml` runs `cargo test` and `tauri build` on the three platforms and writes Tauri and Electron installer sizes to the job summary.
 
+## 安装包体积 / Installer sizes
+
+2026-12-07 CI（`.github/workflows/tauri.yml`，commit 688e57a）同一提交、同一 Node 22 / UI 构建下的实测；两者都带完整 Core 与 UI。
+Measured in CI on the same commit; both ship the full Core and UI.
+
+| 平台 / Platform | Tauri | Electron |
+| :--- | ---: | ---: |
+| Windows x64（NSIS） | 28.3 MB | 113.7 MB |
+| macOS arm64（dmg） | 46.0 MB | 119.5 MB |
+| Linux x64（deb） | 51.5 MB | 101.4 MB |
+| Linux x64（AppImage） | 126.4 MB | 124.0 MB |
+
+Tauri 体积大头是随附的 Node 运行时；Linux AppImage 要把 WebKitGTK 一起打进去，所以不比 Electron 小，deb 依赖系统的 `libwebkit2gtk-4.1-0`。
+Most of the Tauri size is the bundled Node runtime; the AppImage carries WebKitGTK itself, while the deb depends on the system package.
+
 ## 结构 / Layout
 
 | 文件 / File | 作用 / Role |
