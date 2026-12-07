@@ -747,7 +747,8 @@ pub async fn crane_bot_view_permissions_refresh(app: AppHandle, bot_id: String) 
     let res = blocking(move || a.state::<Core>().request("GET", &format!("/api/bots/{}/web-permissions", url_encode(&id)), None)).await?;
     let Ok(data) = res else { return Ok(json!({ "ok": false })) };
     let list = data.get("permissions").and_then(Value::as_array).cloned().unwrap_or_default();
-    let mut g = app.state::<Bots>().inner.lock().map_err(|_| "lock")?;
+    let bots = app.state::<Bots>();
+    let mut g = bots.inner.lock().map_err(|_| "lock")?;
     Ok(json!({ "ok": g.views.get_mut(&bot_id).map(|r| {
         r.grants = grants_from(&list);
         r.once.clear();
@@ -767,15 +768,16 @@ pub async fn crane_bot_view_open_signin_external(app: AppHandle, bot_id: String)
 /// Run `f` against a webview of `partition`: the live Bot view when there is one, else a hidden
 /// throwaway child webview opened on the same isolated profile.
 async fn with_partition_view<T: Send + 'static>(app: &AppHandle, partition: &str, network: &str, f: impl FnOnce(&Webview) -> T + Send + 'static) -> Result<T, String> {
+    let bots = app.state::<Bots>();
     let live = {
-        let g = app.state::<Bots>().inner.lock().map_err(|_| "lock")?;
+        let g = bots.inner.lock().map_err(|_| "lock")?;
         g.views.values().find(|r| r.partition == partition).map(|r| r.label.clone())
     };
     if let Some(v) = live.and_then(|l| app.get_webview(&l)) {
         return blocking(move || f(&v)).await;
     }
     let label = {
-        let mut g = app.state::<Bots>().inner.lock().map_err(|_| "lock")?;
+        let mut g = bots.inner.lock().map_err(|_| "lock")?;
         g.seq += 1;
         format!("jar-{}", g.seq)
     };
