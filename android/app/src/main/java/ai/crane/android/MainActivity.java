@@ -183,7 +183,7 @@ public final class MainActivity extends Activity {
         addText(content, tr("在电脑端的 Crane 客户端或命令行开启手机接入后，扫码或输入配对码即可向电脑下达任务、实时同步对话与控制视频制作。", "Pair with your computer over LAN, Tailscale VPN, or HTTPS to dispatch commands, monitor runs live, and review videos."), 14, cMuted(), false);
         addButton(content, tr("扫码 / 输入配对码连接电脑", "Pair with QR / code"), () -> showPairForm(null, null, null, null), true);
         if (savedServers.length() == 0) {
-            addText(content, tr("还没有已配对电脑。请在电脑端打开「设置 › 连接与设备」生成二维码并用手机相机扫描。", "No paired computers yet. Open Settings -> Connection & devices on your computer and scan the pairing QR."), 14, cMuted(), false);
+            addText(content, tr("还没有已配对电脑。请在电脑端打开「设置 › 设备与局域网接入」生成二维码并用手机相机扫描。", "No paired computers yet. Open Settings -> 设备与局域网接入 (Devices & LAN access) on your computer and scan the pairing QR."), 14, cMuted(), false);
         }
         for (int i = 0; i < savedServers.length(); i++) {
             JSONObject item = savedServers.optJSONObject(i);
@@ -1303,7 +1303,7 @@ public final class MainActivity extends Activity {
     private void showPairCheck(String check, boolean mismatch) {
         if (check == null || check.isEmpty()) return;
         String body = mismatch
-                ? tr("核对码 " + check + "\n\n手机算出的核对码与电脑返回的不一致。请在电脑「设置 › 连接与设备」里吊销这台手机，再重新配对。", "Check code " + check + "\n\nThe code this phone derived does not match the one the computer sent. Revoke this phone in Settings -> Connection & devices on the computer, then pair again.")
+                ? tr("核对码 " + check + "\n\n手机算出的核对码与电脑返回的不一致。请在电脑「设置 › 设备与局域网接入」里吊销这台手机，再重新配对。", "Check code " + check + "\n\nThe code this phone derived does not match the one the computer sent. Revoke this phone in Settings -> 设备与局域网接入 (Devices & LAN access) on the computer, then pair again.")
                 : tr("核对码 " + check + "\n\n应与电脑上配对码下方显示的一致。不一致就在电脑上吊销这台手机。", "Check code " + check + "\n\nIt should match the one under the pairing code on your computer. If it does not, revoke this phone on the computer.");
         new AlertDialog.Builder(this)
                 .setTitle(mismatch ? tr("核对码不一致", "Check codes differ") : tr("已配对", "Paired"))

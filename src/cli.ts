@@ -119,7 +119,7 @@ Home: ${home}   (override with CRANE_HOME)`);
         console.log(r.reasked ? `  ↻ ${r.roleId}/${r.sessionId}: ${r.reasked} approval(s) waiting from before the restart — asked again` : `  ↻ ${r.roleId}/${r.sessionId}: unfinished turn closed as interrupted`);
       if (desktop) {
         console.log(lan
-          ? `Crane desktop server is listening on the local network (port ${port}, pid ${process.pid}). Pair a phone from Connection & devices in Settings.\n${LAN_WARNING(tls)}`
+          ? `Crane desktop server is listening on the local network (port ${port}, pid ${process.pid}). Pair a phone from Settings › 设备与局域网接入 (Devices & LAN access).\n${LAN_WARNING(tls)}`
           : `Crane desktop server on http://127.0.0.1:${port}/ (pid ${process.pid}).`);
         return;
       }
