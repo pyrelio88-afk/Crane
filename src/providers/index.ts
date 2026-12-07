@@ -2,6 +2,7 @@ import type { AccountConfig, ModelRequest, ModelReply } from "../types.ts";
 import { OpenAIProvider } from "./openai.ts";
 import { AnthropicProvider } from "./anthropic.ts";
 import { ResponsesProvider } from "./responses.ts";
+export { proxiedFetch } from "../net/proxied-fetch.ts";
 
 export interface Provider {
   complete(req: ModelRequest, onDelta?: (d: { type: "text" | "reasoning"; text: string }) => void): Promise<ModelReply>;

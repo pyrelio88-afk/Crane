@@ -19,7 +19,7 @@ import { writeJsonAtomic } from "./fs/atomic.ts";
 import type { AnyEvent, SessionLog } from "./session.ts";
 import { validateRules } from "./permissions.ts";
 import { PRESETS } from "./providers/presets.ts";
-import { makeProvider } from "./providers/index.ts";
+import { makeProvider, proxiedFetch } from "./providers/index.ts";
 import { BudgetError, parseSince } from "./usage.ts";
 import { getMagpieSyncView, syncMagpieUsage } from "./magpie-usage.ts";
 import { egoStatus, resetEgoStatus } from "./ego.ts";
@@ -1032,8 +1032,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
             }
             const probeModel = p.defaultModel || p.models?.[0];
             const k = resProbe.keyId ? p.keys.find((x) => x.id === resProbe.keyId) : p.keys.find((x) => x.enabled) ?? p.keys[0];
-            const secretKey = k ? crane.vault.secret(k.id) : undefined;
-            if (!probeModel || (!secretKey && !p.keyOptional)) return resProbe;
+            const secretKey = k ? crane.vault.secret(k.id) : undefined, px = p.proxiesRedacted?.length ? crane.vault.expand({ id: "probe", use: p.id, model: probeModel ?? "probe", ...(k ? { credentials: [k.id] } : {}) }, p.owner ?? k?.only)[0]?.proxyUrl ?? null : undefined; // same 1:1 proxy as a real turn, or no fallback
+            if (!probeModel || (!secretKey && !p.keyOptional) || px === null) return resProbe;
             const t1 = Date.now();
             try {
               const prov = makeProvider(
@@ -1044,7 +1044,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
                   model: probeModel,
                   ...(p.keyOptional ? { keyOptional: true } : {}),
                   ...(p.headers ? { headers: p.headers } : {}),
-                  ...(p.apiKeyAuth ? { apiKeyAuth: p.apiKeyAuth } : {}),
+                  ...(p.apiKeyAuth ? { apiKeyAuth: p.apiKeyAuth } : {}), ...(px ? { proxyUrl: px } : {}),
                 },
                 secretKey ?? "",
               );
@@ -1065,11 +1065,11 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
             }
           };
           if (all) {
-            const rawRs = p?.keys.length ? await Promise.all(p.keys.map((k) => crane.vault.test(pid, k.id))) : [await crane.vault.test(pid)];
+            const rawRs = p?.keys.length ? await Promise.all(p.keys.map((k) => crane.vault.test(pid, k.id, fetch, proxiedFetch))) : [await crane.vault.test(pid, undefined, fetch, proxiedFetch)];
             const rs = await Promise.all(rawRs.map((item) => completionFallback(item)));
             return json(res, 200, { results: rs });
           }
-          const single = await crane.vault.test(pid, typeof keyId === "string" ? keyId : undefined);
+          const single = await crane.vault.test(pid, typeof keyId === "string" ? keyId : undefined, fetch, proxiedFetch);
           return json(res, 200, await completionFallback(single));
         }
         // Role pools and the gateway's shared pools alike (BC-03).

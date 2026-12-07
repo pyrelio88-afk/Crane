@@ -919,11 +919,8 @@ export class ProviderVault {
     this.write(d);
   }
 
-  /**
-   * Ask the provider for its model list with one key (cheap, spends no tokens).
-   * OpenAI-compatible: GET {base}/models; Anthropic-compatible: GET {base}/models with the preset's API-key auth scheme.
-   */
-  async test(id: string, keyId?: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; ms: number; models: string[]; error?: string; keyId?: string }> {
+  /** Model list with one key: GET {base}/models (no tokens). A channel with proxies goes only through the slot's own proxy, as expand() hands it to a real turn (fail-closed). */
+  async test(id: string, keyId?: string, fetchImpl: typeof fetch = fetch, proxied?: (url: string, init: { method: string; headers: Record<string, string>; signal?: AbortSignal }, proxyUrl: string) => Promise<Response>): Promise<{ ok: boolean; ms: number; models: string[]; error?: string; keyId?: string }> {
     const p = this.get(id);
     if (!p) throw Object.assign(new Error("no such provider"), { status: 404 });
     if (this.isRetiredGateway(p)) throw badInput("此旧版网关已停用，请配置直连渠道或原生订阅。");
@@ -940,13 +937,15 @@ export class ProviderVault {
       headers["anthropic-version"] = "2023-06-01";
     } else if (key && p.apiKeyAuth === "api-key") headers["api-key"] = key;
     else if (key) headers.authorization = `Bearer ${key}`;
-    const t0 = Date.now();
+    const t0 = Date.now(), slot = p.proxiesRedacted?.length ? this.expand({ id: "probe", use: p.id, model: "probe", ...(k ? { credentials: [k.id] } : {}) }, p.owner ?? k?.only)[0] : undefined;
+    const probeFetch: typeof fetch = !p.proxiesRedacted?.length ? fetchImpl : async (u, i) => slot?.proxyUrl && proxied // proxied: net/proxied-fetch.ts, injected (L1 may not import net)
+      ? proxied(String(u), { method: "GET", headers: i?.headers as Record<string, string>, ...(i?.signal ? { signal: i.signal } : {}) }, slot.proxyUrl) : Promise.reject(new ModelProbeError("专属代理不可用（未取得该渠道的代理通道），已拒绝直连"));
     let out: { ok: boolean; ms: number; models: string[]; error?: string };
     try {
-      const models = await fetchProbeModels(`${baseAddress(p.baseUrl)}/models`, headers, key, fetchImpl);
+      const models = await fetchProbeModels(`${baseAddress(p.baseUrl)}/models`, headers, key, probeFetch);
       out = { ok: true, ms: Date.now() - t0, models };
     } catch (e: any) {
-      out = { ok: false, ms: Date.now() - t0, models: [], error: e instanceof ModelProbeError ? e.message
+      out = { ok: false, ms: Date.now() - t0, models: [], error: e instanceof ModelProbeError || e?.name === "ProxyTunnelError" ? e.message
         : e?.name === "TimeoutError" ? PROBE_TIMEOUT : e?.name === "AbortError" ? "连接测试已取消" : "连接失败，请检查地址、网络和访问权限" };
     }
     this.recordCheck(id, k?.id, out, identity);
