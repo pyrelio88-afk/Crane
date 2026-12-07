@@ -307,7 +307,7 @@ async function startCore() {
   coreStdoutTail = "";
   coreTls = !!(phoneAccess && phoneTls);
   const root = resourceRoot();
-  const cli = join(root, "src", "cli.ts");
+  const bundled = join(root, "core-dist", "cli.mjs"), cli = existsSync(bundled) ? bundled : join(root, "src", "cli.ts"); // pre-bundled Core first
   if (!existsSync(cli)) throw new Error(`Missing Crane Core entry point: ${cli}`);
   const secret = randomBytes(32).toString("base64url");
   const childEnv = withLoopbackNoProxy({ ...process.env, CRANE_HOME: home, CRANE_DESKTOP_SECRET: secret });
@@ -316,7 +316,7 @@ async function startCore() {
   core = utilityProcess.fork(cli, serveArgs, {
     cwd: root,
     env: childEnv,
-    execArgv: ["--experimental-strip-types", "--no-warnings"],
+    execArgv: cli === bundled ? ["--no-warnings"] : ["--experimental-strip-types", "--no-warnings"],
     serviceName: "Crane Core",
     stdio: "pipe",
   });

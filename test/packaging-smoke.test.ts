@@ -8,6 +8,8 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 // @ts-expect-error build.mjs is untyped JS
 import { build as buildPortable } from "../desktop/build.mjs";
+// @ts-expect-error bundle-core.mjs is untyped JS
+import { bundleCore } from "../scripts/bundle-core.mjs";
 
 function httpJson(url: string, method = "POST", body?: unknown): Promise<{ status: number; data: any }> {
   return new Promise((resolvePromise, reject) => {
@@ -40,13 +42,14 @@ function httpJson(url: string, method = "POST", body?: unknown): Promise<{ statu
 
 const ROOT = resolve(".");
 
-async function verifyStagedCore(coreRoot: string, homeDir: string) {
-  const cli = join(coreRoot, "src", "cli.ts");
+async function verifyStagedCore(coreRoot: string, homeDir: string, entry: "source" | "bundled" = "source") {
+  const cli = entry === "bundled" ? join(coreRoot, "core-dist", "cli.mjs") : join(coreRoot, "src", "cli.ts");
   assert.ok(existsSync(cli), `missing ${cli}`);
+  if (entry === "bundled") assert.ok(existsSync(join(coreRoot, "core-dist", "worker-runner.mjs")), "bundled plugin worker missing");
   const secret = randomBytes(24).toString("base64url");
   const child = spawn(
     process.execPath,
-    ["--experimental-strip-types", "--no-warnings", cli, "serve", "--desktop", "--port", "0"],
+    [...(entry === "bundled" ? [] : ["--experimental-strip-types"]), "--no-warnings", cli, "serve", "--desktop", "--port", "0"],
     {
       cwd: coreRoot,
       env: { ...process.env, CRANE_HOME: homeDir, CRANE_DESKTOP_SECRET: secret },
@@ -127,6 +130,13 @@ test("Electron extraResources core layout cold-starts and creates terminal witho
     const pkg = JSON.parse(readFileSync(join(ROOT, "desktop", "electron", "package.json"), "utf8"));
     const extraResources = pkg.build.extraResources as Array<{ from: string; to: string }>;
     const electronDir = join(ROOT, "desktop", "electron");
+    // The dist:* scripts bundle the Core before electron-builder runs; do the same here, into a scratch copy.
+    const coreDist = extraResources.find((r) => r.to === "core/core-dist");
+    assert.ok(coreDist, "Electron package must ship the pre-bundled Core (core/core-dist)");
+    for (const script of ["dist:linux", "dist:win", "dist:mac", "dist:dir"]) {
+      assert.match(pkg.scripts[script], /bundle-core\.mjs.*electron-builder/, `${script} must bundle the Core first`);
+    }
+    bundleCore({ out: resolve(electronDir, coreDist.from), log: () => {} });
     for (const item of extraResources) {
       const src = resolve(electronDir, item.from);
       const dst = resolve(dir, item.to);
@@ -135,7 +145,7 @@ test("Electron extraResources core layout cold-starts and creates terminal witho
     }
     const coreRoot = join(dir, "core");
     assert.equal(existsSync(join(coreRoot, "desktop")), false, "packaged core must stay self-contained without desktop/");
-    await verifyStagedCore(coreRoot, join(dir, "home"));
+    await verifyStagedCore(coreRoot, join(dir, "home"), "bundled");
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
   }

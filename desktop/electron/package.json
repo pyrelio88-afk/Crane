@@ -7,10 +7,10 @@
   "license": "MIT",
   "main": "main.mjs",
   "scripts": {
-    "dist:linux": "node prepare-icons.mjs && electron-builder --linux AppImage deb",
-    "dist:win": "node prepare-icons.mjs && electron-builder --win nsis",
-    "dist:mac": "node prepare-icons.mjs && electron-builder --mac dmg",
-    "dist:dir": "node prepare-icons.mjs && electron-builder --dir"
+    "dist:linux": "node prepare-icons.mjs && node ../../scripts/bundle-core.mjs && electron-builder --linux AppImage deb",
+    "dist:win": "node prepare-icons.mjs && node ../../scripts/bundle-core.mjs && electron-builder --win nsis",
+    "dist:mac": "node prepare-icons.mjs && node ../../scripts/bundle-core.mjs && electron-builder --mac dmg",
+    "dist:dir": "node prepare-icons.mjs && node ../../scripts/bundle-core.mjs && electron-builder --dir"
   },
   "devDependencies": {
     "electron": "45.3.3",
@@ -42,6 +42,13 @@
       {
         "from": "../../src",
         "to": "core/src",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../../core-dist",
+        "to": "core/core-dist",
         "filter": [
           "**/*"
         ]
@@ -140,7 +147,11 @@
         "libsecret-1-0"
       ],
       "artifactName": "Crane-Desktop-${version}-linux-${arch}.${ext}"
-    }
+    },
+    "electronLanguages": [
+      "en-US",
+      "zh-CN"
+    ]
   },
   "homepage": "https://github.com/pyrelio88-afk/Crane",
   "desktopName": "crane.desktop"

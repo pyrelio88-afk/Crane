@@ -2,9 +2,10 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
+import { reiconOutlineOnly } from "./reicon-outline-only.ts";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), reiconOutlineOnly()],
   server: {
     fs: { allow: [".", "../assets/brand-icons", "../src"].map((path) => fileURLToPath(new URL(path, import.meta.url))) },
     port: 5173,

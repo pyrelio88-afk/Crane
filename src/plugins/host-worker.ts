@@ -1,8 +1,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { scrubbedEnv } from "../security/env.ts";
 import { LOCKED_CREDENTIALS, readSecrets, tryReadSecrets, writeSecrets } from "../security/secret-store.ts";
 import { registerPluginSecrets } from "../security/redact.ts";
@@ -10,6 +9,7 @@ import { HttpError, type ModelReply, type ModelRequest } from "../types.ts";
 import { isHttpErrorStatus, narrowErrorStatus } from "../http-status.ts";
 import type { InstalledPlugin, PluginRegistry } from "./registry.ts";
 import { CrashBreaker } from "./crash-breaker.ts";
+import { WORKER_READ_ROOT, WORKER_RUNNER_PATH } from "./runner-path.ts";
 
 export interface OpaqueAccountRef {
   handle: string;
@@ -42,8 +42,6 @@ interface WorkerInstance {
     onDelta?: (d: { type: "text" | "reasoning"; text: string }) => void;
   }>;
 }
-
-const WORKER_RUNNER_PATH = join(dirname(fileURLToPath(import.meta.url)), "worker-runner.ts");
 
 /**
  * Isolated Plugin Host running each active JS plugin (`provider-auth` / `gw-middleware`)
@@ -194,7 +192,7 @@ export class PluginHost {
       // own install dir: no Crane home (secrets/keys.json + master.key), no fs writes, no child processes.
       // Network is NOT covered by Node 22's model; the fetch-level egress allowlist stays best-effort.
       execArgv: ["--experimental-strip-types", "--no-warnings", "--permission",
-        `--allow-fs-read=${join(dirname(WORKER_RUNNER_PATH), "..")}`, `--allow-fs-read=${plugin.installDir}`],
+        `--allow-fs-read=${WORKER_READ_ROOT}`, `--allow-fs-read=${plugin.installDir}`],
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
 
