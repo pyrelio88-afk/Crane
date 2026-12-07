@@ -47,3 +47,17 @@ test("banned explanatory copy does not ship in the UI", () => {
     .flatMap((p) => BANNED.filter((s) => read(p).includes(s)).map((s) => `${p}: ${s}`));
   assert.deepEqual(hits, []);
 });
+
+// was: 「账号数据…禁止写入…提交记录、测试报告」— Zhipu keys (`<32 hex>.<16 alnum>`) are the format of this project's real
+// upstream; unlike the scan above this one covers tests and fixtures too. The single allowed value is the synthetic
+// key test/rb1-bc22-pool-key-redact.test.ts uses to prove redaction.
+test("no Zhipu-format API key anywhere in tracked files except the one synthetic redaction fixture", () => {
+  const ZHIPU = /\b[0-9a-f]{32}\.[A-Za-z0-9]{16}\b/g;
+  const FIXTURE = "test/rb1-bc22-pool-key-redact.test.ts";
+  const hits = tracked.filter((p) => textFile(p) && !/package-lock\.json$/.test(p) && statSync(join(ROOT, p)).size < 2_000_000)
+    .flatMap((p) => [...read(p).matchAll(ZHIPU)].map((m) => `${p}\t${m[0]}`));
+  // The fixture holds exactly one synthetic key (the literal is not repeated here, so this file stays clean).
+  assert.equal(hits.filter((h) => h.startsWith(`${FIXTURE}\t`)).length, 1);
+  hits.splice(0, hits.length, ...hits.filter((h) => !h.startsWith(`${FIXTURE}\t`)));
+  assert.deepEqual(hits, []);
+});
