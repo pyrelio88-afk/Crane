@@ -21,7 +21,7 @@
     "test": "npm run test:core && npm run test:ui",
     "audit": "node --experimental-strip-types --no-warnings scripts/objective-audit.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint -c scripts/eslint.config.mjs --max-warnings 0 src scripts test bin desktop && npm run arch",
+    "lint": "eslint -c scripts/eslint.config.mjs --max-warnings 0 src scripts test bin desktop && npm run arch && node scripts/check-agent-docs.mjs",
     "arch": "node scripts/arch-metrics.mjs --check",
     "arch:update": "node scripts/arch-metrics.mjs --update-baseline",
     "review": "node --experimental-strip-types --no-warnings scripts/review.ts",

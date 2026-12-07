@@ -1,0 +1,378 @@
+{
+  "BotRecord": {
+    "file": "src/bots.ts",
+    "fields": {
+      "id": "required",
+      "kind": "required",
+      "presetId": "optional",
+      "name": "required",
+      "description": "optional",
+      "transport": "required",
+      "roleId": "optional",
+      "avatar": "optional",
+      "avatarShape": "optional",
+      "avatarColor": "optional",
+      "avatarExpression": "optional",
+      "avatarAccessory": "optional",
+      "avatarAccessories": "optional",
+      "accountHandle": "optional",
+      "injectPersona": "optional",
+      "personaRoleId": "optional",
+      "migratedFrom": "optional",
+      "externalId": "optional",
+      "externalAccountId": "optional",
+      "botArkNotes": "optional",
+      "group": "optional",
+      "order": "optional",
+      "lastActivity": "optional",
+      "lastActivityAt": "optional",
+      "url": "optional",
+      "partition": "required",
+      "pinned": "optional",
+      "projectId": "optional",
+      "archivedAt": "optional",
+      "hasProxy": "optional",
+      "proxyLabel": "optional",
+      "networkMode": "optional",
+      "webPermissions": "optional",
+      "mcpOverrides": "optional",
+      "vaultMountIds": "optional",
+      "computeHost": "optional",
+      "runtimeBinding": "optional",
+      "hasBotApiKey": "optional",
+      "budget": "optional",
+      "hermesDetected": "optional",
+      "derivedSessions": "optional",
+      "createdAt": "required",
+      "updatedAt": "required"
+    }
+  },
+  "BotSessionRecord": {
+    "file": "src/bots.ts",
+    "fields": {
+      "id": "required",
+      "botId": "required",
+      "title": "required",
+      "scope": "required",
+      "derivedFromThreadId": "optional",
+      "derivedFromThreadTitle": "optional",
+      "lastActivity": "optional",
+      "lastActivityAt": "optional",
+      "projectId": "optional",
+      "pinned": "optional",
+      "createdAt": "required",
+      "updatedAt": "required"
+    }
+  },
+  "VaultMount": {
+    "file": "src/bots.ts",
+    "fields": {
+      "id": "required",
+      "label": "required",
+      "rootPath": "required",
+      "addedAt": "required"
+    }
+  },
+  "BotWebPermissionGrant": {
+    "file": "src/bots.ts",
+    "fields": {
+      "origin": "required",
+      "permission": "required",
+      "grantedAt": "required"
+    }
+  },
+  "ProjectConfig": {
+    "file": "src/projects.ts",
+    "fields": {
+      "id": "required",
+      "name": "required",
+      "color": "required",
+      "monogram": "required",
+      "repos": "required",
+      "primaryRepo": "required",
+      "wslDistro": "optional",
+      "worktreeBaseBranch": "optional",
+      "scripts": "required",
+      "execution": "optional",
+      "createdAt": "required",
+      "updatedAt": "required"
+    }
+  },
+  "ProjectScript": {
+    "file": "src/projects.ts",
+    "fields": {
+      "id": "required",
+      "label": "required",
+      "command": "required",
+      "cwd": "optional"
+    }
+  },
+  "VaultKey": {
+    "file": "src/vault.ts",
+    "fields": {
+      "id": "required",
+      "name": "required",
+      "fp": "required",
+      "hint": "required",
+      "enabled": "required",
+      "added": "required",
+      "weight": "optional",
+      "models": "optional",
+      "expiresAt": "optional",
+      "note": "optional",
+      "only": "optional"
+    }
+  },
+  "VaultProvider": {
+    "file": "src/vault.ts",
+    "fields": {
+      "id": "required",
+      "name": "required",
+      "preset": "optional",
+      "protocol": "required",
+      "baseUrl": "required",
+      "region": "optional",
+      "enabled": "required",
+      "mode": "required",
+      "keys": "required",
+      "accounts": "optional",
+      "models": "required",
+      "defaultModel": "optional",
+      "keyOptional": "optional",
+      "apiKeyAuth": "optional",
+      "headers": "optional",
+      "added": "required",
+      "owner": "optional",
+      "checked": "optional",
+      "autoCooldown": "optional",
+      "affinity": "optional",
+      "useFirst": "optional",
+      "noStandIn": "optional",
+      "maxImages": "optional",
+      "contextWindow": "optional",
+      "vision": "optional",
+      "autoDisableAfter": "optional",
+      "modelMap": "optional",
+      "rateWindows": "optional",
+      "proxiesRedacted": "optional",
+      "proxyBindings": "optional",
+      "tags": "optional",
+      "keyChecks": "optional",
+      "botAllow": "optional"
+    }
+  },
+  "VaultAccount": {
+    "file": "src/vault.ts",
+    "fields": {
+      "id": "required",
+      "name": "required",
+      "plan": "optional",
+      "header": "optional",
+      "value": "optional",
+      "agent": "optional",
+      "ref": "optional",
+      "alias": "optional",
+      "only": "optional",
+      "chatgpt": "optional",
+      "plugin": "optional",
+      "enabled": "required",
+      "added": "required",
+      "weight": "optional",
+      "expiresAt": "optional",
+      "note": "optional"
+    }
+  },
+  "BotAccount": {
+    "file": "src/bot-accounts.ts",
+    "fields": {
+      "id": "required",
+      "platformId": "required",
+      "displayName": "required",
+      "handle": "optional",
+      "partition": "required",
+      "status": "required",
+      "source": "required",
+      "botIds": "required",
+      "hasProxy": "required",
+      "proxyLabel": "optional",
+      "proxyFailClosed": "required",
+      "networkMode": "optional",
+      "quota": "optional",
+      "externalId": "optional",
+      "createdAt": "required",
+      "updatedAt": "required",
+      "lastCheckedAt": "optional"
+    }
+  },
+  "BotAccountQuota": {
+    "file": "src/bot-accounts.ts",
+    "fields": {
+      "label": "required",
+      "remaining": "optional",
+      "limit": "optional",
+      "resetAt": "optional"
+    }
+  },
+  "ProviderInstance": {
+    "file": "src/provider-instances.ts",
+    "fields": {
+      "id": "required",
+      "agent": "required",
+      "displayName": "required",
+      "enabled": "required",
+      "concurrencyLimit": "required",
+      "activeLeases": "required",
+      "poolTags": "required",
+      "binaryPath": "optional",
+      "args": "optional",
+      "profileDir": "optional",
+      "sharedFromPrimary": "optional",
+      "backend": "optional",
+      "defaultModel": "optional",
+      "discoveredModels": "required",
+      "authStatus": "required",
+      "plan": "optional",
+      "quotaWindows": "optional",
+      "cooldownUntil": "optional",
+      "cooldownReason": "optional",
+      "lastProbedAt": "optional",
+      "lastUsedAt": "optional",
+      "lastError": "optional",
+      "importedFrom": "optional",
+      "createdAt": "required",
+      "updatedAt": "required"
+    }
+  },
+  "SettingsValues": {
+    "file": "src/settings.ts",
+    "fields": {
+      "theme": "required",
+      "language": "required",
+      "font": "required",
+      "fontSize": "required",
+      "serverName": "required"
+    }
+  },
+  "RoomMeta": {
+    "file": "src/rooms.ts",
+    "fields": {
+      "id": "required",
+      "title": "required",
+      "members": "required",
+      "sessions": "required",
+      "created": "required",
+      "discussion": "optional",
+      "seal": "optional",
+      "vaultMountIds": "optional",
+      "mcpOverrides": "optional",
+      "externalId": "optional",
+      "mode": "optional",
+      "maxReplies": "optional",
+      "forkedFrom": "optional",
+      "pinned": "optional",
+      "projectId": "optional",
+      "migratedFrom": "optional",
+      "unfiledFrom": "optional",
+      "memberCompute": "optional"
+    }
+  },
+  "RoomEntry": {
+    "file": "src/rooms.ts",
+    "fields": {
+      "id": "required",
+      "ts": "required",
+      "from": "required",
+      "text": "required",
+      "status": "optional",
+      "sessionId": "optional",
+      "issue": "optional",
+      "externalId": "optional",
+      "to": "optional",
+      "kind": "optional",
+      "reason": "optional",
+      "discussion": "optional",
+      "maxTurns": "optional"
+    }
+  },
+  "FinalDeliverableSeal": {
+    "file": "src/rooms.ts",
+    "fields": {
+      "id": "required",
+      "from": "required",
+      "title": "required",
+      "content": "required",
+      "sealedAt": "required",
+      "entryId": "required"
+    }
+  },
+  "Discussion": {
+    "file": "src/rooms.ts",
+    "fields": {
+      "id": "required",
+      "topic": "required",
+      "members": "required",
+      "maxTurns": "required",
+      "stop": "required",
+      "tokenCap": "optional",
+      "costCap": "optional",
+      "state": "required",
+      "turn": "required",
+      "speaker": "optional",
+      "tokens": "required",
+      "cost": "required",
+      "reason": "optional",
+      "started": "required",
+      "ended": "optional"
+    }
+  },
+  "DeliveryRecord": {
+    "file": "src/bot-delivery.ts",
+    "fields": {
+      "botId": "required",
+      "requestId": "required",
+      "fingerprint": "required",
+      "status": "required",
+      "version": "optional",
+      "text": "optional",
+      "error": "optional",
+      "sessionId": "optional",
+      "prompt": "optional",
+      "model": "optional",
+      "runId": "optional",
+      "baselineCount": "optional",
+      "baselineLastId": "optional",
+      "baselineLastTs": "optional",
+      "cancelled": "optional",
+      "upstreamOutput": "optional",
+      "createdAt": "required",
+      "updatedAt": "required"
+    }
+  },
+  "TodoItem": {
+    "file": "src/types/session.ts",
+    "fields": {
+      "id": "required",
+      "text": "required",
+      "status": "required",
+      "note": "optional"
+    }
+  },
+  "MemoryFact": {
+    "file": "src/types/memory.ts",
+    "fields": {
+      "key": "required",
+      "note": "required",
+      "recordedAt": "required",
+      "source": "optional",
+      "supersededAt": "optional"
+    }
+  },
+  "MemorySource": {
+    "file": "src/types/memory.ts",
+    "fields": {
+      "sessionId": "required",
+      "turn": "required",
+      "origin": "optional"
+    }
+  }
+}
