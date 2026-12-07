@@ -1,15 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
-  CircleUserRound,
-  Columns3,
   Copy,
   CornerDownLeft,
-  Gauge,
   TextSearch,
-  PanelRight,
-  Puzzle,
-  Settings,
   Download,
   KeyRound,
   Keyboard,
@@ -28,6 +22,8 @@ import { Dialog } from "./ui/Dialog.tsx";
 import { PersonaAvatar, VendorBrandIcon } from "./BrandIcons.tsx";
 import { ConfirmActionButton, FieldError, InlineBanner } from "./InlineFeedback.tsx";
 import { Button } from "./ui/Button.tsx";
+import { paletteActions, paletteMatches } from "./palette-actions.ts";
+import { SHORTCUTS } from "../lib/shortcut-catalog.ts";
 import { ReviewerSettings } from "./ReviewerSettings.tsx";
 
 // ---------------------------------------------------------------------------
@@ -357,7 +353,6 @@ export function CommandPaletteModal({
   const open = useAppStore((s) => s.paletteOpen);
   const mode = useAppStore((s) => s.mode);
   const setModal = useAppStore((s) => s.setModal);
-  const toggleWorkbench = useAppStore((s) => s.toggleWorkbench);
 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<any[]>([]);
@@ -366,16 +361,7 @@ export function CommandPaletteModal({
   const searchSeqRef = useRef(0);
   const paletteListId = useId().replace(/:/g, "");
 
-  type PaletteAction = { id: string; title: string; keys?: string; icon: React.ComponentType<{ size?: number; "aria-hidden"?: boolean }>; run: () => void };
-  const actions: PaletteAction[] = [
-    ...(mode === "code"
-      ? [{ id: "act-quota", title: "打开 Code 算力舱与额度", keys: "Ctrl U", icon: Gauge, run: () => setModal("quotaOpen", true) }]
-      : [{ id: "act-bot-pool", title: "打开 Bot 算力舱", keys: "Ctrl U", icon: CircleUserRound, run: () => setModal("botPoolOpen", true) }]),
-    { id: "act-plugins", title: "打开按需插件与适配器商店", icon: Puzzle, run: () => setModal("pluginsOpen", true) },
-    { id: "act-eval", title: "打开多模型并行评测器", icon: Columns3, run: () => setModal("evalOpen", true) },
-    { id: "act-wb", title: "切换右侧工作台抽屉", keys: "Ctrl I", icon: PanelRight, run: () => toggleWorkbench() },
-    { id: "act-settings", title: "打开系统设置", keys: "Ctrl ,", icon: Settings, run: () => setModal("settingsOpen", true) },
-  ];
+  const actions = paletteActions(mode);
 
   useEffect(() => {
     const seq = ++searchSeqRef.current;
@@ -409,7 +395,7 @@ export function CommandPaletteModal({
 
   const trimmedQuery = query.trim();
   const needle = trimmedQuery.toLowerCase();
-  const filteredActions = actions.filter((a) => !needle || a.title.toLowerCase().includes(needle));
+  const filteredActions = actions.filter((a) => paletteMatches(a, needle));
   const activeHits = hitsQuery === trimmedQuery ? hits : [];
   const rows = [
     ...filteredActions.map((a) => ({ kind: "action" as const, id: a.id, title: a.title, item: a })),
@@ -1035,18 +1021,7 @@ export function SettingsModal() {
       {tab === "reviewer" && <ReviewerSettings />}
       {tab === "shortcuts" && (
         <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-          {[
-            ["Ctrl+U / ⌘U", "打开算力舱与额度"],
-            ["Ctrl+K / ⌘K", "全局命令与对话全文检索"],
-            ["Ctrl+Shift+P / ⌘⇧P", "打开命令面板"],
-            ["Ctrl+B / ⌘B", "显示或隐藏侧栏"],
-            ["Ctrl+J / ⌘J", "Code 切换终端，Bot 与群聊打开详情"],
-            ["Ctrl+` / ⌘`", "切换 Code 终端"],
-            ["Ctrl+I / ⌘I", "折叠 / 展开右侧工作台抽屉"],
-            ["Ctrl+, / ⌘,", "打开系统设置"],
-            ["Ctrl+Shift+T", "恢复刚关闭的工作线程"],
-            ["长按 Ctrl+Q", "桌面端防误退确认守卫"],
-          ].map(([k, d]) => (
+          {SHORTCUTS.map(({ keys: k, label: d }) => (
             <div key={k} className="flex items-center justify-between rounded-[var(--radius-sm)] bg-[var(--cr-fill)] px-4 py-3">
               <span className="flex items-center gap-2 text-[var(--fg-2)]">
                 <Keyboard /> {d}

@@ -126,7 +126,7 @@ interface AppState {
   pluginsOpen: boolean;
   paletteOpen: boolean;
   settingsOpen: boolean;
-  settingsEntry: "appearance" | "devices";
+  settingsEntry: "appearance" | "devices" | "shortcuts";
   evalOpen: boolean;
   soundEnabled: boolean;
   openOverlayCount: number;

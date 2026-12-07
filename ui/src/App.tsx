@@ -11,6 +11,7 @@ import { applySavedLanguage, applyThemeToDocument, applyTypographyToDocument, ge
 import { normalizeSearchHit } from "./lib/navigation.ts";
 import { selectedKindOf } from "./lib/nav-slots.ts";
 import { paneShortcutFor } from "./lib/pane-shortcuts.ts";
+import { isShortcutSheetKey } from "./lib/shortcut-catalog.ts";
 import { publishRoomActivity } from "./modes/bot/room-activity.ts";
 
 const AgentModeWorkspace = lazy(() =>
@@ -300,9 +301,9 @@ export function App() {
         useAppStore.getState().openAccountPool();
       } else if (e.key === "[" && !e.shiftKey) {
         if (useAppStore.getState().goBack()) e.preventDefault();
-      } else if (e.key === ",") {
+      } else if (e.key === "," || isShortcutSheetKey(e)) {
         e.preventDefault();
-        setModal("settingsOpen", true);
+        setModal("settingsOpen", true, e.key === "," ? "appearance" : "shortcuts");
       } else if (key === "q") {
         e.preventDefault();
         if (!e.repeat) {
