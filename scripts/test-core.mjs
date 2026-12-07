@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const VALUE_FLAGS = new Set([
@@ -66,9 +67,18 @@ const args = [
   ...extra,
   ...files,
 ];
+// Tests never see the real user home: CRANE_USER_HOME and CRANE_HOME always point at a fresh throwaway
+// directory, whatever the calling shell has set (test/test-home-isolation.test.ts checks this).
+const testUserHome = mkdtempSync(join(tmpdir(), "crane-test-user-home-"));
 const res = spawnSync(process.execPath, args, {
   stdio: "inherit",
-  env: { ...process.env, CRANE_NO_TERMINAL: process.env.CRANE_NO_TERMINAL ?? "1" },
+  env: {
+    ...process.env,
+    CRANE_NO_TERMINAL: process.env.CRANE_NO_TERMINAL ?? "1",
+    CRANE_USER_HOME: testUserHome,
+    CRANE_HOME: join(testUserHome, ".crane"),
+  },
 });
+rmSync(testUserHome, { recursive: true, force: true });
 if (res.error) throw res.error;
 process.exit(res.status ?? 1);
