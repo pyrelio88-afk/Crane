@@ -1,0 +1,11 @@
+{
+  "$comment": "Reviewed exemptions for scripts/review.ts. Each entry needs a reason. Prefer inline markers (theme-exempt / intro-exempt) where the file format allows comments.",
+  "colours": [
+    {
+      "file": "web/manifest.webmanifest",
+      "reason": "JSON cannot hold CSS variables or comments; review.ts instead checks these equal the light --bg in web/theme.css."
+    }
+  ],
+  "introText": [],
+  "badges": []
+}

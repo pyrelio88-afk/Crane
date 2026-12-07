@@ -1,0 +1,179 @@
+/* ---- R17.7 round 9 · fit, a11y and state polish ---------------------------------------------------
+   Same language as r177/r178 (--r7-* elevation, --r8-sel selection). Loaded last. */
+
+/* 添加 Bot: fits 1280×800 without scrolling. Selection dot sits in the tile's corner as an overlay,
+   so it never eats label width (「Crane 角色」「InstaBox 免费云电脑」 stay whole). */
+.crane-form-label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; margin-top: 0; }
+.crane-botpool-entry.crane-botpool-entry-inline {
+  width: auto; min-width: 0; min-height: 28px; padding: 0 12px; gap: 6px; border-radius: var(--radius-full);
+  font-size: var(--cr-fs-2); color: var(--fg-2); white-space: nowrap;
+  background: var(--cr-canvas);
+  border: 1px solid var(--cr-line); box-shadow: none;
+  transition: color var(--r7-t, 160ms) var(--r7-ease, ease), border-color var(--r7-t, 160ms) var(--r7-ease, ease);
+}
+.crane-botpool-entry.crane-botpool-entry-inline > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
+.crane-botpool-entry.crane-botpool-entry-inline:hover { color: var(--fg); border-color: var(--cr-edge); }
+.crane-botpool-entry.crane-botpool-entry-inline:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+
+.crane-option[aria-checked="true"], .crane-botpool-platform[aria-checked="true"] { padding-right: 10px; }
+.crane-option[aria-checked="true"]::after, .crane-botpool-platform[aria-checked="true"]::after {
+  top: 6px; right: 7px; width: 5px; height: 5px; margin-top: 0; box-shadow: none;
+}
+.crane-botpool-platform > .truncate, .crane-option > span { min-width: 0; }
+.crane-appearance-row-compact { padding-block: 12px; }
+.crane-appearance-row-compact .crane-appearance-preview { width: 38px; height: 38px; border-radius: var(--radius-sm); }
+
+/* Inspector 网络: options that cannot be chosen (account-managed session) read as such. */
+.crane-bi-net-option[aria-disabled="true"]:not([aria-checked="true"]) { opacity: .52; cursor: not-allowed; }
+.crane-bi-net-option[aria-disabled="true"]:not([aria-checked="true"]):hover { background: transparent; }
+
+/* Bot 算力舱: per-account network mode (shared by every Bot bound to the account). */
+.crane-botpool-net { gap: 6px; }
+.crane-botpool-net-select {
+  min-height: 26px; max-width: 112px; padding: 0 20px 0 8px; border-radius: var(--radius-sm); font-size: var(--cr-fs-2); color: var(--fg);
+  background-color: transparent; border: 1px solid var(--cr-line); cursor: pointer;
+}
+.crane-botpool-net-select:hover { border-color: var(--cr-edge); }
+.crane-botpool-net-select:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+.crane-botpool-net-select:disabled { opacity: .6; cursor: progress; }
+
+/* Appearance picker: custom hex = labelled chip with a hex ring, set apart from the preset palette. */
+.crane-swatch-custom-row {
+  display: flex; justify-content: center; width: 100%; padding-top: 15px; margin-top: 4px;
+}
+.crane-swatch-custom-chip {
+  display: inline-flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 14px 0 6px; border-radius: var(--radius-full);
+  font-size: var(--cr-fs-2); color: var(--fg-2); cursor: pointer;
+  background: var(--cr-canvas);
+  border: 1px solid var(--cr-line); box-shadow: none;
+  transition: border-color var(--r7-t, 160ms) var(--r7-ease, ease), color var(--r7-t, 160ms) var(--r7-ease, ease);
+}
+.crane-swatch-custom-chip:hover { color: var(--fg); border-color: var(--cr-edge); }
+.crane-swatch-custom-chip:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+.crane-swatch-custom-chip[aria-pressed="true"] {
+  color: var(--fg); font-weight: 600; background: var(--cr-fill); border-color: var(--cr-ink-1);
+  box-shadow: none;
+}
+.crane-swatch-custom-dot {
+  display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-full); flex: none;
+  background: var(--custom-hex);
+  box-shadow: none;
+  border: 2px solid var(--panel, #fff);
+}
+:root[data-theme="dark"] .crane-swatch-custom-dot { border-color: var(--panel, #141416); }
+.crane-swatch-custom-hex { font: 500 11px/1 var(--font-mono, ui-monospace, monospace); color: var(--fg-3); letter-spacing: .02em; }
+.crane-swatch-custom-chip[aria-pressed="true"] .crane-swatch-custom-hex { color: var(--fg-2); }
+
+.crane-room-empty-face + .crane-room-empty-face { margin-left: -6px; }
+.crane-room-empty-face:nth-child(even) { transform: translateY(4px); }
+.crane-room-empty-face {
+  position: relative;
+  border: 2px solid var(--cr-canvas);
+  box-shadow: none;
+}
+.crane-room-empty-face[data-same-hue="true"] {
+  margin-left: 2px; transform: translateY(-4px) rotate(4deg);
+  border: 2px solid var(--cr-edge);
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) { .crane-room-empty-face { transition: none; } }
+
+/* a11y: the session search shows a visible focus outline. */
+.crane-nav-search:focus-within { outline: 2px solid var(--cr-accent); outline-offset: -1px; border-color: var(--cr-accent); box-shadow: none; }
+
+/* Bot 算力舱: loading skeleton, considered empty/error state, busy refresh. */
+.crane-spin { animation: r9-spin 900ms linear infinite; }
+@keyframes r9-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .crane-spin { animation: none; opacity: .55; } }
+.crane-botpool-loading { display: grid; gap: 12px; padding: 9px 0; }
+.crane-botpool-empty-state { padding: 42px 24px 36px; width: 100%; max-width: none; border-radius: 0;
+  background: transparent;
+  border: 0; }
+
+/* Terminal: one framed surface (strip + plate) matching code blocks' raised-card treatment. */
+.crane-terminal-chips {
+  display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: thin;
+}
+.crane-terminal-chips > .crane-term-chip { flex: none; }
+.crane-terminal-port {
+  flex: 0 0 auto; margin-inline-start: auto; max-width: 90px; min-height: 26px; padding: 0 6px;
+  color: var(--fg-2); background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); font-size: var(--cr-fs-1);
+}
+.crane-terminal-frame {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  border: 1px solid color-mix(in oklab, var(--fg) 10%, transparent);
+  box-shadow: none;
+}
+:root[data-theme="dark"] .crane-terminal-frame {
+  background: #101013; border-color: rgb(255 255 255 / .07);
+  box-shadow: none;
+}
+.crane-terminal-frame > .crane-terminal-plate, .crane-terminal-frame > pre {
+  border: 0; border-radius: 0; margin: 0; box-shadow: none;
+}
+:root[data-theme="dark"] .crane-terminal-frame > .crane-terminal-plate { box-shadow: none; }
+.crane-terminal-strip {
+  display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; height: 28px; padding: 0 12px;
+  font-size: var(--cr-fs-1); color: var(--fg-3);
+  background: color-mix(in oklab, var(--fg) 1.5%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--fg) 8%, transparent);
+}
+.crane-terminal-strip-dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex: none; background: color-mix(in oklab, var(--fg-3) 70%, transparent); }
+.crane-terminal-frame[data-state="running"] .crane-terminal-strip-dot { background: var(--ok); box-shadow: none; }
+.crane-terminal-frame[data-state="exited"] .crane-terminal-strip-dot { background: transparent; border: 1.5px solid var(--fg-3); box-shadow: none; }
+.crane-terminal-strip-name { font-weight: 600; color: var(--fg-2); }
+.crane-terminal-strip-cwd { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); }
+
+/* Evaluator ghost preview reads in light theme too. */
+[data-testid="bot-section-dialog"] .crane-form-foot { margin-top: 2px; margin-bottom: -15px; padding-bottom: 15px; }
+
+.crane-resize-handle:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -3px; border-radius: var(--radius-sm); }
+
+/* ── R17.7 round 10 ───────────────────────────────────────────────────────── */
+.crane-role-config { display: grid; gap: 12px; }
+.crane-role-config-col { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.crane-role-config-host { align-content: start; }
+@media (min-width: 640px) {
+  [data-testid="bot-section-dialog"] .crane-role-config { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 18px; }
+  [data-testid="bot-section-dialog"] .crane-role-config-wide { grid-column: 1 / -1; }
+  [data-testid="bot-section-dialog"] .crane-host-options { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  [data-testid="bot-section-dialog"] .crane-host-options .crane-option { min-height: 32px; }
+}
+.crane-host-cmd {
+  border-radius: var(--radius-sm); padding: 3px 9px; font-family: var(--font-mono, ui-monospace, monospace); color: var(--fg);
+  background: var(--surface); border: 1px solid var(--cr-line); box-shadow: none;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.crane-botpool-error-detail { margin-top: 12px; font-size: var(--cr-fs-2); color: var(--fg-3); max-width: 46ch; }
+.crane-botpool-error-detail > summary { cursor: pointer; border-radius: var(--radius-sm); padding: 3px 6px; }
+.crane-botpool-error-detail > summary:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 1px; }
+.crane-botpool-error-detail > code { display: block; margin-top: 9px; padding: 9px 12px; border-radius: var(--radius-sm); text-align: left;
+  background: color-mix(in oklab, var(--fg) 4%, transparent); font-family: var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-2); }
+.crane-botpool-stat[aria-busy="true"] b { color: var(--fg-3); }
+.crane-vps-grid { display: grid; gap: 9px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+@media (min-width: 640px) {
+  [data-testid="bot-section-dialog"] .crane-vps-grid { grid-template-columns: minmax(0, 1.5fr) 64px minmax(0, 1.05fr) minmax(0, 1.25fr); }
+}
+
+/* Sidebar room avatar pair */
+:is([data-mode-stage="bot"], .crane-shell-slot) .crane-room-cluster-face {
+  border: 2px solid var(--bl-bg, var(--surface));
+  box-shadow: none;
+}
+.crane-bl-room[data-active="true"] .crane-room-cluster-face {
+  border: 2px solid var(--bl-active, var(--surface));
+  box-shadow: none;
+}
+.crane-room-cluster-face[data-same-hue="true"] { margin-left: calc(var(--cluster-size) * -0.12); transform: translateY(2px); }
+:is([data-mode-stage="bot"], .crane-shell-slot) .crane-room-cluster-face[data-same-hue="true"] {
+  border: 2px solid var(--cr-edge);
+  box-shadow: none;
+}
+.crane-bl-room[data-active="true"] .crane-room-cluster-face[data-same-hue="true"] {
+  border: 2px solid var(--cr-ink-2);
+  box-shadow: none;
+}

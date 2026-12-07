@@ -1,0 +1,36 @@
+node_modules
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+# Crane 的本地运行时数据（不要在仓库里出现密钥、会话或工作区）
+.crane/
+roles.d/
+workspaces/
+usage/
+secrets/
+state/
+sessions/
+prices.json
+providers.json
+settings.json
+devices.json
+*.rules.json
+*.plan.md
+# 检查点/临时文件
+*.tmp
+*.bak
+
+
+# 桌面与原生端构建产物
+dist/
+desktop/electron/.generated/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# 冻结资产截图只写到仓库外（scripts/frozen/run.mjs 拒绝仓库内输出目录）；以防万一
+scripts/frozen/**/*.png

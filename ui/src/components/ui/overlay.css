@@ -1,0 +1,27 @@
+/* Overlay primitives (R2b-1, ADR-0009): only what the primitives themselves need. The panels keep their callers'
+   look (menu / popover classes); these rules add no colour of their own beyond the overlay tokens. Tokens only. */
+
+/* Popover / Menu with JS placement: fixed above the scrolling columns, below the toast stack (--z-toast). Was
+   .crane-sb-menu 180; .crane-bot-menu, .crane-pop-menu and .crane-ctab-menu (then absolute) 60. */
+[data-floating="fixed"] { position: fixed; z-index: var(--z-floating); }
+
+/* Submenu (was .crane-cascade / .crane-cascade-menu in system.css). The trigger fills its row. */
+.crane-ui-submenu-host > [role="menuitem"] { width: 100%; }
+.crane-ui-submenu {
+  display: grid; gap: 2px; padding: 4px;
+  background: var(--cr-overlay); color: var(--cr-ink-1);
+}
+/* Desktop: a top-layer panel beside the parent menu (popover="manual"), positioned by Submenu. */
+.crane-ui-submenu[data-desktop="true"] {
+  position: fixed; inset: auto; z-index: var(--z-floating); margin: 0;
+  width: min(212px, calc(100vw - 16px)); max-height: min(420px, calc(100dvh - 16px)); overflow-y: auto;
+  border: 1px solid var(--cr-edge); border-radius: var(--radius-lg);
+}
+/* Touch / narrow: expands inline under its trigger. */
+.crane-ui-submenu[data-desktop="false"] { padding-inline-start: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .crane-ui-submenu[data-desktop="true"] { animation: crane-popover-in var(--dur-fast) var(--ease-out) both; }
+}
+
+/* A popover that takes focus itself (initialFocus="self") shows no ring around the whole panel. */
+[data-popover][tabindex="-1"]:focus { outline: none; }

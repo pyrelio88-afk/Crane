@@ -1,0 +1,265 @@
+/* Button / IconButton primitive styles (R1-15a, ADR-0005). Classes are emitted only by components/ui/Button.tsx.
+   Imported by main.tsx immediately BEFORE r177.css: that is where the legacy button rules they replace sat in the
+   cascade (tokens.css @layer components for the icon button's base, r177.css unlayered for everything else), so every
+   rule that used to win or lose against them still does. Rule-for-rule translation of the legacy rules
+   (.crane-primary/-secondary/-danger/-ghost, .crane-btn-sm/-lg, .crane-icon-button) with the same specificity;
+   the legacy rules stay until R1-15c migrates modes/ and stream/. Colours, radii and transition durations use tokens
+   (still the --r7-* aliases; R1-15c re-points them to --cr-*); px sizes, opacities and the spinner's 700ms / 2s are literals. */
+
+/* -------------------------------------------------------------- IconButton base (was tokens.css @layer components)
+   Layered on purpose: call-site Tailwind utilities (p-0, text-*) override these, exactly as before. Declarations that
+   the unlayered rules below always override (min-width, height, radius, pressed fill, press scale) are not repeated. */
+@layer components {
+  .crane-ui-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    color: var(--fg-2);
+    font-size: var(--cr-fs-3);
+    cursor: pointer;
+  }
+  .crane-ui-icon-button:hover {
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+  .crane-ui-icon-button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+/* -------------------------------------------------------------- Button anatomy (was r177.css "button system") */
+.crane-ui-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 18px;
+  border-radius: var(--radius-full);
+  font-size: var(--cr-fs-3);
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-hover) var(--r7-ease), border-color var(--dur-hover) var(--r7-ease),
+    color var(--dur-hover) var(--r7-ease), transform var(--dur-press) var(--r7-ease-press), filter var(--dur-hover) var(--r7-ease);
+}
+.crane-ui-button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* sizes (md = anatomy) */
+.crane-ui-button--sm {
+  min-height: 28px;
+  padding: 0 14px;
+  font-size: var(--cr-fs-3);
+  border-radius: var(--radius-full);
+}
+.crane-ui-button--lg {
+  min-height: 38px;
+  padding: 0 24px;
+  font-size: var(--cr-fs-4);
+  border-radius: var(--radius-full);
+}
+
+/* primary */
+.crane-ui-button--primary {
+  color: var(--r7-ink-fg);
+  background: var(--r7-ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .crane-ui-button--primary {
+  border-color: transparent;
+  box-shadow: none;
+}
+.crane-ui-button--primary:hover:not(:disabled) {
+  opacity: 0.9;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .crane-ui-button--primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+/* secondary */
+.crane-ui-button--secondary {
+  color: var(--fg);
+  background: var(--cr-canvas);
+  border-color: var(--r7-hair-strong);
+  box-shadow: none;
+}
+.crane-ui-button--secondary:hover:not(:disabled) {
+  background: var(--cr-hover);
+  border-color: var(--cr-edge);
+  box-shadow: none;
+}
+
+/* ghost */
+.crane-ui-button--ghost {
+  color: var(--fg-2);
+  background: transparent;
+}
+.crane-ui-button--ghost:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--r7-ghost-hover);
+}
+
+/* danger */
+.crane-ui-button--danger {
+  color: var(--cr-on-danger);
+  background: var(--r7-danger);
+  border-color: transparent;
+  box-shadow: none;
+}
+.crane-ui-button--danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+/* press */
+@media (prefers-reduced-motion: no-preference) {
+  .crane-ui-button:active:not(:disabled) {
+    transform: translateY(0.5px) scale(0.985);
+  }
+}
+.crane-ui-button--primary:active:not(:disabled) {
+  opacity: 0.85;
+  box-shadow: none;
+}
+.crane-ui-button--secondary:active:not(:disabled) {
+  background: var(--cr-fill);
+  box-shadow: none;
+}
+.crane-ui-button--ghost:active:not(:disabled) {
+  background: var(--r7-ghost-press);
+}
+
+/* disabled & loading (aria-busy) */
+.crane-ui-button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.crane-ui-button--primary[aria-busy="true"],
+.crane-ui-button--secondary[aria-busy="true"],
+.crane-ui-button--danger[aria-busy="true"] {
+  color: transparent !important;
+  pointer-events: none;
+}
+.crane-ui-button--primary[aria-busy="true"]::after,
+.crane-ui-button--secondary[aria-busy="true"]::after,
+.crane-ui-button--danger[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  border: 1.6px solid currentColor;
+  border-color: var(--r7-ink-fg) var(--r7-ink-fg) transparent transparent;
+  animation: crane-ui-spin 700ms linear infinite;
+}
+.crane-ui-button--secondary[aria-busy="true"]::after {
+  border-color: var(--fg) var(--fg) transparent transparent;
+}
+@keyframes crane-ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* -------------------------------------------------------------- IconButton (was r177.css "icon & round buttons") */
+.crane-ui-icon-button {
+  min-width: 32px;
+  min-height: 32px;
+  transition: background-color var(--dur-hover) var(--r7-ease), color var(--dur-hover) var(--r7-ease), transform var(--dur-press) var(--r7-ease-press);
+}
+.crane-ui-icon-button {
+  height: 34px;
+  border-radius: var(--radius-sm);
+}
+.crane-ui-icon-button:hover:not(:disabled) {
+  background: var(--r7-ghost-hover);
+  color: var(--fg);
+  box-shadow: none;
+}
+.crane-ui-icon-button[aria-pressed="true"],
+.crane-ui-icon-button[aria-expanded="true"] {
+  color: var(--fg);
+  background: var(--cr-fill);
+  box-shadow: none;
+}
+.crane-ui-icon-button:active:not(:disabled) {
+  background: var(--r7-ghost-press);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .crane-ui-icon-button:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+}
+
+/* one focus language (same ring as every other control) */
+.crane-ui-button:focus-visible,
+.crane-ui-icon-button:focus-visible {
+  outline: 2px solid var(--r7-focus);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* compact controls keep their label on one line; spans inside ellipsize (zero specificity, as before) */
+:where(.crane-ui-icon-button) {
+  white-space: nowrap;
+}
+:where(.crane-ui-icon-button) > span:not(.sr-only):not(.crane-kbd):not(.crane-pop-kbd) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* small buttons: 32px hit area without changing the drawn size */
+.crane-ui-button--sm {
+  position: relative;
+}
+.crane-ui-button--sm::before {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+  border-radius: inherit;
+}
+
+/* pill radius pinned above context rules (was system.css M2.2 "enforce pill buttons") */
+:root:not(#\#) .crane-ui-button--primary,
+:root:not(#\#) .crane-ui-button--secondary,
+:root:not(#\#) .crane-ui-button--sm {
+  border-radius: var(--radius-full);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crane-ui-button,
+  .crane-ui-icon-button {
+    transition: none;
+  }
+  .crane-ui-button[aria-busy="true"]::after {
+    animation-duration: 2s;
+  }
+}
+@media (forced-colors: active) {
+  .crane-ui-button--primary,
+  .crane-ui-button--secondary,
+  .crane-ui-button--danger {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: ButtonText;
+    box-shadow: none;
+  }
+}

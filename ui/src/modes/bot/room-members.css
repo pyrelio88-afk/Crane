@@ -1,0 +1,6 @@
+/* iter-1203 群聊并入项目: members of a project session in its header (RoomMembersBar). */
+.crane-room-members { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-inline-start: auto; }
+.crane-room-faces { display: inline-flex; align-items: center; }
+.crane-room-face { display: inline-flex; border-radius: 999px; }
+.crane-room-face + .crane-room-face { margin-inline-start: -6px; }
+.crane-room-face-more { margin-inline-start: 4px; font-size: 11px; color: var(--fg-3); }

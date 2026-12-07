@@ -1,0 +1,840 @@
+{
+  "$comment": "R1-01 架构棘轮基线。只允许用 `node scripts/arch-metrics.mjs --update-baseline` 下调；调高需 --allow-raise --reason=\"…\"，理由与日期写入 raised 数组，合并前 Verifier 检查本文件 diff 中的任何上调。定义见 docs/architecture/METRICS.md。",
+  "version": 1,
+  "newFileMaxLines": 400,
+  "maxLines": {
+    "desktop/electron/bot-views.mjs": 1331,
+    "desktop/electron/main.mjs": 1047,
+    "desktop/launcher.cs": 868,
+    "src/accounts.ts": 875,
+    "src/bot-compute.ts": 785,
+    "src/botark-migrator.ts": 639,
+    "src/bots.ts": 1127,
+    "src/channels/manager.ts": 489,
+    "src/context.ts": 572,
+    "src/engine.ts": 3323,
+    "src/gateway/server.ts": 1130,
+    "src/mcp.ts": 590,
+    "src/net/local-proxy-bridge.ts": 517,
+    "src/plugins/installer.ts": 882,
+    "src/plugins/registry.ts": 913,
+    "src/plugins/worker-runner.ts": 637,
+    "src/profiles.ts": 1092,
+    "src/provider-instances.ts": 931,
+    "src/quota-aggregator.ts": 658,
+    "src/role.ts": 922,
+    "src/rooms.ts": 804,
+    "src/routing.ts": 573,
+    "src/runtimes/external.ts": 885,
+    "src/server.ts": 3276,
+    "src/session.ts": 454,
+    "src/tools/guard.ts": 843,
+    "src/tools/zotero.ts": 1085,
+    "src/vault.ts": 1081,
+    "src/video-media.ts": 826,
+    "src/video.ts": 1473,
+    "src/worktrees.ts": 831,
+    "ui/src/avatar/idleEngine.ts": 589,
+    "ui/src/components/CraneBotAvatar.tsx": 654,
+    "ui/src/components/FlowDownKit.tsx": 1061,
+    "ui/src/components/PluginStoreModal.tsx": 566,
+    "ui/src/components/QuotaConsoleModal.tsx": 2065,
+    "ui/src/lib/use-voice-caret.ts": 571,
+    "ui/src/modes/agent/AgentModeWorkspace.tsx": 667,
+    "ui/src/modes/agent/AgentWorkbench.tsx": 965,
+    "ui/src/modes/agent/CodeChrome.tsx": 635,
+    "ui/src/modes/agent/ProjectSidebar.tsx": 625,
+    "ui/src/modes/agent/UnifiedComposer.tsx": 496,
+    "ui/src/modes/bot/BotRosterSidebar.tsx": 1675,
+    "ui/src/modes/bot/BotStage.tsx": 1224,
+    "ui/src/modes/bot/BotWorkbench.tsx": 1526,
+    "ui/src/modes/bot/RoomStage.tsx": 802,
+    "ui/src/store/app-store.ts": 408,
+    "ui/src/stream/StreamingMessage.tsx": 549,
+    "ui/src/styles/modes.css": 468,
+    "ui/src/styles/r176.css": 673,
+    "ui/src/styles/r177.css": 746,
+    "ui/src/styles/tokens.css": 2419
+  },
+  "rawHex": {
+    "css": {
+      "ui/src/components/crane-avatar.css": 1,
+      "ui/src/styles/modes.css": 60,
+      "ui/src/styles/r176.css": 58,
+      "ui/src/styles/r177.css": 81,
+      "ui/src/styles/r178.css": 2,
+      "ui/src/styles/r179.css": 3
+    },
+    "ts": {
+      "ui/src/avatar/plushMaterial.ts": 1,
+      "ui/src/components/CraneBotAvatar.tsx": 27,
+      "ui/src/lib/avatar-theme.ts": 1,
+      "ui/src/lib/bot-appearance.ts": 24,
+      "ui/src/modes/agent/TerminalOutput.tsx": 32
+    }
+  },
+  "magicRadius": {
+    "css": {},
+    "tsx": {}
+  },
+  "crlf": 0,
+  "unusedKeyframes": [],
+  "cycles": {
+    "src": [
+      "engine.ts > rooms.ts"
+    ],
+    "ui": [],
+    "skipped": [
+      "ui/src: tailwindcss"
+    ]
+  },
+  "knip": {
+    "files": 0,
+    "exports": 125,
+    "types": 177,
+    "fileList": [],
+    "exportList": [
+      "src/auth.ts#isLoopback",
+      "src/auth.ts#normCode",
+      "src/automations.ts#AUTOMATION_STATUSES",
+      "src/automations.ts#CHECKIN_MARK",
+      "src/automations.ts#CHECKIN_PROMPT",
+      "src/automations.ts#onceAt",
+      "src/bot-compute.ts#INSTABOX_SPECS_TEXT",
+      "src/bot-compute.ts#execOnComputeHost",
+      "src/bot-compute.ts#validateHttpGatewayUrl",
+      "src/bot-compute.ts#validateSshHost",
+      "src/bot-compute.ts#validateSshUser",
+      "src/bots.ts#BOT_WEB_PERMISSIONS",
+      "src/bots.ts#DEFAULT_BOT_NETWORK_MODE",
+      "src/bots.ts#isBotNetworkMode",
+      "src/bots.ts#isSensitiveVaultRelPath",
+      "src/bots.ts#webPermissionOrigin",
+      "src/deploy.ts#isLoopbackBindHost",
+      "src/frontmatter.ts#parseYamlSubset",
+      "src/home-init.ts#migrateLegacyProviders",
+      "src/home-init.ts#migrateLegacySettings",
+      "src/instructions.ts#INSTRUCTIONS_CAP",
+      "src/instructions.ts#INSTRUCTION_FILES",
+      "src/instructions.ts#chain",
+      "src/mcp.ts#LEGACY_VERSIONS",
+      "src/permissions.ts#globEscape",
+      "src/plugins/installer.ts#PluginInstallError",
+      "src/plugins/installer.ts#verifySha256Hex",
+      "src/plugins/installer.ts#verifySriIntegrity",
+      "src/plugins/registry.ts#ACP_CACHE_TTL_MS",
+      "src/plugins/registry.ts#ACP_REGISTRY_URL",
+      "src/plugins/registry.ts#CURATED_PLUGINS",
+      "src/plugins/registry.ts#PLUGIN_KINDS",
+      "src/plugins/registry.ts#detectIsMusl",
+      "src/plugins/registry.ts#normalizeAgentScopeList",
+      "src/profiles.ts#cliProfileEnvVar",
+      "src/profiles.ts#primaryCliConfigDir",
+      "src/projects.ts#deriveMonogram",
+      "src/projects.ts#deriveProjectColor",
+      "src/providers/sse.ts#TimeoutError",
+      "src/pty-host.ts#assertTerminalCwd",
+      "src/pty-host.ts#extractFileLinks",
+      "src/quota-aggregator.ts#acquireAccountLease",
+      "src/quota-aggregator.ts#classifyWindowKind",
+      "src/quota-aggregator.ts#extractRetryAfterMs",
+      "src/quota-aggregator.ts#isRateLimitError",
+      "src/quota-aggregator.ts#vendorForAgentOrProvider",
+      "src/quota-store.ts#QUOTA_RETRY_AFTER_FAILURE_MS",
+      "src/role.ts#ROLE_CARD_VERSION",
+      "src/roles/drift.ts#DEFAULT_RULES",
+      "src/roles/video.ts#TRANSITIONS",
+      "src/room-talk.ts#PINGPONG_SIMILARITY",
+      "src/room-talk.ts#REPEAT_SIMILARITY",
+      "src/rooms.ts#DISCUSSION_MAX_TURNS",
+      "src/routing.ts#GROUP_ID_RE",
+      "src/routing.ts#GROUP_MAX_DEPTH",
+      "src/routing.ts#pickRule",
+      "src/runtimes/catalog.ts#CLAUDE_BACKENDS",
+      "src/runtimes/external.ts#agentEnv",
+      "src/runtimes/external.ts#claudeAcpPlan",
+      "src/runtimes/external.ts#spawnAgent",
+      "src/runtimes/external.ts#stripInlineReasoningTags",
+      "src/runtimes/index.ts#decide",
+      "src/security/audit.ts#entryHash",
+      "src/security/env.ts#ENV_ALLOWLIST",
+      "src/security/mcp-pins.ts#diffTools",
+      "src/security/mcp-pins.ts#listHash",
+      "src/security/net.ts#BlockedAddressError",
+      "src/security/redact.ts#knownSecretCount",
+      "src/skills.ts#parseSkill",
+      "src/snapshots.ts#gitAvailable",
+      "src/snapshots.ts#gitBin",
+      "src/tools/browser.ts#egoBrowserBin",
+      "src/tools/index.ts#read_output",
+      "src/tools/roles.ts#design_contrast",
+      "src/tools/roles.ts#design_token_lint",
+      "src/tools/roles.ts#inWorkspace",
+      "src/tools/roles.ts#parseSrt",
+      "src/tools/roles.ts#research_claims",
+      "src/tools/roles.ts#research_refs",
+      "src/tools/roles.ts#video_align_durations",
+      "src/tools/roles.ts#video_check_shots",
+      "src/tools/roles.ts#video_estimate_cost",
+      "src/tools/roles.ts#video_qa",
+      "src/tools/roles.ts#video_subtitle_check",
+      "src/tools/session.ts#TODO_STATUSES",
+      "src/video-media.ts#encodeWavPcm16",
+      "src/video-media.ts#readBinaryAsset",
+      "src/vision.ts#RECENT_IMAGES",
+      "src/vision.ts#VISION_MIME",
+      "src/vision.ts#imageNote",
+      "src/worktrees.ts#summarizeUnifiedDiff",
+      "ui/src/App.tsx#default",
+      "ui/src/avatar/idleEngine.ts#ASLEEP_AFTER_DROWSY",
+      "ui/src/avatar/idleEngine.ts#BLINK_TOTAL",
+      "ui/src/avatar/idleEngine.ts#DRIFT_HZ",
+      "ui/src/avatar/idleEngine.ts#drowsyAfter",
+      "ui/src/avatar/idleEngine.ts#hopCurve",
+      "ui/src/avatar/idleEngine.ts#pokeCurve",
+      "ui/src/avatar/idleEngine.ts#sampleFidgetDelay",
+      "ui/src/avatar/idleEngine.ts#sampleReducedBlinkInterval",
+      "ui/src/avatar/plushMaterial.ts#plushHighlightMatrix",
+      "ui/src/components/CraneBotAvatar.tsx#AVATAR_PUPIL",
+      "ui/src/components/CraneBotAvatar.tsx#CRANE_STATUS_LABEL",
+      "ui/src/components/CraneBotAvatar.tsx#plumpSparkle",
+      "ui/src/components/CraneBotAvatar.tsx#prefersReducedMotion",
+      "ui/src/components/CraneBotAvatar.tsx#toneOf",
+      "ui/src/components/FlowDownKit.tsx#ModelExchangeModal",
+      "ui/src/components/UnifiedShell.tsx#openCreateFlow",
+      "ui/src/lib/appearance.ts#FONT_SIZE_STORAGE_KEY",
+      "ui/src/lib/appearance.ts#THEME_STORAGE_KEY",
+      "ui/src/lib/avatar-hue.ts#avatarFillHex",
+      "ui/src/lib/bot-appearance.ts#isCraneWingAccessory",
+      "ui/src/lib/bot-pool.ts#defaultLoginDriver",
+      "ui/src/lib/brand-resolver.ts#FALLBACK_SVG",
+      "ui/src/lib/deferred-delete.ts#UNDO_WINDOW_MS",
+      "ui/src/lib/layout.ts#BOT_RAIL_WIDTH",
+      "ui/src/lib/use-voice-caret.ts#getSpeechRecognitionCtor",
+      "ui/src/lib/use-voice-caret.ts#isVoiceCaretActiveState",
+      "ui/src/modes/agent/CodeChrome.tsx#TOOL_KINDS",
+      "ui/src/modes/agent/ProjectSidebar.tsx#shortAgo",
+      "ui/src/modes/bot/BotStage.tsx#announceBotRunning",
+      "ui/src/modes/bot/BotWorkbench.tsx#BotMemoryRow",
+      "ui/src/modes/bot/inspector-model.ts#PLATFORM_INSPECTOR",
+      "ui/src/modes/bot/inspector-model.ts#ROOM_TABS",
+      "ui/src/modes/bot/inspector-model.ts#readDemoEnvironment"
+    ],
+    "typeList": [
+      "src/automations.ts#Automation",
+      "src/automations.ts#RosterRow",
+      "src/automations.ts#Schedule",
+      "src/bot-compute.ts#BotComputeCapabilities",
+      "src/bot-compute.ts#BotComputeProbeResult",
+      "src/bot-compute.ts#BotSubscriptionCliCapability",
+      "src/bot-delivery.ts#DeliveryMeta",
+      "src/bot-delivery.ts#DeliveryRecord",
+      "src/bot-delivery.ts#DeliveryStatus",
+      "src/botark-migrator.ts#DiscoveredBotArkMessage",
+      "src/bots.ts#BotWebPermission",
+      "src/bots.ts#PlatformBotPreset",
+      "src/bots.ts#VaultMount",
+      "src/changelog.ts#Release",
+      "src/channels/discord.ts#DiscordOptions",
+      "src/channels/lark.ts#HookReply",
+      "src/channels/lark.ts#LarkOptions",
+      "src/channels/manager.ts#Channel",
+      "src/channels/manager.ts#ChannelHealth",
+      "src/channels/outbox.ts#OutgoingKey",
+      "src/channels/stream.ts#DraftTarget",
+      "src/channels/stream.ts#StreamerOptions",
+      "src/channels/telegram.ts#TelegramOptions",
+      "src/channels/webhook.ts#WebhookFormat",
+      "src/channels/webhook.ts#WebhookOptions",
+      "src/crash-guard.ts#CrashGuardOptions",
+      "src/deploy.ts#ServeNetwork",
+      "src/deploy.ts#ServeNetworkRequest",
+      "src/ego.ts#EgoStatus",
+      "src/forge.ts#IssueSummary",
+      "src/forge.ts#PullRequestSummary",
+      "src/frontmatter.ts#FmValue",
+      "src/gateway/masking.ts#MaskCategory",
+      "src/gateway/scheduler.ts#ScheduledTaskKind",
+      "src/gateway/scheduler.ts#ScheduledTaskRecord",
+      "src/gateway/scheduler.ts#TaskRegistration",
+      "src/gateway/server.ts#AutoPickCandidate",
+      "src/gateway/server.ts#AutoPickGroupConfig",
+      "src/gateway/server.ts#GatewayConfig",
+      "src/gateway/server.ts#GatewayStatus",
+      "src/handoff.ts#HandoffBriefInput",
+      "src/handoff.ts#HandoffBriefResult",
+      "src/instructions.ts#InstructionFile",
+      "src/magpie-usage.ts#MagpieSyncResult",
+      "src/magpie-usage.ts#MagpieSyncState",
+      "src/magpie-usage.ts#MagpieSyncView",
+      "src/mcp.ts#McpRoleOptions",
+      "src/mcp.ts#McpState",
+      "src/mcp.ts#McpTool",
+      "src/memory.ts#MemoryOptions",
+      "src/net/local-proxy-bridge.ts#ProxyBridgeHandle",
+      "src/permissions.ts#Risk",
+      "src/permissions.ts#ShellPlatform",
+      "src/permissions.ts#Verdict",
+      "src/platform/terminal.ts#LinuxTerminalPlan",
+      "src/plugins/installer.ts#ExtractedArchiveSummary",
+      "src/plugins/installer.ts#InstallPluginOptions",
+      "src/plugins/registry.ts#AcpBinaryTarget",
+      "src/plugins/registry.ts#AcpDistribution",
+      "src/plugins/registry.ts#AcpPackageTarget",
+      "src/plugins/registry.ts#SelectedAcpDistribution",
+      "src/profiles.ts#DiscoveredMagpiePluginProvider",
+      "src/profiles.ts#DiscoveredMagpieProvider",
+      "src/profiles.ts#LinkItemResult",
+      "src/profiles.ts#MagpieProvidersDiscovery",
+      "src/profiles.ts#ProvisionCliProfileOptions",
+      "src/profiles.ts#SyncClaudeMcpResult",
+      "src/profiles.ts#SyncCodexMcpResult",
+      "src/projects.ts#CreateProjectInput",
+      "src/provider-instances.ts#CreateProviderInstanceInput",
+      "src/provider-instances.ts#ImportT3Result",
+      "src/provider-instances.ts#LaunchLoginResult",
+      "src/provider-instances.ts#ProbeOptions",
+      "src/provider-instances.ts#ProbeResult",
+      "src/provider-instances.ts#UpdateProviderInstanceInput",
+      "src/providers/index.ts#Provider",
+      "src/providers/presets.ts#Preset",
+      "src/providers/sse.ts#SSEEvent",
+      "src/providers/sse.ts#Timeouts",
+      "src/pty-host.ts#TerminalEvent",
+      "src/pty-host.ts#TerminalFileLink",
+      "src/pty-host.ts#TerminalLine",
+      "src/pty-host.ts#TerminalSnapshot",
+      "src/pty-host.ts#TerminalSummary",
+      "src/quota-aggregator.ts#AcquireLeaseOptions",
+      "src/quota-aggregator.ts#FailoverRunOptions",
+      "src/quota-aggregator.ts#QuotaSegment",
+      "src/quota-aggregator.ts#QuotaWindowKind",
+      "src/quota-aggregator.ts#SegmentedQuotaBar",
+      "src/quota-aggregator.ts#UnifiedQuotaSnapshot",
+      "src/quota-store.ts#QuotaSnapshot",
+      "src/role.ts#EditableRole",
+      "src/role.ts#RoleCard",
+      "src/roles/drift.ts#IdentityRule",
+      "src/roles/research.ts#RefIds",
+      "src/rooms.ts#Discussion",
+      "src/rooms.ts#DiscussionStop",
+      "src/rooms.ts#FinalDeliverableSeal",
+      "src/rooms.ts#RoomEntry",
+      "src/rooms.ts#RoomMeta",
+      "src/rooms.ts#RoomUpdate",
+      "src/routing.ts#AffinityEntry",
+      "src/routing.ts#BatchKeyItem",
+      "src/routing.ts#ParsedProviderImport",
+      "src/runtimes/external.ts#AgentStatus",
+      "src/runtimes/external.ts#StreamPiece",
+      "src/security/audit.ts#AuditEntry",
+      "src/security/audit.ts#AuditKind",
+      "src/security/mcp-pins.ts#PinnableTool",
+      "src/security/mcp-pins.ts#ServerPin",
+      "src/security/status.ts#SecretFileStatus",
+      "src/security/status.ts#SecurityStatus",
+      "src/session-recovery-index.ts#RecoveryFileStamp",
+      "src/session.ts#Listener",
+      "src/session.ts#TurnActivity",
+      "src/snapshots.ts#Checkpoint",
+      "src/tls.ts#TlsMaterial",
+      "src/tools/delegate.ts#DelegationRoutingContext",
+      "src/tools/zotero.ts#ZoteroItem",
+      "src/video-media.ts#FfmpegProbe",
+      "src/video-media.ts#Mp4Inspection",
+      "src/video-media.ts#SubtitleCue",
+      "src/video.ts#PlatformPreset",
+      "src/video.ts#StylePreset",
+      "src/video.ts#VideoAsset",
+      "src/video.ts#VideoCharacter",
+      "src/video.ts#VideoContext",
+      "src/video.ts#VideoDiagnostics",
+      "src/video.ts#VideoJob",
+      "src/video.ts#VideoProject",
+      "src/video.ts#VideoShot",
+      "src/video.ts#VideoStyleGuide",
+      "src/video.ts#VideoTimeline",
+      "src/video.ts#VideoTimelineClip",
+      "src/worktrees.ts#DiffFileSummary",
+      "src/worktrees.ts#GitStatusEntry",
+      "src/worktrees.ts#GitStatusSummary",
+      "src/worktrees.ts#ThreadWorktreeBinding",
+      "src/worktrees.ts#WorktreeCheckpoint",
+      "ui/src/avatar/idleEngine.ts#AvatarInputs",
+      "ui/src/avatar/idleEngine.ts#FidgetId",
+      "ui/src/avatar/idleEngine.ts#MotionMode",
+      "ui/src/avatar/idleEngine.ts#SchedulerEnv",
+      "ui/src/avatar/idleEngine.ts#Spring",
+      "ui/src/avatar/plushMaterial.ts#PlushVariant",
+      "ui/src/components/BotMentionMenu.tsx#AtMentionMatch",
+      "ui/src/components/CraneBotAvatar.tsx#AvatarGeometry",
+      "ui/src/components/CraneBotAvatar.tsx#CraneBotAvatarProps",
+      "ui/src/components/InlineFeedback.tsx#BannerTone",
+      "ui/src/generated/brand-icons.ts#BrandIconEntry",
+      "ui/src/lib/appearance.ts#ThemePreference",
+      "ui/src/lib/avatar-hue.ts#AvatarFace",
+      "ui/src/lib/bot-pool.ts#LoginOutcome",
+      "ui/src/lib/brand-resolver.ts#ResolvedBrandSpec",
+      "ui/src/lib/error-copy.ts#ErrorCopy",
+      "ui/src/lib/layout.ts#PaneLayout",
+      "ui/src/lib/nav-slots.ts#SelectedKind",
+      "ui/src/lib/pane-shortcuts.ts#PaneShortcut",
+      "ui/src/lib/scroll-memory.ts#SavedScrollPosition",
+      "ui/src/lib/terminal-chips.ts#TerminalChip",
+      "ui/src/lib/use-voice-caret.ts#UseVoiceCaretOptions",
+      "ui/src/lib/use-voice-caret.ts#UseVoiceCaretResult",
+      "ui/src/modes/agent/CodeChrome.tsx#ToolKind",
+      "ui/src/modes/bot/bot-network.ts#BotNetworkLabel",
+      "ui/src/modes/bot/inspector-model.ts#PlatformInspectorSpec",
+      "ui/src/modes/bot/inspector-model.ts#PlatformTab",
+      "ui/src/modes/bot/inspector-model.ts#PlatformTabId",
+      "ui/src/modes/bot/platform-capabilities.ts#InspectorSubject",
+      "ui/src/modes/bot/platform-capabilities.ts#InspectorTabSpec",
+      "ui/src/modes/bot/platform-capabilities.ts#PlatformAccessKind",
+      "ui/src/modes/bot/platform-capabilities.ts#PlatformCapabilityDescriptor",
+      "ui/src/store/app-store.ts#HandoffQuote",
+      "ui/src/store/app-store.ts#LanguageCode",
+      "ui/src/store/app-store.ts#ReturnPoint",
+      "ui/src/store/app-store.ts#ToastItem",
+      "ui/src/store/app-store.ts#UIMode",
+      "ui/src/stream/stream-store.ts#StreamTurnState"
+    ]
+  },
+  "dependencies": {
+    "knownViolations": [
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/bot-compute.ts",
+        "to": "src/providers/presets.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/bot-compute.ts",
+        "to": "src/runtimes/catalog.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/bot-compute.ts",
+        "to": "src/runtimes/external.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/bot-compute.ts",
+        "to": "src/tools/index.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/home-init.ts",
+        "to": "src/accounts.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/home-init.ts",
+        "to": "src/providers/presets.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/profiles.ts",
+        "to": "src/providers/presets.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/profiles.ts",
+        "to": "src/runtimes/catalog.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/provider-instances.ts",
+        "to": "src/runtimes/catalog.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/role.ts",
+        "to": "src/accounts.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/role.ts",
+        "to": "src/providers/presets.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/role.ts",
+        "to": "src/routing.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/role.ts",
+        "to": "src/runtimes/catalog.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/role.ts",
+        "to": "src/tools/index.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/session.ts",
+        "to": "src/routing.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/usage.ts",
+        "to": "src/accounts.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/vault.ts",
+        "to": "src/accounts.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/vault.ts",
+        "to": "src/providers/presets.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/vault.ts",
+        "to": "src/routing.ts"
+      },
+      {
+        "rule": "src-layer-l1-no-upward",
+        "from": "src/vault.ts",
+        "to": "src/vision.ts"
+      },
+      {
+        "rule": "src-layer-l3-no-upward",
+        "from": "src/engine.ts",
+        "to": "src/gateway/scheduler.ts"
+      },
+      {
+        "rule": "src-layer-l3-no-upward",
+        "from": "src/engine.ts",
+        "to": "src/gateway/server.ts"
+      }
+    ]
+  },
+  "raised": [
+    {
+      "date": "2026-11-29",
+      "reason": "R1c 修复 S-1/N-8（R1c 复审）：恢复 r1d 为压行而合并成一行的 BotRosterSidebar.tsx import type（9 个类型名）为每行一个，+8 行，1838→1846；比 r1a-pass 的 1845 多的 1 行来自 r1d 把 BotMotionAvatar import 拆成 features/bot-appearance 两个模块。SPEC §七 禁止以合并行满足 max-lines；文件拆分见 R1-35④。",
+      "items": [
+        "max-lines ui/src/modes/bot/BotRosterSidebar.tsx: 1846 > 1838（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-29",
+      "reason": "R1g 复审 S-1：恢复为守 580 行上限而删掉的 step() 分节空行；冻结文件新增 BODY_MOTION 导出，本轮不能拆分",
+      "items": [
+        "max-lines ui/src/avatar/idleEngine.ts: 589 > 580（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R1-15b 按钮迁移：modes/agent 4 个文件各新增一行 import { Button/IconButton } from components/ui/Button.tsx（迁移带来的必要依赖行，不压行）",
+      "items": [
+        "max-lines ui/src/modes/agent/AgentModeWorkspace.tsx: 652 > 651（棘轮）",
+        "max-lines ui/src/modes/agent/CodeChrome.tsx: 685 > 684（棘轮）",
+        "max-lines ui/src/modes/agent/ProjectSidebar.tsx: 710 > 709（棘轮）",
+        "max-lines ui/src/modes/agent/UnifiedComposer.tsx: 498 > 497（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R1i S-1: toAttention import replaces hand-written task.state map",
+      "items": [
+        "max-lines ui/src/modes/bot/BotWorkbench.tsx: 1551 > 1550（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "merge r1h+r1i: ProjectSidebar = r1h 新增 1 行 Button import（709→710）+ r1i 迁移 StatusDot −3（709→706），合并后 707；两边各自必要的改动，不压行",
+      "items": [
+        "max-lines ui/src/modes/agent/ProjectSidebar.tsx: 707 > 706（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R2a 统一侧栏（ADR-0007）：bots.ts +18（BotRecord/BotSessionRecord 可选 projectId/pinned 字段注释、sessions 读取白名单 2 行、updateSession 8 行）、rooms.ts +7（RoomMeta 可选 forkedFrom/pinned/projectId 与 update 接入 applyFiling）、server.ts +3（会话 PATCH 接受 projectId/pinned）、AgentModeWorkspace.tsx +9（归档/置顶/重命名三个处理器从 JSX 提出，供旧 ProjectSidebar 与新侧栏共用，P4 删除旧列表宿主后回落）；校验器本身放 src/filing.ts 新文件；同批 ProjectSidebar 706→695、BotRosterSidebar 1845→1841 下降。到期（复审 S-5）：P2（视觉对齐、拆 Bot 库）R2b；P4（删除旧列表宿主）最晚 R2d，届时 AgentModeWorkspace 回落到 ≤651；bots.ts/rooms.ts/server.ts 为新增可选字段的永久增量，随 R8-03/R8-12 拆分回落",
+      "items": [
+        "max-lines src/bots.ts: 1087 > 1069（棘轮）",
+        "max-lines src/rooms.ts: 824 > 817（棘轮）",
+        "max-lines src/server.ts: 3236 > 3233（棘轮）",
+        "max-lines ui/src/modes/agent/AgentModeWorkspace.tsx: 660 > 651（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "RL1 凭证 bug 实测修复 + 复审修复（docs/reviews/RL1-review.md S-1…S-6、N-1/N-5/N-7/N-9）。逐文件：src/accounts.ts 802→830（锁定 Key 以 config 失败、turnErrorText 去重、clearUnsupported、unsupportedCred 凭证身份、读不到专属代理 fail closed）→ 拆分 R8-14；src/role.ts 895→908（loadRoles 按角色隔离）→ R8-14；src/plugins/registry.ts 893→912（installRel/entryRel 相对路径，限 plugins/ 内）→ R8-14；src/engine.ts 3232→3246（roleLoadErrors、onAccountSaved 只在用户保存时清标记、换 handle 清标记）→ R8-04；src/vault.ts 1020→1038（readableSecrets、锁定槽位、proxyUnavailable、proxyCredential 视图）→ R8-12；src/gateway/server.ts 1069→1091（锁定 401/409、tokenFp 只对本网关 token 说明锁定；比对逻辑已抽到 gateway/token.ts）→ R8-12；src/server.ts 3233→3237（/api/pool 的 lockedCredentialStores 与重置路由，逻辑在 security/credential-reset.ts）→ R8-03；ui/src/components/QuotaConsoleModal.tsx 2080→2086（需重新登录/需重新填写代理胶囊、挂 LockedCredentialsReset，逻辑在 lib/pool-credential.ts 与独立组件）→ R6-04。均为必要逻辑与注释，未压行、未合并 import。",
+      "items": [
+        "max-lines src/accounts.ts: 830 > 802（棘轮）",
+        "max-lines src/engine.ts: 3246 > 3232（棘轮）",
+        "max-lines src/gateway/server.ts: 1091 > 1069（棘轮）",
+        "max-lines src/plugins/registry.ts: 912 > 893（棘轮）",
+        "max-lines src/role.ts: 908 > 895（棘轮）",
+        "max-lines src/server.ts: 3237 > 3233（棘轮）",
+        "max-lines src/vault.ts: 1038 > 1020（棘轮）",
+        "max-lines ui/src/components/QuotaConsoleModal.tsx: 2086 > 2080（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R2a 复审修复轮（复审 PASS-WITH-NITS 的 should-fix）：AgentModeWorkspace 652→667 = R2a 原 +9（归档/置顶/重命名处理器提出，供新旧列表共用）+ S-1 延后处理器 snoozeThread 从 JSX 提出共用（+1 净）+ N-6 三个侧栏 action 拆成一行一个并加 snooze/remove 两个 action 与注释（+5）；CodeChrome 685→686 = S-4 事件名常量 NEW_SESSION_IN_PROJECT_EVENT 的 import 1 行（删字面量重复）。不压行。到期（S-5）：侧栏 P2（新对话选对象、拆 Bot 库、mock 视觉对齐）R2b；P4（TASKS R2-03，删除旧列表宿主并降回棘轮）R2d 回落，AgentModeWorkspace ≤651、CodeChrome 回到 685；同批 ProjectSidebar 695→675（筛选字段与过滤器定义移到 features/sidebar 共用）、BotRosterSidebar 1841→1822（未读追踪移到 lib/bot-seen）下降",
+      "items": [
+        "max-lines ui/src/modes/agent/AgentModeWorkspace.tsx: 667 > 652（棘轮）",
+        "max-lines ui/src/modes/agent/CodeChrome.tsx: 686 > 685（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R2a 复审修复轮 S-4（事件名收进 lib/nav-slots.ts）：BotStage.tsx 1239→1240、BotWorkbench.tsx 1551→1552，各为新增的 1 行 nav-slots import（BotStage 删去 6 处 crane:bot-running/edit-bot/open-bot-web/bot-permissions-changed 字面量，BotWorkbench 删去 1 处 crane:edit-bot），不压行、不合并 import。到期（S-5）：侧栏 P2 到期 R2b；P4（删旧 ProjectSidebar/BotRosterSidebar 列表并降回棘轮）到期 R2d，届时与 AgentModeWorkspace≤651、CodeChrome 685 一并复核；BotStage/BotWorkbench 的 +1 最晚随 R3 对话视图拆分（BotStage/BotWorkbench 拆文件）回落",
+      "items": [
+        "max-lines ui/src/modes/bot/BotStage.tsx: 1240 > 1239（棘轮）",
+        "max-lines ui/src/modes/bot/BotWorkbench.tsx: 1552 > 1551（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R2a 复审 2 S-3（筛选弹层内容按需加载，首屏 index 84.50→84.10 kB）：ProjectSidebar.tsx 675→676，为新增的 1 行 FilterFields import（筛选字段从 SidebarFilter.tsx 拆到 features/sidebar/FilterFields.tsx 供外壳按需加载；旧列表仍直接 import，不合并 import、不压行）。到期：侧栏 P4（TASKS R2-03，删除旧 ProjectSidebar 列表宿主）R2d 时随文件删除/降回",
+      "items": [
+        "max-lines ui/src/modes/agent/ProjectSidebar.tsx: 676 > 675（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "RL1 修复复审 R-1（docs/reviews/RL1-review.md「修复复审」，TASKS RL1-09/RL1-18）：src/accounts.ts 830→832（AccountPool.run 改调唯一判定 src/pool-guard.ts slotBlockedReason：新增 import 一行 + 判定结果变量一行）→ 拆分 R8-14；src/engine.ts 3246→3249（testAccounts 认 proxyUnavailable：import 一行、注释一行、Magpie 停用与代理丢失合成一个 refused 判定多一行）→ R8-04。其余逻辑放在未超限文件：判定在新文件 src/pool-guard.ts；网关候选排序与 503 移到新文件 src/gateway/candidates.ts、token 指纹落盘移到 src/gateway/token.ts（gateway/server.ts 持平 1091）；/api/pool/:id/test 插件分支移到新文件 src/pool-plugin-test.ts（server.ts 3237→3224 下降）；vault.ts 复用已读代理表（R-6）抵消新增字段持平 1038。未压行、未合并 import。",
+      "items": [
+        "max-lines src/accounts.ts: 832 > 830（棘轮）",
+        "max-lines src/engine.ts: 3249 > 3246（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "合并 integration（RL1）进 r2a：src/server.ts 3224→3227 = RL1 下降后的 3224 加上 R2a 既有的会话 PATCH 接受 projectId/pinned 3 行（R2a 原条目已认可 +3，此处为两条线合并后的同一增量，非新增逻辑）。到期 R8-03 拆路由回落",
+      "items": [
+        "max-lines src/server.ts: 3227 > 3224（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R8-01 类型下沉（ADR-0008）：engine.ts 把 Mode/PlanAnswer/SessionHooks/TodoItem/TurnStatus 与 MemoryOrigin 改从叶子 src/types/{session,memory}.ts 引入（+2 行，不留 re-export、不合并 import），accounts.ts 把 AffinityMode/RoutingConfig 改从 src/types/routing.ts 引入（+1 行）；两文件的拆分与降回见 R8-04 / R8-14",
+      "items": [
+        "max-lines src/accounts.ts: 833 > 832（棘轮）",
+        "max-lines src/engine.ts: 3251 > 3249（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R8-06 原子写归 src/fs/atomic.ts（D-27，ADR-0008）：server.ts 原先与 DeviceStore 同一行从 auth.ts 引入 writeJsonAtomic，现改为单独一行从 ./fs/atomic.ts 引入（+1 行，不合并 import）；server.ts 按资源拆路由见 R8-03，届时降回",
+      "items": [
+        "max-lines src/server.ts: 3228 > 3227（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R8-13 产品 UA 单一常量（D-33，ADR-0008）：mcp.ts、plugins/installer.ts、plugins/registry.ts、provider-instances.ts、runtimes/external.ts、tools/zotero.ts 各新增一行 import { CRANE_USER_AGENT | CRANE_VERSION } from version.ts 以替换写死的 UA/版本字面量（各 +1 行，不合并 import）；zotero.ts 相比 r8a 起点仍 −1（R8-01 已降 2）；registry/provider-instances/external 的拆分降回见 R8-12/R8-14",
+      "items": [
+        "max-lines src/mcp.ts: 685 > 684（棘轮）",
+        "max-lines src/plugins/installer.ts: 882 > 881（棘轮）",
+        "max-lines src/plugins/registry.ts: 913 > 912（棘轮）",
+        "max-lines src/provider-instances.ts: 937 > 936（棘轮）",
+        "max-lines src/runtimes/external.ts: 885 > 884（棘轮）",
+        "max-lines src/tools/zotero.ts: 1085 > 1084（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-11-30",
+      "reason": "R8-02 src 分层规则落地（MAP §2.1，ADR-0008）：.dependency-cruiser.cjs 新增 L0–L3 no-upward、types 叶子与未归层规则；落地时已存在的 22 条向上依赖（L1→L2 20 条：role/vault/bot-compute/profiles/home-init/provider-instances/usage/session；L3→L4 2 条：engine→gateway/server、gateway/scheduler）登记为 knownViolations，只减不增，清理见 TASKS R8-15。不是新增依赖。",
+      "items": [
+        "依赖方向 src-layer-l1-no-upward: src/bot-compute.ts → src/providers/presets.ts",
+        "依赖方向 src-layer-l1-no-upward: src/bot-compute.ts → src/runtimes/catalog.ts",
+        "依赖方向 src-layer-l1-no-upward: src/bot-compute.ts → src/runtimes/external.ts",
+        "依赖方向 src-layer-l1-no-upward: src/bot-compute.ts → src/tools/index.ts",
+        "依赖方向 src-layer-l1-no-upward: src/home-init.ts → src/accounts.ts",
+        "依赖方向 src-layer-l1-no-upward: src/home-init.ts → src/providers/presets.ts",
+        "依赖方向 src-layer-l1-no-upward: src/profiles.ts → src/providers/presets.ts",
+        "依赖方向 src-layer-l1-no-upward: src/profiles.ts → src/runtimes/catalog.ts",
+        "依赖方向 src-layer-l1-no-upward: src/provider-instances.ts → src/runtimes/catalog.ts",
+        "依赖方向 src-layer-l1-no-upward: src/role.ts → src/accounts.ts",
+        "依赖方向 src-layer-l1-no-upward: src/role.ts → src/providers/presets.ts",
+        "依赖方向 src-layer-l1-no-upward: src/role.ts → src/routing.ts",
+        "依赖方向 src-layer-l1-no-upward: src/role.ts → src/runtimes/catalog.ts",
+        "依赖方向 src-layer-l1-no-upward: src/role.ts → src/tools/index.ts",
+        "依赖方向 src-layer-l1-no-upward: src/session.ts → src/routing.ts",
+        "依赖方向 src-layer-l1-no-upward: src/usage.ts → src/accounts.ts",
+        "依赖方向 src-layer-l1-no-upward: src/vault.ts → src/accounts.ts",
+        "依赖方向 src-layer-l1-no-upward: src/vault.ts → src/providers/presets.ts",
+        "依赖方向 src-layer-l1-no-upward: src/vault.ts → src/routing.ts",
+        "依赖方向 src-layer-l1-no-upward: src/vault.ts → src/vision.ts",
+        "依赖方向 src-layer-l3-no-upward: src/engine.ts → src/gateway/scheduler.ts",
+        "依赖方向 src-layer-l3-no-upward: src/engine.ts → src/gateway/server.ts"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "reason": "RB1 BC-10 store-guard 接入 bots.ts(+9)/rooms.ts(+12)；RB1 BC-01/BC-13/BC-03 server.ts(+15：json 收窄、readJson/readBody 拆分、主 catch upstreamStatus、reset 改调 resetPoolHealth)。R8-06/R8-05 拆分时降回",
+      "items": [
+        "max-lines src/bots.ts: 1096 > 1087（棘轮）",
+        "max-lines src/rooms.ts: 836 > 824（棘轮）",
+        "max-lines src/server.ts: 3242 > 3227（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "reason": "RB1 BC-22 号池凭证读写处登记脱敏 vault.ts(+3)；BC-28 网关令牌登记 gateway/server.ts(+1，仍低于 RB1 前的 1091)。R8-06/R8-03 拆分时降回",
+      "items": [
+        "max-lines src/gateway/server.ts: 1089 > 1088（棘轮）",
+        "max-lines src/vault.ts: 1041 > 1038（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "reason": "RB1 merge r8a：合并 r8a-pass 后按真实行数重记 RB1 的 max-lines 上调——rooms.ts 836（RB1 BC-10 store-guard +12，同 2026-12-01 第一条）、server.ts 3243（RB1 BC-01/03/13 +15 叠加 R8-06 独立 import 行 +1）、vault.ts 1041（RB1 BC-22 +3，同第二条）；不是新增改动。另 RB1 新文件 http-status/local-date/store-guard 归 L0、pool-reset 归 L2（layers.cjs 与 MAP §2.1），未登记任何 knownViolations。R8-03/R8-05/R8-06 拆分时降回",
+      "items": [
+        "max-lines src/rooms.ts: 836 > 824（棘轮）",
+        "max-lines src/server.ts: 3243 > 3228（棘轮）",
+        "max-lines src/vault.ts: 1041 > 1038（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "reason": "RB1 评审修复 S-1（BC-10 幽灵记录）：bots.ts 各改动入口（create/update/remove/reorder/setDefaultNetworkMode/grant/revokeWebPermission/syncFromRoles/setBotArkSourceDirectory/getMessages/clearMessages 的 lastActivity）在改内存与代理密钥之前先 assertStoreWritable，每处 1 行，+12，1096→1108；不压行。随 R8-06（store 统一）拆 bots.ts 时降回。",
+      "items": [
+        "max-lines src/bots.ts: 1108 > 1096（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-01",
+      "reason": "RB2 热修 BL-01/02/03/05/06/08、BU-09/10/11：Bot 回合终态与上下文、Bot 预算、网关参数透传与 Anthropic 用量、群聊用量/停止行、roomMode 统一（新逻辑已尽量下沉到新文件 bot-turn.ts / providers/request-params.ts / room-mode.ts；余下为调用点与可选字段），后续拆分 engine/server/gateway 时降回",
+      "items": [
+        "max-lines src/bots.ts: 1115 > 1096（棘轮）",
+        "max-lines src/engine.ts: 3289 > 3251（棘轮）",
+        "max-lines src/gateway/server.ts: 1115 > 1089（棘轮）",
+        "max-lines src/rooms.ts: 844 > 836（棘轮）",
+        "max-lines src/server.ts: 3263 > 3243（棘轮）",
+        "max-lines src/session.ts: 454 > 440（棘轮）",
+        "max-lines ui/src/modes/bot/BotStage.tsx: 1245 > 1240（棘轮）",
+        "max-lines ui/src/modes/bot/BotWorkbench.tsx: 1553 > 1552（棘轮）",
+        "max-lines ui/src/modes/bot/RoomStage.tsx: 805 > 804（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "RB3 服务端热修（BL-12/BC-15/BL-11/BL-16/BC-21 + BB-02）：accounts.ts +12（BC-15 uncertain 记账/同 Key 跳过/耗尽标记）、bot-compute.ts +8（botApiContextWindow 校验）、context.ts +41（BL-16 configuredWindow、ContextOverflowError、超窗检查）、engine.ts +3（BL-11 拒绝原因、bot-api 窗口）、gateway/server.ts +1（usage-out 导入）、vault.ts +11（渠道 contextWindow 字段 add/update/load/expand）、worktrees.ts +31（BC-21 orphan worktree 接管与回滚删分支）；已把可抽离的逻辑放进新模块 vendor-error.ts / context-window.ts / gateway/usage-out.ts，余量待 R8 拆分降回",
+      "items": [
+        "max-lines src/accounts.ts: 845 > 833（棘轮）",
+        "max-lines src/bot-compute.ts: 755 > 747（棘轮）",
+        "max-lines src/context.ts: 618 > 577（棘轮）",
+        "max-lines src/engine.ts: 3254 > 3251（棘轮）",
+        "max-lines src/gateway/server.ts: 1090 > 1089（棘轮）",
+        "max-lines src/vault.ts: 1052 > 1041（棘轮）",
+        "max-lines src/worktrees.ts: 830 > 799（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "RB2 merge rb1：合并 integration f020be8（rb1-pass，含 RB1 评审修复）后按真实行数重记 bots.ts——RB2 热修 +19（budget 可选字段与校验、status=cancelled 透传，同 2026-12-01 RB2 条）叠加 RB1 S-1 各改动入口 assertStoreWritable +12（同 RB1 S-1 条），1096→1127；不是新增改动，不压行。随 R8-06（store 统一）拆 bots.ts 时降回",
+      "items": [
+        "max-lines src/bots.ts: 1127 > 1108（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "RB2 评审修复（docs/reviews/RB2-review.md S-1/S-2/S-3/N-2/N-4/N-5）。逐文件：src/server.ts 3263→3272（+9：原生 Bot 重新核对按 requestId 找不到时先退回 matchPostBaselineReply、uncertain 记录保持 uncertain 共 +4〔S-1/S-2〕；清空对话先清上下文、失败 500 且转写不动的 try/catch +5〔N-4〕）→ R8-03；src/gateway/server.ts 1115→1121（+6：无账号插件 translateAndFetch 请求参数分行并带 ...opts.params +4〔S-3〕；paramCarriers 调用点 +2〔S-3〕，过滤与 501 逻辑与 anthropicStop 已下沉 providers/request-params.ts）→ R8-12；src/bots.ts 1127→1129（+2：budget 校验提到首个赋值之前〔N-5〕）→ R8-12。均为必要逻辑与注释，未压行、未合并 import。",
+      "items": [
+        "max-lines src/bots.ts: 1129 > 1127（棘轮）",
+        "max-lines src/gateway/server.ts: 1121 > 1115（棘轮）",
+        "max-lines src/server.ts: 3272 > 3263（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "R2b-1 评审 S-2（须 Reviewer 认可）：tokens.css 新增 --z-toast: 200 一行（z-index 三级 token，toast 栈压在 --z-floating 菜单之上），2439→2440；评审要求 z 值进 token，r2b-1-review-fixes「S-2」用例固定读 tokens.css 的 --z-toast 与 .crane-toast-stack，不能挪到别的文件，也不压行。降回随 R2b-2 浮层视觉合并（toast / 菜单样式迁出 tokens.css）",
+      "items": [
+        "max-lines ui/src/styles/tokens.css: 2440 > 2439（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "QA1 合并 rb2(cbc82fa) 进 rb3：engine.ts、gateway/server.ts 为两边改动叠加（rb2 BL-01/02/03/05/06/08 + rb3 BL-11/12/16、BB-02 usage-out 导入），无新逻辑；raised 两边并集，maxLines 取合并后真实行数",
+      "items": [
+        "max-lines src/engine.ts: 3292 > 3289（棘轮）",
+        "max-lines src/gateway/server.ts: 1122 > 1121（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "QA1 安全轮 NT-SEC-01/02/03：Bot Key/代理密码登记脱敏、proxy-bridge 去凭据、git -c core.fsmonitor=false，各 +1~3 行",
+      "items": [
+        "max-lines src/bot-compute.ts: 757 > 755（棘轮）",
+        "max-lines src/bots.ts: 1132 > 1129（棘轮）",
+        "max-lines src/net/local-proxy-bridge.ts: 517 > 514（棘轮）",
+        "max-lines src/worktrees.ts: 831 > 830（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "QA1 NT-UI-02：Bot 截断回复按 limit 落转写并提示（engine/server/BotStage 各 +1 行调用点，逻辑在 bot-turn.ts）",
+      "items": [
+        "max-lines src/engine.ts: 3293 > 3292（棘轮）",
+        "max-lines src/server.ts: 3273 > 3272（棘轮）",
+        "max-lines ui/src/modes/bot/BotStage.tsx: 1224 > 1223（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "QA fault NT-F5：网关路径补 BC-15 同 Key 跳过与账本 outcome:uncertain（+3 行，逻辑与 AccountPool 对齐；建议后续把网关候选循环并入 AccountPool 以消除重复）",
+      "items": [
+        "max-lines src/gateway/server.ts: 1125 > 1122（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "reason": "QA1 fix2（qa-fix2）：NT-PERF-04/NT-F8/NT-F7/NT-SEC-08/NT-bench-2 的必要接线行，逻辑已尽量外移到新模块（bot-delivery.settleInterruptedDelivery、worktree-cwd-scope.ts、reply-timeout.ts），不压行：accounts.ts +3（outcome 类型注释 2 + accepted 判定 1）；bot-compute.ts +5（botApiReplyTimeoutMs 字段+注释 2、import 1、校验 2）；engine.ts +1（Bot runtimeOptions.timeouts）；gateway/server.ts +12（replyTimeoutMs 配置/状态/读写/透传 9、outcome accepted 1、servedModel 1、import 1）；server.ts +9（import 3、cwd 根列表 3、discard 先校验 path 1、reconcile 判 upstreamOutput 2）",
+      "items": [
+        "max-lines src/accounts.ts: 848 > 845（棘轮）",
+        "max-lines src/bot-compute.ts: 762 > 757（棘轮）",
+        "max-lines src/engine.ts: 3294 > 3293（棘轮）",
+        "max-lines src/gateway/server.ts: 1137 > 1125（棘轮）",
+        "max-lines src/server.ts: 3282 > 3273（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "reason": "云栖台迭代：CraneBotAvatar.tsx 接入「鹤」形状（v2 毛毡全身像）的挂点（CraneFigure 身体、CraneEye 眼睑 rig、data-crane-lod、配件叠加跳过；几何、眼睑与位图在 avatar/craneFigure.tsx，+4 行）；bot-appearance.ts 的 BOT_COLORS 色板新增「白」(light/dark 两个色值，色板本身即数据，+2)。注：本条最初写于 v1（avatar/craneParts.tsx，已由 craneFigure.tsx 取代），数值不变，收尾时按 v2 更正文字",
+      "items": [
+        "max-lines ui/src/components/CraneBotAvatar.tsx: 670 > 666（棘轮）",
+        "裸色 TS ui/src/lib/bot-appearance.ts: 24 > 22"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "reason": "云栖台迭代：「鹤」v2 眼睑的 5 个配色（--crane-lid-felt/-felt-shade/-ink/-ink-shade/-line）收进 tokens.css 设计令牌（m21 要求每行一个自定义属性，+5 行，较迭代前净 +1；同时删去旧 .crane-topbar-windows 规则）。注：本条最初写于 v1（喙令牌，随 craneParts.tsx 删除），数值不变，收尾时按 v2 更正文字",
+      "items": [
+        "max-lines ui/src/styles/tokens.css: 2441 > 2440（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "reason": "iter-1203 magpie P0 五条（角色钉凭据、路由组成员钉账号、Bot 号池来源、群成员本群算力、跨角色/网关/Bot 共享凭据健康）的接线必须落在既有核心模块（engine/server/accounts/vault/role/rooms/bot-compute/gateway）；可独立的逻辑已拆到 vault-pins.ts、vault-bots.ts、bot-pool-routes.ts、room-compute.ts、pool-health.ts，前端 QuotaConsoleModal/BotWorkbench/r176.css 已拆回基线内",
+      "items": [
+        "max-lines src/accounts.ts: 908 > 842（棘轮）",
+        "max-lines src/bot-compute.ts: 785 > 762（棘轮）",
+        "max-lines src/engine.ts: 3325 > 3294（棘轮）",
+        "max-lines src/gateway/server.ts: 1135 > 1127（棘轮）",
+        "max-lines src/role.ts: 922 > 908（棘轮）",
+        "max-lines src/rooms.ts: 831 > 814（棘轮）",
+        "max-lines src/server.ts: 3301 > 3282（棘轮）",
+        "max-lines src/vault.ts: 1081 > 1052（棘轮）"
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "reason": "iter-1203 群聊并入项目：engine.ts +2（启动迁移 migrateRoomsOnStartup 必须在 ProjectStore 建好后、Rooms 被读之前调用，只剩 import 与一行调用，迁移逻辑全部在新文件 room-migration.ts）；ProjectSidebar.tsx +1（新建会话对话框挂「Code 角色 / Bot·多成员」切换，组件拆在 components/NewSessionKind.tsx，此处只剩 import 一行，用法并在 form 行内）",
+      "items": [
+        "max-lines src/engine.ts: 3327 > 3325（棘轮）",
+        "max-lines ui/src/modes/agent/ProjectSidebar.tsx: 625 > 624（棘轮）"
+      ]
+    }
+  ]
+}

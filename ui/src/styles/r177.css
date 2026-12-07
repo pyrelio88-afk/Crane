@@ -1,0 +1,746 @@
+/* ==========================================================================
+   R17.7 · Material & control system (质感)
+   Crane's own 宣纸 (light) / 墨夜 (dark) language, extended with:
+   - elevation scale: hairline + inner top highlight + two-layer soft shadow
+   - paper grain on canvases (SVG turbulence, 2–3% alpha, static: no paint cost on scroll)
+   - glass only on chrome that floats above content (top bar, menus, sheets), with solid fallbacks
+     for data-glass="off" (low GPU) and prefers-reduced-transparency
+   - one button family: primary / secondary / ghost / danger / icon / round / pill / segmented
+   - Reicon Outline glyphs at 16px
+   Loaded last (unlayered) so it is the single place these rules live.
+   ========================================================================== */
+
+:root {
+  --r7-ease: cubic-bezier(.2, .7, .2, 1);
+  --r7-ease-press: cubic-bezier(.3, 0, .4, 1);
+  --r7-t: var(--dur-hover);
+
+  /* hairlines */
+  --r7-hair: rgb(0 0 0 / 0.08);
+  --r7-hair-strong: rgb(0 0 0 / 0.12);
+  --r7-hi: transparent;
+  --r7-lo: transparent;
+
+  /* elevation: flat zero-shadow design */
+  --r7-e1: none;
+  --r7-e2: none;
+  --r7-e3: none;
+  --r7-e4: none;
+  --r7-e5: none;
+
+  /* solid opaque overlays */
+  --r7-glass: #ffffff;
+  --r7-glass-blur: none;
+
+  /* controls */
+  --r7-ink: #1d1d1f;
+  --r7-ink-fg: #ffffff;
+  --r7-ink-top: #1d1d1f;
+  --r7-ctl: #ffffff;
+  --r7-ctl-top: #ffffff;
+  --r7-ctl-bottom: #f5f5f7;
+  --r7-ghost-hover: #f5f5f7;
+  --r7-ghost-press: #ededf0;
+  --r7-danger: var(--cr-err);
+  --r7-danger-top: var(--cr-err);
+  --r7-focus: var(--cr-accent);
+  --r7-focus-halo: transparent;
+}
+
+:root[data-theme="dark"] {
+  --r7-hair: rgb(255 255 255 / 0.08);
+  --r7-hair-strong: rgb(255 255 255 / 0.14);
+  --r7-hi: transparent;
+  --r7-lo: transparent;
+  --r7-e1: none;
+  --r7-e2: none;
+  --r7-e3: none;
+  --r7-e4: none;
+  --r7-e5: none;
+  --r7-glass: #1c1c1e;
+  --r7-ink: #f5f5f7;
+  --r7-ink-fg: #000000;
+  --r7-ink-top: #f5f5f7;
+  --r7-ctl: #141416;
+  --r7-ctl-top: #1c1c1e;
+  --r7-ctl-bottom: #1c1c1e;
+  --r7-ghost-hover: #1c1c1e;
+  --r7-ghost-press: #262629;
+  --r7-danger: var(--cr-err);
+  --r7-danger-top: var(--cr-err);
+}
+
+/* Bot mode: neutral monochrome */
+[data-mode-stage="bot"] {
+  --r7-hair: rgb(0 0 0 / 0.08);
+  --r7-hair-strong: rgb(0 0 0 / 0.12);
+  --r7-e2: none;
+  --r7-e3: none;
+  --r7-ctl-bottom: #f5f5f7;
+  --r7-ghost-hover: #f5f5f7;
+  --r7-ghost-press: #ededf0;
+  --r7-glass: #ffffff;
+}
+:root[data-theme="dark"] [data-mode-stage="bot"] {
+  --r7-hair: rgb(255 255 255 / 0.08);
+  --r7-hair-strong: rgb(255 255 255 / 0.14);
+  --r7-e2: none;
+  --r7-e3: none;
+  --r7-ctl: #141416;
+  --r7-ctl-top: #1c1c1e;
+  --r7-ctl-bottom: #1c1c1e;
+  --r7-ghost-hover: #1c1c1e;
+  --r7-ghost-press: #262629;
+  --r7-glass: #1c1c1e;
+}
+
+/* ------------------------------------------------------------------ icon voice */
+svg.reicon { width: 16px; height: 16px; flex-shrink: 0; }
+
+/* ------------------------------------------------------------------ canvases */
+[data-mode-stage="code"] .crane-navigation, [data-mode-stage="bot"] .crane-navigation { background: transparent; }
+[data-mode-stage="code"] .crane-workspace, [data-mode-stage="bot"] .crane-workspace { background: transparent; }
+
+[data-mode-stage="code"] .crane-main {
+  border-left: 1px solid var(--r7-hair);
+  box-shadow: none;
+}
+:root[data-theme="dark"] [data-mode-stage="code"] .crane-main { box-shadow: none; }
+[data-mode-stage="code"] .crane-workbench { border-left: 1px solid var(--r7-hair); box-shadow: none; }
+[data-mode-stage="bot"] .crane-main, [data-mode-stage="bot"] .crane-workbench {
+  box-shadow: none;
+}
+
+/* Composer */
+.crane-composer-card {
+  background: var(--r7-ctl) !important;
+  border: 1px solid var(--r7-hair-strong) !important;
+  box-shadow: none !important;
+  transition: border-color var(--r7-t) var(--r7-ease);
+}
+.crane-composer-card:focus-within {
+  border-color: var(--cr-ink-1) !important;
+  box-shadow: none !important;
+}
+
+/* Menus / popovers / dialogs: flat 1px border, zero blur, zero shadow */
+.crane-pop-menu, .crane-sr-popover, .crane-bot-menu, [role="menu"].crane-pop-menu {
+  background: var(--cr-overlay) !important;
+  border: 1px solid var(--r7-hair-strong) !important;
+  box-shadow: none !important;
+}
+dialog[open] { box-shadow: none; }
+
+.prose-crane pre {
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------------ button system */
+/* Shared anatomy: 32px minimum hit, 170ms eased hover, 90ms press, visible focus ring with halo. */
+.crane-primary, .crane-secondary, .crane-danger, .crane-ghost, .crane-pill-primary, .crane-pill-ghost {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 18px; border-radius: var(--radius-full);
+  font-size: var(--cr-fs-3); font-weight: 500; letter-spacing: -0.003em; line-height: 1; white-space: nowrap;
+  border: 1px solid transparent; cursor: pointer; user-select: none;
+  transition: background-color var(--r7-t) var(--r7-ease), border-color var(--r7-t) var(--r7-ease),
+    color var(--r7-t) var(--r7-ease), transform 90ms var(--r7-ease-press), filter var(--r7-t) var(--r7-ease);
+}
+.crane-primary > span, .crane-secondary > span, .crane-danger > span, .crane-ghost > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crane-btn-sm { min-height: 28px; padding: 0 14px; font-size: var(--cr-fs-3); border-radius: var(--radius-full); }
+.crane-btn-lg { min-height: 38px; padding: 0 24px; font-size: var(--cr-fs-4); border-radius: var(--radius-full); }
+
+/* primary */
+.crane-primary, .crane-pill-primary {
+  color: var(--r7-ink-fg);
+  background: var(--r7-ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-theme="dark"] .crane-primary, :root[data-theme="dark"] .crane-pill-primary {
+  border-color: transparent;
+  box-shadow: none;
+}
+.crane-primary:hover:not(:disabled), .crane-pill-primary:hover:not(:disabled) { opacity: 0.9; box-shadow: none; }
+:root[data-theme="dark"] .crane-primary:hover:not(:disabled), :root[data-theme="dark"] .crane-pill-primary:hover:not(:disabled) { opacity: 0.9; }
+
+/* secondary */
+.crane-secondary {
+  color: var(--fg);
+  background: var(--cr-canvas);
+  border-color: var(--r7-hair-strong);
+  box-shadow: none;
+}
+.crane-secondary:hover:not(:disabled) {
+  background: var(--cr-hover);
+  border-color: var(--cr-edge);
+  box-shadow: none;
+}
+
+/* ghost */
+.crane-ghost, .crane-pill-ghost { color: var(--fg-2); background: transparent; }
+.crane-ghost:hover:not(:disabled), .crane-pill-ghost:hover:not(:disabled) { color: var(--fg); background: var(--r7-ghost-hover); }
+
+/* danger */
+.crane-danger {
+  color: var(--cr-on-danger); background: var(--r7-danger);
+  border-color: transparent;
+  box-shadow: none;
+}
+.crane-danger:hover:not(:disabled) { opacity: 0.9; }
+
+.crane-pill-primary, .crane-pill-ghost { border-radius: var(--radius-full); min-height: 32px; padding: 0 18px; }
+
+/* press */
+@media (prefers-reduced-motion: no-preference) {
+  .crane-primary:active:not(:disabled), .crane-secondary:active:not(:disabled), .crane-danger:active:not(:disabled),
+  .crane-ghost:active:not(:disabled), .crane-pill-primary:active:not(:disabled), .crane-pill-ghost:active:not(:disabled) {
+    transform: translateY(0.5px) scale(0.985);
+  }
+}
+.crane-primary:active:not(:disabled), .crane-pill-primary:active:not(:disabled) { opacity: 0.85; box-shadow: none; }
+.crane-secondary:active:not(:disabled) { background: var(--cr-fill); box-shadow: none; }
+.crane-ghost:active:not(:disabled), .crane-pill-ghost:active:not(:disabled) { background: var(--r7-ghost-press); }
+
+/* disabled & loading */
+.crane-primary:disabled, .crane-secondary:disabled, .crane-danger:disabled, .crane-ghost:disabled,
+.crane-pill-primary:disabled, .crane-pill-ghost:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
+.crane-primary[aria-busy="true"], .crane-secondary[aria-busy="true"], .crane-danger[aria-busy="true"] { color: transparent !important; pointer-events: none; }
+.crane-primary[aria-busy="true"]::after, .crane-secondary[aria-busy="true"]::after, .crane-danger[aria-busy="true"]::after {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border-radius: var(--radius-full);
+  border: 1.6px solid currentColor; border-color: var(--r7-ink-fg) var(--r7-ink-fg) transparent transparent;
+  animation: r7-spin 700ms linear infinite;
+}
+.crane-secondary[aria-busy="true"]::after { border-color: var(--fg) var(--fg) transparent transparent; }
+@keyframes r7-spin { to { transform: rotate(360deg); } }
+
+/* icon & round buttons */
+.crane-icon-button, .crane-round-btn {
+  min-width: 32px; min-height: 32px;
+  transition: background-color var(--r7-t) var(--r7-ease), color var(--r7-t) var(--r7-ease), transform 90ms var(--r7-ease-press);
+}
+.crane-icon-button { height: 34px; border-radius: var(--radius-sm); }
+.crane-round-btn-sm { min-width: 28px; min-height: 28px; }
+.crane-icon-button:hover:not(:disabled), .crane-round-btn:hover:not(:disabled) {
+  background: var(--r7-ghost-hover); color: var(--fg);
+  box-shadow: none;
+}
+.crane-icon-button[aria-pressed="true"], .crane-icon-button[aria-expanded="true"], .crane-round-btn[aria-pressed="true"], .crane-round-btn[aria-expanded="true"] {
+  color: var(--fg);
+  background: var(--cr-fill);
+  box-shadow: none;
+}
+.crane-icon-button:active:not(:disabled), .crane-round-btn:active:not(:disabled) { background: var(--r7-ghost-press); }
+@media (prefers-reduced-motion: no-preference) {
+  .crane-icon-button:active:not(:disabled), .crane-round-btn:active:not(:disabled) { transform: scale(0.94); }
+}
+
+/* segmented */
+.crane-seg, .crane-segmented {
+  background: var(--cr-fill);
+  box-shadow: none;
+  border: 1px solid var(--r7-hair); border-radius: var(--radius-sm); padding: 3px;
+}
+.crane-seg-item, .crane-segmented-tab { min-height: 28px; border-radius: var(--radius-sm); transition: color var(--r7-t) var(--r7-ease), background-color var(--r7-t) var(--r7-ease); }
+.crane-seg-item[aria-checked="true"], .crane-segmented-tab[aria-selected="true"], .crane-segmented-tab[aria-pressed="true"], .crane-segmented-tab[data-active="true"] {
+  color: var(--fg);
+  background: var(--r7-ctl);
+  border: 1px solid var(--r7-hair);
+  box-shadow: none;
+}
+
+/* one focus language for every control */
+:is(.crane-primary, .crane-secondary, .crane-danger, .crane-ghost, .crane-pill-primary, .crane-pill-ghost,
+  .crane-icon-button, .crane-round-btn, .crane-seg-item, .crane-segmented-tab, .crane-pop-item, .crane-ctab-btn, .crane-ctab-plus):focus-visible {
+  outline: 2px solid var(--r7-focus); outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* menu items */
+.crane-pop-item { border-radius: var(--radius-sm); min-height: 32px; transition: background-color var(--r7-t) var(--r7-ease), color var(--r7-t) var(--r7-ease); }
+.crane-pop-item:hover:not(:disabled), .crane-pop-item:focus-visible { background: var(--r7-ghost-hover); }
+.crane-pop-item[data-danger="true"]:not(:disabled) { color: var(--r7-danger); }
+
+/* keyboard hints */
+.crane-kbd, .crane-pop-kbd {
+  border: 1px solid var(--r7-hair-strong); border-radius: var(--radius-sm);
+  background: var(--r7-ctl-bottom);
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------------ fallbacks */
+:root[data-glass="off"] .crane-topbar, :root[data-glass="off"] .crane-pop-menu, :root[data-glass="off"] .crane-sr-popover, :root[data-glass="off"] .crane-bot-menu {
+  backdrop-filter: none !important; background: var(--surface) !important;
+}
+:root[data-glass="off"] #root::before { display: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .crane-topbar, .crane-pop-menu, .crane-sr-popover, .crane-bot-menu { backdrop-filter: none !important; background: var(--surface) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .crane-primary, .crane-secondary, .crane-danger, .crane-ghost, .crane-pill-primary, .crane-pill-ghost, .crane-icon-button, .crane-round-btn, .crane-seg-item { transition: none; }
+  .crane-primary[aria-busy="true"]::after, .crane-secondary[aria-busy="true"]::after, .crane-danger[aria-busy="true"]::after { animation-duration: 2s; }
+}
+@media (forced-colors: active) {
+  .crane-primary, .crane-secondary, .crane-danger, .crane-pill-primary { background: ButtonFace; color: ButtonText; border-color: ButtonText; box-shadow: none; }
+  #root::before { display: none; }
+}
+
+/* ==========================================================================
+   R17.7 · components on the material scale
+   ========================================================================== */
+
+/* send */
+.crane-send-btn {
+  width: 34px; height: 34px; border: 1px solid transparent;
+  background: var(--r7-ink); color: var(--r7-ink-fg);
+  box-shadow: none;
+  transition: opacity var(--r7-t) var(--r7-ease), transform 90ms var(--r7-ease-press);
+}
+.crane-bot-composer-row .crane-send-btn { width: 38px; height: 38px; }
+:root[data-theme="dark"] .crane-send-btn { border-color: transparent; box-shadow: none; }
+.crane-send-btn:hover:not(:disabled) { opacity: 0.9; }
+:root[data-theme="dark"] .crane-send-btn:hover:not(:disabled) { opacity: 0.9; }
+.crane-send-btn:disabled { opacity: 1; background: color-mix(in oklab, var(--fg) 10%, transparent); color: color-mix(in oklab, var(--fg) 42%, transparent); border-color: transparent; box-shadow: none; cursor: not-allowed; }
+.crane-send-btn:focus-visible { outline: 2px solid var(--r7-focus); outline-offset: 2px; }
+
+/* Code thread: opaque sticky toolbar */
+[data-mode-stage="code"] .crane-thread-toolbar {
+  background: var(--surface);
+  border-bottom: 0;
+  box-shadow: none;
+}
+.crane-branchbar-btn, .crane-branchbar-env {
+  border: 1px solid var(--r7-hair-strong) !important; border-radius: var(--radius-sm) !important;
+  background: var(--r7-ctl-bottom) !important;
+  box-shadow: none;
+}
+
+/* user turn */
+.crane-user-bubble {
+  background: var(--surface-2) !important;
+  box-shadow: none;
+}
+/* Tool events sit directly in the transcript. */
+.crane-tool-card > summary { min-height: 30px; }
+.crane-tool-card > summary::-webkit-details-marker { display: none; }
+.crane-tool-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--cr-fs-1); font-weight: 500; color: var(--fg-2); }
+.crane-tool-state::before { content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; }
+.crane-tool-state[data-state="fail"]::before { background: var(--err); }
+@media (prefers-reduced-motion: no-preference) { .crane-tool-state[data-state="run"]::before { animation: crane-activity-pulse 1.2s ease-in-out infinite; } }
+
+/* Code sidebar */
+[data-mode-stage="code"] .crane-nav-new {
+  border: 1px solid var(--r7-hair-strong); background: var(--r7-ctl-bottom);
+  box-shadow: none; transition: border-color var(--r7-t) var(--r7-ease), background-color var(--r7-t) var(--r7-ease);
+}
+[data-mode-stage="code"] .crane-nav-new:hover { border-color: var(--cr-edge); box-shadow: none; background: var(--r7-ctl); }
+:is([data-mode-stage="code"], .crane-shell-slot) .crane-thread-row { position: relative; transition: background-color var(--r7-t) var(--r7-ease); }
+:is([data-mode-stage="code"], .crane-shell-slot) .crane-thread-row[data-selected="true"] {
+  background: var(--cr-fill) !important;
+  box-shadow: none !important;
+}
+:is([data-mode-stage="code"], .crane-shell-slot) .crane-thread-row[data-selected="true"]::before {
+  content: ""; position: absolute; left: 3px; top: 50%; width: 3px; height: 14px; translate: 0 -50%; border-radius: var(--radius-full); background: var(--fg);
+}
+.crane-sr-foot-btn { transition: background-color var(--r7-t) var(--r7-ease), color var(--r7-t) var(--r7-ease); }
+
+/* Right-pane tool tabs */
+.crane-ctab-bar { background: color-mix(in oklab, var(--fg) 2.5%, transparent); border-bottom: 1px solid var(--r7-hair); }
+.crane-ctab[data-active="true"], .crane-ctab-home[aria-selected="true"] {
+  background: var(--r7-ctl) !important;
+  border: 1px solid var(--r7-hair) !important;
+  border-bottom-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Bot tiles & rows */
+[data-mode-stage="bot"] .crane-bot-tile {
+  background: var(--cr-fill); border: 1px solid transparent; box-shadow: none;
+  transition: background-color var(--r7-t) var(--r7-ease), border-color var(--r7-t) var(--r7-ease), transform var(--r7-t) var(--r7-ease);
+}
+[data-mode-stage="bot"] .crane-bot-tile:hover { background: var(--cr-hover); box-shadow: none; }
+[data-mode-stage="bot"] .crane-bot-tile[data-active="true"] {
+  background: var(--cr-fill); border-color: var(--r7-hair-strong); box-shadow: none;
+}
+.crane-bl-row, .crane-room-row { transition: background-color var(--r7-t) var(--r7-ease); }
+.crane-bl-row[data-active="true"], :is([data-mode-stage="bot"], .crane-shell-slot) .crane-room-row[data-active="true"] {
+  background: var(--cr-fill); box-shadow: none;
+}
+.crane-bc-top { border-bottom-color: var(--r7-hair); box-shadow: none; }
+.crane-switch[data-on="true"] { background: var(--cr-primary); }
+:root[data-theme="dark"] .crane-send-btn:disabled { border: 1px solid var(--r7-hair); box-shadow: none; }
+.crane-sidebar-toggle[aria-pressed="true"], .crane-ui-icon-button.crane-sidebar-toggle[aria-expanded="true"] { background: transparent; box-shadow: none; }
+.crane-sidebar-toggle[aria-pressed="true"]:hover { background: var(--r7-ghost-hover); }
+
+/* ==========================================================================
+   Bot mode neutral monochrome palette
+   ========================================================================== */
+[data-mode-stage="bot"] {
+  --bg: #ffffff; --surface: #ffffff; --panel: #ffffff; --panel-muted: #f5f5f7;
+  --surface-2: #ededf0; --surface-3: #e0e0e5;
+  --fg: #1d1d1f; --fg-2: #6e6e73; --fg-3: #6e6e73;
+  --line: rgb(0 0 0 / 0.08); --line-2: rgb(0 0 0 / 0.12);
+  --hover: #f5f5f7; --active: #eaeaee;
+  --bot-hover: #f5f5f7; --bot-card-shadow: none;
+  --bot-tile: #f5f5f7; --bot-online: var(--cr-ok);
+  --bl-bg: transparent; --bl-active: #eaeaee; --bl-tile: #f5f5f7;
+  --bc-bg: #ffffff; --bi-bg: #ffffff; --bi-card: #ffffff;
+  --bubble: #f5f5f7; --bubble-user: #1d1d1f; --bubble-user-fg: #ffffff;
+  --material-thin: #ffffff; --material-regular: #ffffff; --material-thick: #ffffff; --material-solid: #ffffff;
+  --crown: #1d1d1f;
+}
+:root[data-theme="dark"] [data-mode-stage="bot"] {
+  --bg: #141416; --surface: #0a0a0b; --panel: #141416; --panel-muted: #1c1c1e;
+  --surface-2: #1c1c1e; --surface-3: #262629;
+  --fg: #f5f5f7; --fg-2: #a1a1a6; --fg-3: #a1a1a6;
+  --line: rgb(255 255 255 / 0.08); --line-2: rgb(255 255 255 / 0.14);
+  --hover: #1c1c1e; --active: #262629;
+  --bot-hover: #1c1c1e; --bot-card-shadow: none;
+  --bot-tile: #1c1c1e; --bot-online: var(--cr-ok);
+  --bl-bg: transparent; --bl-active: #262629; --bl-tile: #1c1c1e;
+  --bc-bg: #0a0a0b; --bi-bg: #141416; --bi-card: #141416;
+  --bubble: #1c1c1e; --bubble-user: #262629; --bubble-user-fg: #f5f5f7;
+  --material-thin: #141416; --material-regular: #1c1c1e; --material-thick: #1c1c1e; --material-solid: #1c1c1e;
+  --crown: #f5f5f7;
+}
+[data-mode-stage="bot"], [data-mode-stage="code"] { background: transparent !important; }
+.crane-bot-capsule-composer { border: 1px solid var(--r7-hair-strong); box-shadow: none !important; background: var(--r7-ctl); }
+.crane-starter-chip {
+  background: var(--r7-ctl-bottom) !important; border: 1px solid var(--r7-hair-strong) !important;
+  box-shadow: none; transition: border-color var(--r7-t) var(--r7-ease), background-color var(--r7-t) var(--r7-ease);
+}
+.crane-starter-chip:hover { border-color: var(--cr-edge) !important; box-shadow: none; }
+
+/* ==========================================================================
+   R17.7 round 4 · narrow-column & overflow sweep (Code + Bot)
+   Common causes fixed here rather than per screenshot:
+   (a) flex items default to min-width:auto, so a long label pushes siblings out instead of ellipsizing;
+   (b) bare text inside compact controls wraps one glyph per line when the control is squeezed;
+   (c) absolute popovers with fixed widths overflow a narrow pane or the viewport;
+   (d) the round-2 transparent canvas rule also hit the ≤760px overlay drawers (they turned see-through);
+   (e) hover/pinned row actions are painted over the title, so the title was cut without an ellipsis.
+   ========================================================================== */
+
+/* (b) compact controls keep their label on one line; spans inside them ellipsize. Cards are not listed. */
+:where(.crane-icon-button, .crane-round-btn, .crane-pop-item, .crane-bc-menu-item, .crane-bot-menu-item, .crane-seg-item,
+  .crane-segmented-tab, .crane-bl-textbtn, .crane-bc-session, .crane-ctab, .crane-ctab-btn, .crane-kbd, kbd,
+  .crane-sr-chip, .crane-sr-filter-chip, .crane-row-meta, .crane-pill-primary, .crane-pill-ghost,
+  [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="radio"]) { white-space: nowrap; }
+:where(.crane-pop-item, .crane-bc-menu-item, .crane-bot-menu-item, .crane-seg-item, .crane-bl-textbtn, .crane-bc-session,
+  .crane-pill-primary, .crane-pill-ghost, .crane-icon-button) > span:not(.sr-only):not(.crane-kbd):not(.crane-pop-kbd) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+/* shortcuts and trailing meta never shrink under the label, and sit at the end */
+.crane-kbd, .crane-pop-kbd, kbd { flex-shrink: 0; }
+.crane-pop-kbd { margin-inline-start: auto; }
+
+/* (d) overlay drawers (≤760px) must be opaque material, not the transparent canvas */
+@media (max-width: 760px) {
+  [data-mode-stage="code"] .crane-workspace .crane-navigation,
+  [data-mode-stage="bot"] .crane-workspace .crane-navigation {
+    background: var(--bg);
+    border-right: 1px solid var(--r7-hair);
+    box-shadow: none;
+  }
+  :root[data-theme="dark"] [data-mode-stage="code"] .crane-workspace .crane-navigation,
+  :root[data-theme="dark"] [data-mode-stage="bot"] .crane-workspace .crane-navigation {
+    background: var(--bg);
+    border-right: 1px solid var(--r7-hair);
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 760px) {
+  :root [data-mode-stage="code"] .crane-thread-toolbar { padding-inline-start: 48px; }
+  :root [data-mode-stage="bot"] .crane-bc-top { padding-inline-start: 48px; }
+  :root .crane-stage-top, .crane-sync-note { margin-inline-start: 52px; }
+}
+@media (min-width: 761px) {
+  :root [data-mode-stage="code"] .crane-workspace[data-side-open="false"] .crane-thread-toolbar { padding-inline-start: 56px; }
+  :root .crane-workspace[data-side-open="false"] .crane-stage-top, .crane-workspace[data-side-open="false"] .crane-sync-note { margin-inline-start: 56px; }
+}
+.crane-sync-note { display: flex; align-items: center; gap: 6px; min-width: 0; margin-block: 10px 0; margin-inline-end: 18px; font-size: var(--cr-fs-2); color: var(--fg-2); overflow-wrap: anywhere; }
+.crane-sync-note::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: var(--radius-full); background: var(--warn); box-shadow: none; }
+
+[data-mode-stage="code"] .crane-thread-toolbar { flex-wrap: wrap; row-gap: 6px; }
+[data-mode-stage="code"] .crane-thread-heading { flex: 1 1 160px; }
+.crane-thread-surface { container-type: inline-size; }
+.crane-shell .crane-thread-workbench-toggle { display: none; }
+
+@container (max-width: 560px) {
+  [data-mode-stage="code"] .crane-thread-toolbar { column-gap: 6px; }
+  [data-mode-stage="code"] .crane-thread-heading { flex-basis: 100%; }
+  .crane-thread-toolbar .crane-toolbar-group { gap: 2px; }
+  .crane-thread-toolbar .crane-gitactions { border: 0; background: transparent; }
+  .crane-thread-toolbar .crane-gitactions-main { display: none; }
+  .crane-thread-toolbar .crane-gitactions-caret { width: 32px; min-height: 32px; border: 0; border-radius: var(--radius-sm); }
+  .crane-thread-toolbar .crane-gitactions > .crane-pop-menu { right: auto; left: 0; }
+}
+
+.crane-topbar > .crane-no-drag:first-child { min-width: 0; flex: 0 1 auto; }
+.crane-bc-menu {
+  background: var(--cr-overlay) !important;
+  border: 1px solid var(--r7-hair-strong) !important;
+  box-shadow: none !important;
+}
+:root[data-glass="off"] :is(.crane-bc-menu) { backdrop-filter: none; background: var(--surface) !important; }
+@media (max-width: 360px) {
+  .crane-wordmark { display: none; }
+  .crane-topbar { gap: 4px; }
+}
+
+.crane-ctabs { flex: 0 1 auto; scroll-padding-inline: 12px; }
+.crane-ctab { flex: 0 1 auto; min-width: 88px; max-width: 170px; }
+.crane-ctab-home { flex-shrink: 0; min-width: max-content; }
+.crane-ctab-home > span, .crane-ctab-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crane-ctab-btn { min-width: 0; flex: 0 1 auto; }
+.crane-ctab-x, .crane-ctab-plus, .crane-ctab-tool, .crane-ctab-add { flex-shrink: 0; }
+.crane-ctab-bar > :not(.crane-ctabs) { flex-shrink: 0; }
+
+
+/* Code sidebar head at the minimum pane width: search keeps room for a few glyphs; tools wrap below it */
+.crane-nav-head > div:has(> .crane-nav-search) { flex-wrap: wrap; row-gap: 4px; position: relative; }
+.crane-nav-search { flex: 1 1 96px; min-width: 96px; }
+/* (c) filter popover is anchored to the whole row (pane has overflow:hidden), never wider than it */
+.crane-nav-head .relative:has(> .crane-sr-popover) { position: static; }
+.crane-nav-head .crane-sr-popover { left: 0; right: 0; width: auto; max-width: 280px; margin-inline-start: auto; }
+
+/* (c) other fixed-width popovers clamp to the viewport */
+.crane-bc-menu { max-width: calc(100vw - 16px); }
+.crane-pop-menu { max-width: min(320px, calc(100vw - 16px)); }
+.crane-pop-right { width: min(280px, calc(100vw - 16px)); }
+.crane-pop-item { min-width: 0; }
+
+/* Bot roster footer and rows */
+.crane-bl-groupbar { min-width: 0; }
+.crane-bl-groupbar > .crane-bl-textbtn { min-width: 0; flex-shrink: 1; }
+.crane-bl-name { min-width: 0; }
+
+/* cards & rows: long user content never pushes actions out */
+.crane-dcard { min-width: 0; overflow-wrap: anywhere; }
+.crane-dcard-head, .crane-sr-line { min-width: 0; }
+.crane-inspector-accounts, .crane-inspector-accounts p { min-width: 0; overflow-wrap: anywhere; }
+/* code blocks scroll inside themselves instead of bleeding past the column */
+.prose-crane pre, .crane-code-pre { max-width: 100%; overflow-x: auto; }
+.crane-user-bubble p, .prose-crane p, .prose-crane li { overflow-wrap: anywhere; }
+
+/* Closed overlay drawers must not catch clicks or keyboard focus. tokens.css hides the ≤760px nav drawer with
+   display:none inside @layer components, but the pane's Tailwind `flex` utility (a later layer) won, so the
+   closed drawer stayed laid out at opacity 0 — with reduced motion (no off-canvas transform) it sat invisibly
+   over the Bot header and swallowed clicks on "更多 Bot 操作". Visibility flips after the slide-out ends. */
+@media (max-width: 760px) {
+  .crane-workspace .crane-navigation { transition-property: transform, opacity, display, visibility; }
+  .crane-workspace:not([data-navigation-open="true"]) .crane-navigation { visibility: hidden; pointer-events: none; }
+}
+.crane-drawer-right { transition-property: transform, opacity, visibility; }
+.crane-drawer-right[data-open="false"] { visibility: hidden; }
+
+/* Long user-supplied names inside headings / empty states wrap (CJK and unbroken Latin alike) instead of
+   bleeding past both edges of a centered column. */
+.crane-empty-title, .crane-empty-state h2, .crane-empty-state h3, dialog h1 { max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; }
+
+/* Git action result note: error text can be long (hook output, remote rejections). It wraps inside a
+   viewport-bounded bubble instead of running off the left edge as one nowrap line. */
+.crane-gitactions-note { white-space: normal; width: max-content; max-width: min(320px, calc(100vw - 24px)); overflow-wrap: anywhere; line-height: 1.4; }
+.crane-bc-isolated { overflow: hidden; }
+.crane-bc-isolated > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Error copy carries paths, URLs and stack-ish tokens with no break opportunities. */
+.crane-banner, .crane-field-error, .crane-toast, .crane-banner details { min-width: 0; overflow-wrap: anywhere; }
+.crane-field-error > span, .crane-toast > span { min-width: 0; }
+
+/* Code inspector hierarchy comes from headings and spacing. */
+[data-mode-stage="code"] .crane-dcard-head h3 { font-size: var(--cr-fs-3); font-weight: 600; letter-spacing: -.005em; color: var(--fg); }
+[data-mode-stage="code"] .crane-dcard-body { font-size: var(--cr-fs-3); line-height: 1.6; color: var(--fg-2); }
+[data-mode-stage="code"] .crane-dcard-muted { color: var(--fg-3); }
+
+.crane-btn-xs { min-height: 24px; height: 24px; padding: 0 10px; gap: 4px; font-size: var(--cr-fs-2); border-radius: var(--radius-full); }
+.crane-copy-code { color: var(--code-fg, var(--fg-2)); }
+
+.crane-row-action, .crane-sr-foot-btn, .crane-branchbar-btn, .crane-msg-copy-btn, .crane-ctab-x, .crane-ctab-plus,
+.crane-ctab-tool, .crane-dcard-open, .crane-bl-textbtn, .crane-round-btn-sm, .crane-seg-item, .crane-voice-btn,
+.crane-copy-code, .crane-btn-xs, .crane-btn-sm, .crane-code-panel-head .crane-ui-icon-button {
+  position: relative;
+}
+.crane-fab { position: absolute; }
+.crane-row-action::before, .crane-sr-foot-btn::before, .crane-branchbar-btn::before, .crane-msg-copy-btn::before,
+.crane-ctab-x::before, .crane-ctab-plus::before, .crane-ctab-tool::before, .crane-dcard-open::before, .crane-bl-textbtn::before,
+.crane-round-btn-sm::before, .crane-seg-item::before, .crane-voice-btn::before, .crane-copy-code::before, .crane-btn-xs::before,
+.crane-btn-sm::before, .crane-fab::before, .crane-code-panel-head .crane-ui-icon-button::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+}
+.crane-ctab-x::before { inset: -7px; }
+.crane-row-action::before, .crane-dcard-open::before { inset: -5px; }
+.crane-ctab-plus::before, .crane-round-btn-sm::before, .crane-bl-more::before, .crane-ctab-tool::before { inset: -2px; }
+.crane-voice-btn::before { inset: -1px; }
+.crane-sr-foot-btn::before, .crane-seg-item::before, .crane-bl-textbtn::before, .crane-btn-sm::before { inset: -2px 0; }
+.crane-branchbar-btn::before, .crane-copy-code::before, .crane-btn-xs::before { inset: -4px 0; }
+.crane-msg-copy-btn::before { inset: -4px -2px; }
+.crane-fab::before { inset: -2px 0; }
+
+.crane-send-btn:disabled, :root[data-theme="dark"] .crane-send-btn:disabled {
+  background: color-mix(in oklab, var(--fg) 7%, transparent);
+  color: color-mix(in oklab, var(--fg) 34%, transparent);
+  border-color: transparent; box-shadow: none; filter: none; background-image: none;
+}
+
+.crane-bot-capsule-composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.crane-shape-cell {
+  position: relative; border: 1px solid transparent; background: transparent; cursor: pointer;
+  transition: background-color var(--r7-t) var(--r7-ease), border-color var(--r7-t) var(--r7-ease);
+  --shape-ring: color-mix(in oklab, var(--shape-accent, var(--fg)) 55%, var(--fg) 10%);
+}
+.crane-shape-cell:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--r7-ghost-hover);
+  border-color: var(--r7-hair);
+}
+.crane-shape-cell:active:not(:disabled) { background: var(--r7-ghost-press); }
+.crane-shape-cell[aria-pressed="true"] {
+  background: var(--r7-ctl);
+  border-color: var(--shape-ring);
+}
+.crane-shape-cell[aria-pressed="true"]::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 16px; height: 16px; border-radius: var(--radius-full);
+  background-color: var(--shape-accent, var(--fg));
+  border: 1.5px solid var(--r7-ctl);
+  pointer-events: none;
+}
+.crane-shape-cell:focus-visible {
+  outline: 2px solid var(--r7-focus); outline-offset: -2px;
+}
+.crane-shape-cell[aria-pressed="true"]:focus-visible { outline-offset: 1px; }
+.crane-shape-cell:disabled { opacity: 0.42; cursor: not-allowed; }
+
+.crane-native-progress {
+  position: relative; flex: none; height: 2px; overflow: hidden; pointer-events: none;
+  background: transparent;
+}
+.crane-native-progress::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 38%;
+  border-radius: var(--radius-full); opacity: 0;
+  background: transparent;
+  transition: opacity var(--r7-t) var(--r7-ease);
+}
+.crane-native-progress[data-active="true"]::after { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .crane-native-progress[data-active="true"]::after { animation: r7-native-rail 1.15s var(--r7-ease) infinite; }
+}
+@keyframes r7-native-rail { from { transform: translateX(-100%); } to { transform: translateX(270%); } }
+
+.crane-native-surface:focus { outline: none; }
+.crane-native-feedback { background-image: none; }
+.crane-native-feedback-inner {
+  padding: 36px 36px 30px; border-radius: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.crane-native-feedback-mark {
+  border: 0; border-radius: var(--radius-lg);
+  background: transparent;
+  box-shadow: none;
+}
+.crane-native-feedback[data-state="error"] .crane-native-feedback-mark {
+  background: color-mix(in oklab, var(--err) 6%, var(--r7-ctl));
+  border: 1px solid color-mix(in oklab, var(--err) 26%, transparent);
+}
+.crane-native-feedback[data-state="loading"] .crane-native-feedback-mark {
+  border: 1px solid var(--r7-hair);
+}
+.crane-native-feedback[data-state="loading"] p { font-size: var(--text-xs); color: var(--fg-3); }
+@media (prefers-reduced-motion: no-preference) {
+  .crane-native-feedback-inner { animation: r7-native-in 220ms var(--r7-ease) both; }
+  .crane-native-feedback[data-state="loading"] .crane-native-feedback-inner { animation-delay: 160ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .crane-native-feedback[data-state="loading"] .crane-native-feedback-inner { animation: r7-native-fade 1ms linear 160ms both; }
+}
+@keyframes r7-native-in { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes r7-native-fade { from { opacity: 0; } to { opacity: 1; } }
+:root[data-glass="off"] .crane-native-feedback { background-image: none; }
+
+/* Download status chip */
+.crane-native-download {
+  --dl: 0%;
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(260px, 40%);
+  height: 26px; padding: 0 6px 0 10px; border-radius: var(--radius-full);
+  font-size: var(--text-xs); color: var(--fg-2);
+  background: var(--r7-ctl);
+  border: 1px solid var(--r7-hair);
+  transition: background var(--r7-t) var(--r7-ease);
+}
+.crane-native-download[data-state="completed"] { color: var(--fg); }
+.crane-native-download[data-state="interrupted"] { color: var(--err); border-color: color-mix(in oklab, var(--err) 30%, transparent); }
+.crane-native-download svg { flex: none; }
+.crane-native-download-btn {
+  position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: var(--radius-full); color: var(--fg-2);
+  transition: background var(--r7-t) var(--r7-ease), color var(--r7-t) var(--r7-ease);
+}
+.crane-native-download-btn::before { content: ""; position: absolute; inset: -5px; } /* 32px hit area */
+.crane-native-download-btn:hover { background: var(--r7-ghost-hover); color: var(--fg); }
+.crane-native-download-btn:active { background: var(--r7-ghost-press); }
+.crane-native-download-btn:focus-visible { outline: 2px solid var(--r7-focus); outline-offset: 1px; }
+@container bot-stage (max-width: 460px) { .crane-native-download { max-width: 34px; padding: 0 6px; } .crane-native-download > .truncate, .crane-native-download-btn { display: none; } }
+/* R17.7 round 5b — terminal chips. An exited shell keeps its chip (its scrollback is still readable)
+   but says so, and carries its own close ×; a live chip is a plain segmented pill. */
+.crane-term-chip {
+  display: inline-flex; align-items: stretch; min-height: 24px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); color: var(--fg-2); background: transparent;
+  font-family: var(--font-mono); font-size: var(--cr-fs-1);
+  transition: background-color var(--r7-t, 160ms) var(--r7-ease, ease), border-color var(--r7-t, 160ms) var(--r7-ease, ease);
+}
+.crane-term-chip > button { position: relative; display: inline-flex; align-items: center; padding: 0 8px; border-radius: inherit; color: inherit; }
+.crane-term-chip > button::before { content: ""; position: absolute; inset: -4px 0; }
+.crane-term-chip:hover { background: var(--r7-ghost-hover, color-mix(in oklab, var(--fg) 5%, transparent)); }
+.crane-term-chip.is-selected {
+  border-color: color-mix(in oklab, var(--accent) 60%, transparent); color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 11%, transparent);
+}
+.crane-term-chip.is-exited { border-style: dashed; color: var(--fg-3); }
+.crane-term-chip.is-exited.is-selected { color: var(--fg-2); border-color: color-mix(in oklab, var(--fg) 30%, transparent); background: color-mix(in oklab, var(--fg) 5%, transparent); }
+.crane-term-chip > button { white-space: nowrap; }
+.crane-term-chip-state { margin-left: 4px; font-family: var(--font-sans, inherit); }
+.crane-term-chip-close { width: 24px; justify-content: center; padding: 0 !important; border-left: 1px solid color-mix(in oklab, var(--fg) 10%, transparent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0 !important; }
+.crane-term-chip-close::before { inset: -4px -4px !important; }
+.crane-term-chip-close:hover { color: var(--danger, var(--fg)); }
+.crane-term-chip button:focus-visible { outline: 2px solid var(--r7-focus, var(--accent)); outline-offset: 1px; }
+
+/* R17.7 round 5b — terminal plate. The xterm canvas is transparent and sits on a recessed plate
+   that belongs to the same family as the code blocks: paper in light, graphite in dark, a hairline
+   rim, an inner top shade (it is set *into* the side table, not floating above it). */
+.crane-terminal-plate {
+  --term-plate: var(--code-bg);
+  background: var(--term-plate);
+  color: var(--code-fg);
+  border: 1px solid color-mix(in oklab, var(--fg) 10%, transparent);
+  box-shadow: none;
+  padding: 12px 6px 12px 14px;
+}
+:root[data-theme="dark"] .crane-terminal-plate {
+  --term-plate: #0e0e10;
+  border-color: rgb(255 255 255 / 0.08);
+  box-shadow: none;
+}
+.crane-terminal-plate .xterm, .crane-terminal-plate .xterm-viewport, .crane-terminal-plate .xterm-screen { background-color: transparent !important; }
+.crane-terminal-plate .xterm-viewport { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--fg) 22%, transparent) transparent; }
+
+.crane-dcard-none { color: var(--fg-3); font-family: var(--font-sans, inherit); }
+
+/* R17.7 round 5b — neighbouring icon buttons keep a ≥32px pitch so their 32px hit boxes never split
+   (加宽/关闭 in the tool-tab bar; 导入 BotArk/配置分组 in the Bot group bar; the group bar and the
+   群聊 header's 新建房间 stacked right under it). */
+.crane-ctab-tool + .crane-ctab-tool,
+.crane-round-btn-sm + .crane-round-btn-sm { margin-left: 4px; }
+.crane-bl-groupbar + .crane-bl-rooms { margin-top: 4px; }
+
+/* R17.7 round 5b — list rows are ≥32px targets for touch/pen (they were 28px with 1–2px gaps, so
+   a 32px probe between rows hit nothing). Rows grow to 32px and drop the outer margin; the visual
+   plate is unchanged, rows just breathe a little more. */
+:is([data-mode-stage="code"], .crane-shell-slot) .crane-thread-row { height: 32px; margin: 0; }
+.crane-project-head { height: 32px; }
+.crane-bl-section-head, .crane-bl-section-toggle { height: 32px; }
+.crane-isec-head { height: 32px; }
+.crane-files-list button { height: 32px; }
+.crane-diff-tree-row { min-height: 32px; }
+/* the tool-tab buttons carry a 1px border, so the padding-box-relative extender needs one more px */
+.crane-ctab-tool::before { inset: -3px; }
+.crane-bl-rooms-head { margin-bottom: 3px; }

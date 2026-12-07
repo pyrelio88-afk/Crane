@@ -1,0 +1,8 @@
+/* EmptyState (R1-26, ADR-0006): moved verbatim from r178.css (same selectors, imported right before r178.css,
+   so the cascade is unchanged). The long-title wrap rule stays with its siblings in r177.css. */
+.crane-empty-state {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 15px; margin: 0 auto; max-width: 460px; padding: clamp(36px, 10vh, 96px) 24px 36px;
+}
+.crane-empty-state .crane-empty-title { font-size: var(--cr-fs-5); font-weight: 600; color: var(--cr-ink-1); margin-top: 8px; }
+.crane-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 15px; }

@@ -1,0 +1,17 @@
+/* Badge (R1-24, ADR-0006): count pill and status-text pill. Replaces `.crane-isec-count` (r176.css),
+   `.crane-thread-pill` (modes.css) and the caller-less `.crane-unread` (r176.css, r177.css). Tokens only. */
+.crane-ui-badge {
+  border-radius: var(--radius-full); font-size: var(--cr-fs-1); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.crane-ui-badge--count { padding: 0 7px; line-height: 16px; color: var(--fg-3); background: var(--hover); }
+.crane-ui-badge--status {
+  display: inline-flex; align-items: center; flex-shrink: 0; min-height: 18px; min-block-size: 18px; padding: 2px 8px; line-height: 1.35;
+  color: var(--fg-2); background: var(--surface-2);
+}
+.crane-ui-badge--status[data-attention="running"] { color: var(--code-run); background: color-mix(in oklab, var(--code-run) 12%, transparent); }
+.crane-ui-badge--status[data-attention="needsYou"] { color: var(--code-attn); background: color-mix(in oklab, var(--code-attn) 13%, transparent); }
+.crane-ui-badge--status[data-attention="error"] { color: var(--code-fail); background: color-mix(in oklab, var(--code-fail) 12%, transparent); }
+.crane-ui-badge--status[data-attention="doneUnread"] { color: var(--ok); background: color-mix(in oklab, var(--ok) 12%, transparent); }
+@media (forced-colors: active) {
+  .crane-ui-badge--status { forced-color-adjust: none; }
+}
