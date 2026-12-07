@@ -1,0 +1,120 @@
+name: tauri
+# Tauri v2 desktop shell (desktop/tauri): unit tests, installers on Linux / macOS / Windows, and
+# installer sizes in the job summary. The electron-size job builds the Electron installers the same
+# way so the two shells can be compared; it never blocks.
+on:
+  push:
+    branches: [main, feat/tauri-shell]
+    paths:
+      - "desktop/**"
+      - "scripts/prepare-tauri.mjs"
+      - "scripts/bundle-core.mjs"
+      - ".github/workflows/tauri.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "scripts/prepare-tauri.mjs"
+      - "scripts/bundle-core.mjs"
+      - ".github/workflows/tauri.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tauri:
+    name: tauri (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/tauri/src-tauri -> target
+      - name: Linux WebKitGTK and tray libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build:ui
+      - name: Bundle Core and stage the Node sidecar
+        run: node scripts/prepare-tauri.mjs
+      - run: npm --prefix desktop/tauri ci
+      - name: Icons from ui/public/icon.png
+        run: npm --prefix desktop/tauri run icons
+      - name: cargo test
+        run: cargo test --manifest-path desktop/tauri/src-tauri/Cargo.toml
+      - name: tauri build
+        run: npm --prefix desktop/tauri run build -- --ci
+      - name: Installer sizes
+        shell: bash
+        run: |
+          node -e '
+          const fs = require("fs"), p = require("path");
+          const root = "desktop/tauri/src-tauri/target/release/bundle";
+          const out = [];
+          const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const f = p.join(d, e.name);
+            if (e.isDirectory()) { if (!e.name.endsWith(".app")) walk(f); }
+            else if (/\.(deb|AppImage|exe|msi|dmg)$/.test(e.name)) out.push([p.basename(f), fs.statSync(f).size]);
+          } };
+          walk(root);
+          const md = ["| installer | bytes | MB |", "|---|---:|---:|", ...out.map(([n, s]) => `| ${n} | ${s} | ${(s / 1048576).toFixed(1)} |`)].join("\n");
+          console.log("TAURI_SIZES " + process.env.RUNNER_OS + "\n" + md);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Tauri installers (${process.env.RUNNER_OS})\n\n${md}\n\n`);
+          if (!out.length) process.exit(1);'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crane-tauri-${{ runner.os }}
+          retention-days: 7
+          path: |
+            desktop/tauri/src-tauri/target/release/bundle/**/*.deb
+            desktop/tauri/src-tauri/target/release/bundle/**/*.AppImage
+            desktop/tauri/src-tauri/target/release/bundle/**/*.dmg
+            desktop/tauri/src-tauri/target/release/bundle/**/*.exe
+
+  electron-size:
+    name: electron size (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            script: dist:linux
+          - os: macos-latest
+            script: dist:mac
+          - os: windows-latest
+            script: dist:win
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build:ui
+      - run: npm --prefix desktop/electron ci
+      - run: npm --prefix desktop/electron run ${{ matrix.script }} -- --publish never
+      - name: Installer sizes
+        shell: bash
+        run: |
+          node -e '
+          const fs = require("fs"), p = require("path");
+          const root = "desktop/electron/dist";
+          const out = fs.readdirSync(root).filter((n) => /\.(deb|AppImage|exe|dmg)$/.test(n)).map((n) => [n, fs.statSync(p.join(root, n)).size]);
+          const md = ["| installer | bytes | MB |", "|---|---:|---:|", ...out.map(([n, s]) => `| ${n} | ${s} | ${(s / 1048576).toFixed(1)} |`)].join("\n");
+          console.log("ELECTRON_SIZES " + process.env.RUNNER_OS + "\n" + md);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Electron installers (${process.env.RUNNER_OS})\n\n${md}\n\n`);'

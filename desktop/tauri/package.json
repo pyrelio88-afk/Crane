@@ -1,0 +1,15 @@
+{
+  "name": "crane-desktop-tauri",
+  "version": "0.11.0",
+  "private": true,
+  "description": "Crane desktop shell on Tauri v2 (system WebView); build tooling only",
+  "license": "MIT",
+  "scripts": {
+    "icons": "tauri icon ../../ui/public/icon.png -o src-tauri/icons",
+    "build": "tauri build",
+    "dev": "tauri dev"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

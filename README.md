@@ -253,6 +253,7 @@ npm start
 | **Windows**（Electron 安装包） | `cd desktop/electron && npm install && npm run dist:win` | `desktop/electron/dist/` |
 | **macOS / Linux**（Electron） | 同上，改用 `npm run dist:mac` 或 `npm run dist:linux` | `desktop/electron/dist/` |
 | **Windows 便携版** | `node desktop/build.mjs` | `dist/Crane/Crane.exe` |
+| **Tauri 版（预览，系统 WebView）** | 见 [desktop/tauri/README.md](desktop/tauri/README.md)：`node scripts/prepare-tauri.mjs && npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons && npm --prefix desktop/tauri run build` | `desktop/tauri/src-tauri/target/release/bundle/` |
 
 ### 3. 手机连接
 

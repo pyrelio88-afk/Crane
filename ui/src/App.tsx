@@ -57,6 +57,10 @@ declare global {
     CraneDesktop?: {
       isDesktopApp?: boolean;
       platform?: string;
+      /** "tauri" for the Tauri shell; absent in the Electron shell. */
+      shell?: string;
+      /** False when the shell keeps the system title bar (Tauri on Windows / Linux): no room is reserved for overlay buttons. */
+      titleBarOverlay?: boolean;
       getPhoneAccess?: () => Promise<any>;
       setPhoneAccess?: (prefs: any) => Promise<any>;
       setTheme?: (payload: any) => Promise<any>;

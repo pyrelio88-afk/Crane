@@ -1,0 +1,46 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "crane-core-page",
+  "description": "window.CraneDesktop for the Core page served from the loopback address only. Bot web pages (child webviews) and any other origin get no IPC.",
+  "webviews": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*",
+      "http://127.0.0.1:*/*"
+    ]
+  },
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "allow-crane-get-phone-access",
+    "allow-crane-set-phone-access",
+    "allow-crane-set-theme",
+    "allow-crane-get-window-env",
+    "allow-crane-zoom",
+    "allow-crane-toggle-fullscreen",
+    "allow-crane-quit-app",
+    "allow-crane-pty-ensure",
+    "allow-crane-pty-write",
+    "allow-crane-pty-read",
+    "allow-crane-pty-kill",
+    "allow-crane-pty-ports",
+    "allow-crane-set-overlay-count",
+    "allow-crane-bot-view-mount",
+    "allow-crane-bot-view-bounds",
+    "allow-crane-bot-view-hide",
+    "allow-crane-bot-view-navigate",
+    "allow-crane-bot-view-reload",
+    "allow-crane-bot-view-history",
+    "allow-crane-bot-view-pin",
+    "allow-crane-bot-view-hibernate",
+    "allow-crane-bot-view-show-download",
+    "allow-crane-bot-view-permission-pending",
+    "allow-crane-bot-view-permission-respond",
+    "allow-crane-bot-view-permissions-refresh",
+    "allow-crane-bot-view-open-signin-external",
+    "allow-crane-bot-view-import-session",
+    "allow-crane-bot-account-import-session",
+    "allow-crane-bot-account-login"
+  ]
+}

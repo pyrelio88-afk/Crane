@@ -1,0 +1,440 @@
+//! Main window, tray, phone access, theme, zoom, quit and the terminal bridge.
+//! Behaviour follows desktop/electron/main.mjs; differences are listed in desktop/tauri/README.md.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, State, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::bots::Bots;
+use crate::core::{self, Core, CORE_PORT};
+
+pub const MAIN: &str = "main";
+const INIT_SCRIPT: &str = include_str!("crane-desktop.js");
+
+pub struct ShellState {
+    inner: Mutex<ShellInner>,
+}
+
+struct ShellInner {
+    phone_access: bool,
+    zoom: f64,
+    theme: String,
+    preference: String,
+    quitting: bool,
+}
+
+impl Default for ShellState {
+    fn default() -> Self {
+        Self { inner: Mutex::new(ShellInner { phone_access: false, zoom: 1.0, theme: "light".into(), preference: "system".into(), quitting: false }) }
+    }
+}
+
+impl ShellState {
+    pub fn zoom(&self) -> f64 {
+        self.inner.lock().map(|g| g.zoom).unwrap_or(1.0)
+    }
+    pub fn phone_access(&self) -> bool {
+        self.inner.lock().map(|g| g.phone_access).unwrap_or(false)
+    }
+    pub fn set_quitting(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.quitting = true;
+        }
+    }
+    fn quitting(&self) -> bool {
+        self.inner.lock().map(|g| g.quitting).unwrap_or(true)
+    }
+}
+
+pub fn platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    }
+}
+
+fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("desktop-preferences.json"))
+}
+
+pub fn load_preferences(app: &AppHandle) {
+    let phone = prefs_path(app)
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("phoneAccess").and_then(Value::as_bool))
+        .unwrap_or(false);
+    if let Ok(mut g) = app.state::<ShellState>().inner.lock() {
+        g.phone_access = phone;
+    }
+}
+
+fn save_preferences(app: &AppHandle, phone: bool) {
+    if let Some(path) = prefs_path(app) {
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let _ = fs::write(&path, json!({ "phoneAccess": phone, "phoneTls": false }).to_string());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window(MAIN)
+}
+
+pub fn show_main(app: &AppHandle) {
+    if let Some(w) = main_window(app) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn is_core_url(url: &Url) -> bool {
+    let port = CORE_PORT.load(Ordering::SeqCst);
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && port != 0 && url.port() == Some(port)
+}
+
+fn is_splash_url(url: &Url) -> bool {
+    url.scheme() == "tauri" || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"))
+}
+
+pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let opener = app.clone();
+    let popup_opener = app.clone();
+    let script = INIT_SCRIPT.replace("__CRANE_PLATFORM__", platform());
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+        .title("Crane")
+        .inner_size(1340.0, 880.0)
+        .min_inner_size(760.0, 580.0)
+        .initialization_script(&script)
+        .disable_drag_drop_handler()
+        .zoom_hotkeys_enabled(false)
+        .on_navigation(move |url| {
+            if is_splash_url(url) || is_core_url(url) {
+                return true;
+            }
+            if url.scheme() == "https" {
+                let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            }
+            false
+        })
+        .on_new_window(move |url, _features| {
+            if url.scheme() == "https" {
+                let _ = popup_opener.opener().open_url(url.as_str(), None::<&str>);
+            }
+            NewWindowResponse::Deny
+        });
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    let window = builder.build()?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            let state = handle.state::<ShellState>();
+            if state.phone_access() && !state.quitting() {
+                // Phone access keeps Core serving the phone: the window hides to the tray.
+                api.prevent_close();
+                if let Some(w) = main_window(&handle) {
+                    let _ = w.hide();
+                }
+            }
+        }
+    });
+    Ok(window)
+}
+
+fn show_startup_error(app: &AppHandle, message: &str) {
+    if let Some(w) = main_window(app) {
+        let text = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".into());
+        let _ = w.eval(format!(
+            "(()=>{{const s=document.getElementById('status');const e=document.getElementById('error');if(s)s.textContent='Crane 无法启动本地 Core。';if(e){{e.hidden=false;e.textContent={text}+'\\n\\n日志：~/.crane/state/desktop-app.log';}}}})()"
+        ));
+    }
+}
+
+/// Start Core off the main thread, then point the main window at it.
+pub fn boot(app: &AppHandle) {
+    let phone = app.state::<ShellState>().phone_access();
+    match app.state::<Core>().start(app, phone) {
+        Ok(url) => navigate_main(app, &url),
+        Err(e) => {
+            core::log_line(&format!("startup failed: {e}"));
+            show_startup_error(app, &crate::redact::redact_log_text(&e));
+        }
+    }
+    refresh_tray(app);
+}
+
+fn navigate_main(app: &AppHandle, url: &str) {
+    if let (Some(w), Ok(parsed)) = (main_window(app), Url::parse(url)) {
+        let _ = w.navigate(parsed);
+    }
+}
+
+// ---------------------------------------------------------------- tray
+
+const TRAY_ID: &str = "crane-tray";
+
+pub fn create_tray(app: &AppHandle) {
+    let Some(icon) = app.default_window_icon().cloned() else { return };
+    let menu = match tray_menu(app) {
+        Ok(m) => m,
+        Err(e) => {
+            core::log_line(&format!("tray unavailable: {e}"));
+            return;
+        }
+    };
+    let built = TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .tooltip("Crane")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main(app),
+            "phone" => {
+                let next = !app.state::<ShellState>().phone_access();
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = apply_phone_access(&handle, next) {
+                        core::log_line(&format!("phone access: {e}"));
+                    }
+                });
+            }
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        })
+        .build(app);
+    if let Err(e) = built {
+        core::log_line(&format!("tray unavailable: {e}"));
+    }
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let phone = app.state::<ShellState>().phone_access();
+    let open = MenuItem::with_id(app, "open", "打开 Crane", true, None::<&str>)?;
+    let phone_item = CheckMenuItem::with_id(app, "phone", "允许手机连接 (LAN / Tailscale)", true, phone, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出 Crane", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    Menu::with_items(app, &[&open, &sep1, &phone_item, &sep2, &quit])
+}
+
+pub fn refresh_tray(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let port = app.state::<Core>().port();
+        let tip = if app.state::<ShellState>().phone_access() { format!("Crane (LAN on :{port})") } else { "Crane (This computer only)".into() };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
+// ---------------------------------------------------------------- phone access
+
+fn apply_phone_access(app: &AppHandle, next: bool) -> Result<Value, String> {
+    let state = app.state::<ShellState>();
+    let prev = state.phone_access();
+    if let Ok(mut g) = state.inner.lock() {
+        g.phone_access = next;
+    }
+    save_preferences(app, next);
+    app.state::<Bots>().dispose_all(app);
+    let core = app.state::<Core>();
+    core.stop();
+    match core.start(app, next) {
+        Ok(url) => {
+            navigate_main(app, &url);
+            refresh_tray(app);
+            Ok(json!({ "ok": true, "phoneAccess": next, "phoneTls": false, "url": url, "navigating": true }))
+        }
+        Err(err) => {
+            core.stop();
+            if let Ok(mut g) = state.inner.lock() {
+                g.phone_access = prev;
+            }
+            save_preferences(app, prev);
+            if let Ok(url) = core.start(app, prev) {
+                navigate_main(app, &url);
+            }
+            refresh_tray(app);
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub fn crane_get_phone_access(state: State<'_, ShellState>) -> Value {
+    json!({ "phoneAccess": state.phone_access(), "phoneTls": false })
+}
+
+#[tauri::command]
+pub async fn crane_set_phone_access(app: AppHandle, phone_access: bool, phone_tls: bool) -> Result<Value, String> {
+    if phone_tls {
+        // The system WebView cannot be told to trust only Crane's self-signed certificate for the
+        // main window, so HTTPS LAN mode is refused instead of weakening certificate checks.
+        return Err("Tauri 桌面版暂不支持「手机连接加密 (HTTPS TLS)」。请使用 Electron 版，或用 `crane serve --lan --tls` 单独启动。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || apply_phone_access(&app, phone_access)).await.map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- theme / window env / zoom / quit
+
+fn parse_hex(c: &str) -> Option<tauri::window::Color> {
+    let h = c.strip_prefix('#')?;
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some(tauri::window::Color(((v >> 16) & 0xff) as u8, ((v >> 8) & 0xff) as u8, (v & 0xff) as u8, 255))
+}
+
+#[tauri::command]
+pub fn crane_set_theme(app: AppHandle, state: State<'_, ShellState>, payload: Value) -> Value {
+    let theme = if payload.get("theme").and_then(Value::as_str) == Some("dark") { "dark" } else { "light" };
+    let mut g = state.inner.lock().expect("shell state");
+    if let Some(p) = payload.get("preference").and_then(Value::as_str).filter(|p| matches!(*p, "system" | "light" | "dark")) {
+        g.preference = p.to_string();
+    }
+    g.theme = theme.to_string();
+    if let Some(w) = main_window(&app) {
+        let _ = w.set_theme(Some(if theme == "dark" { Theme::Dark } else { Theme::Light }));
+        let fallback = if theme == "dark" { "#000000" } else { "#FFFFFF" };
+        let bg = payload.get("bg").and_then(Value::as_str).and_then(parse_hex).or_else(|| parse_hex(fallback));
+        let _ = w.set_background_color(bg);
+    }
+    json!({ "ok": true, "theme": g.theme, "preference": g.preference })
+}
+
+#[tauri::command]
+pub fn crane_get_window_env(app: AppHandle, state: State<'_, ShellState>) -> Value {
+    let w = main_window(&app);
+    let scale = w.as_ref().and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+    let bounds = w.as_ref().and_then(|w| {
+        let pos = w.inner_position().ok()?.to_logical::<f64>(scale);
+        let size = w.inner_size().ok()?.to_logical::<f64>(scale);
+        Some(json!({ "x": pos.x, "y": pos.y, "width": size.width, "height": size.height }))
+    });
+    let display = w.as_ref().and_then(|w| w.current_monitor().ok().flatten()).map(|m| {
+        let s = m.size().to_logical::<f64>(m.scale_factor());
+        json!({ "width": s.width, "height": s.height })
+    });
+    let theme = state.inner.lock().map(|g| g.theme.clone()).unwrap_or_default();
+    json!({
+        "zoomFactor": state.zoom(), "contentBounds": bounds, "displaySize": display, "displayScaleFactor": scale,
+        // System WebViews composite on the GPU when the OS does; there is no per-app software fallback to detect.
+        "glass": true, "shell": "tauri",
+        "platform": platform(), "titleBarHeight": 48, "overlayRightInset": 0, "theme": theme,
+    })
+}
+
+#[tauri::command]
+pub fn crane_zoom(app: AppHandle, state: State<'_, ShellState>, action: String) -> Value {
+    let mut g = state.inner.lock().expect("shell state");
+    let step = |z: f64, d: f64| ((z + d) * 10.0).round() / 10.0;
+    g.zoom = match action.as_str() {
+        "in" => step(g.zoom, 0.1).min(2.0),
+        "out" => step(g.zoom, -0.1).max(0.7),
+        "reset" => 1.0,
+        other => other.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.7, 2.0)).unwrap_or(g.zoom),
+    };
+    if let Some(w) = main_window(&app) {
+        let _ = w.set_zoom(g.zoom);
+    }
+    json!({ "zoomFactor": g.zoom })
+}
+
+#[tauri::command]
+pub fn crane_toggle_fullscreen(app: AppHandle) -> Value {
+    if let Some(w) = main_window(&app) {
+        let full = w.is_fullscreen().unwrap_or(false);
+        let _ = w.set_fullscreen(!full);
+    }
+    json!({ "ok": true })
+}
+
+pub fn quit(app: &AppHandle) {
+    app.state::<ShellState>().set_quitting();
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn crane_quit_app(app: AppHandle) -> Value {
+    quit(&app);
+    json!({ "ok": true })
+}
+
+// ---------------------------------------------------------------- terminals (Core /api/terminals)
+
+fn seg(s: &str) -> String {
+    core::url_encode(s)
+}
+
+#[tauri::command]
+pub async fn crane_pty_ensure(app: AppHandle, id: String, opts: Value) -> Result<Value, String> {
+    let mut body = json!({ "id": id });
+    for key in ["threadKey", "cwd", "command"] {
+        if let Some(v) = opts.get(key).and_then(Value::as_str) {
+            body[key] = json!(v);
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || app.state::<Core>().request("POST", "/api/terminals", Some(&body))).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn crane_pty_write(app: AppHandle, id: String, data: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ok = app.state::<Core>().request("POST", &format!("/api/terminals/{}/input", seg(&id)), Some(&json!({ "data": data }))).is_ok();
+        json!({ "ok": ok })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn crane_pty_read(app: AppHandle, id: String, since_seq: f64) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Core>().request("GET", &format!("/api/terminals/{}?since={}", seg(&id), since_seq.max(0.0) as u64), None).unwrap_or(Value::Null)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn crane_pty_kill(app: AppHandle, id: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ok = app.state::<Core>().request("DELETE", &format!("/api/terminals/{}", seg(&id)), None).ok().and_then(|v| v.get("ok").and_then(Value::as_bool)).unwrap_or(false);
+        json!({ "ok": ok })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn crane_pty_ports(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = app.state::<Core>().request("GET", "/api/ports", None).unwrap_or(Value::Null);
+        if data.is_array() { data } else { data.get("ports").cloned().unwrap_or_else(|| json!([])) }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
