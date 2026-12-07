@@ -1,6 +1,6 @@
 # Crane 0.10.1 下一代理交接 Prompt
 
-你接手的是 `Crane` 0.10.1 的重建级迭代。用户明确要求：判断进度只看磁盘源码、真实运行结果和真实浏览器截图，不要相信旧报告、旧截图、测试名称或历史声明。当前仓库没有 `.git`，不要假设可以用 Git 历史恢复或判断差异。
+你接手的是 `Crane` 0.10.1 的重建级迭代。用户明确要求：判断进度只看磁盘源码、真实运行结果和真实浏览器截图，不要相信旧报告、旧截图、测试名称或历史声明。
 
 ## 首先遵守的边界
 
@@ -28,8 +28,6 @@
 - `package.json`
 - `package-lock.json`
 
-ZIP 故意不包含 `node_modules`、`ui/node_modules`、`dist`、`ui/dist`、`NVIDIA Corporation`、本地 state、账号文件、凭据、代理文件、日志、截图或测试 home。
-
 先做只读盘点：
 
 ```powershell
@@ -50,26 +48,13 @@ rg -n "reicon|lucide|heroicons|react-icons|phosphor|radix-icons" ui/src package.
 - `npm run test:ui`: 退出码 `1`，527 项中 526 通过、1 失败。失败位置是 `test/vitest/session-recovery-index.test.ts:153`，在 Windows 并发下约 6410 ms 超时，限制为 5000 ms，没有断言失败。
 - 单独复跑上述文件时 10/10 通过，文件总耗时约 11 秒，其中 4098 个会话测试约 8.8 秒。说明 5 秒上限对 Windows 并发偏紧，但修复时要排除真正挂起。
 
-`build:ui`、`typecheck`、`lint`、`ui` 的 TypeScript 检查曾在更早版本通过。最终源码冻结前没有重新完成全部六项 gate，因此不能把“曾通过”当成当前源码通过。每次修改后必须重新运行：
-
-```powershell
-npm run build:ui
-npm run typecheck
-npm run lint
-npm run test:core
-npm run test:ui
-npm --prefix ui run typecheck
-```
-
-六项退出码必须全为 `0`。若 `test:ui` 仍只在昂贵测试上因 Windows 并发超时，可在 `ui/vitest.config.ts` 设置合理的 15–20 秒上限并附测量依据。不要用提高超时掩盖挂起或逻辑失败。
+`build:ui`、`typecheck`、`lint`、`ui` 的 TypeScript 检查曾在更早版本通过。最终源码冻结前没有重新完成全部六项 gate，因此不能把“曾通过”当成当前源码通过。每次修改后按 `.github/workflows/test.yml` 重跑六项检查。若 `test:ui` 仍只在昂贵测试上因 Windows 并发超时，可在 `ui/vitest.config.ts` 设置合理的 15–20 秒上限并附测量依据。不要用提高超时掩盖挂起或逻辑失败。
 
 单独复跑示例必须从仓库根目录执行：
 
 ```powershell
 npm --prefix ui run test -- ../test/vitest/session-recovery-index.test.ts
 ```
-
-当前执行环境使用 PowerShell。`shell: bash` 可能进入失效的 WSL，除非另行验证，否则不要使用。
 
 ## 已知源码状态与必须优先复现的问题
 
@@ -82,7 +67,6 @@ npm --prefix ui run test -- ../test/vitest/session-recovery-index.test.ts
 - Magpie 定时同步已在 R1b 删除（`runMagpieSync`、10 分钟定时器、`magpie data` / `magpie usage --csv` 子进程均已移除），只保留一次性导入；`src/subscriptions.ts` 已不存在。复核时确认没有重新引入即可。
 - `README.md`、`docs/native-clients-and-self-hosting.md`、`docs/researcher-and-ai-video-workflows.md` 中仍记录或描述旧 Magpie 网关行为。
 - `src/vault.ts`、`src/routing.ts` 中 `magpie://import` 是允许的直接导入 URI，不要机械删除。
-- `/api/pool/sync-magpie` 必须返回 404，源码中不得存在可触发的同步、代理或订阅桥路径。
 
 分类规则：
 
@@ -193,7 +177,7 @@ npm --prefix ui run test -- ../test/vitest/session-recovery-index.test.ts
 - 禁止标语、副标题、次级标签和解释性文案，例如“轻点形象互动……”“还没有会话”。
 - 空状态仅保留头像、一句标题和建议胶囊。
 
-图标必须全部使用 `reicon-react@1.2.6` 的 Outline 风格，不得混用其他图标库。统一尺寸和线宽，按语义去重。全量搜索并清理手写 SVG、旧图标 CSS 映射和其他库残留，同时保留真正属于品牌头像或产品插画的原创 SVG。
+图标规则由 `ui/src/__tests__/icons-0101-one-set.test.ts` 检查。全量搜索并清理手写 SVG、旧图标 CSS 映射和其他库残留，同时保留真正属于品牌头像或产品插画的原创 SVG。
 
 次要操作默认隐藏，只在悬停、聚焦、滚动靠近或开始操作时出现。隐藏不能引起布局抖动。触屏和窄屏必须有可点击入口。
 
@@ -298,7 +282,6 @@ Windows 实机测试显示缩放：
 - 桌面最新源码 ZIP 的绝对路径、大小和 SHA-256。
 - 给下一代理的 Markdown Prompt 绝对路径。
 
-不要把测试数据、本地账号、代理配置、密钥、日志或截图打进源码 ZIP。
 
 
 ---

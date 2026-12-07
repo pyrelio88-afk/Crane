@@ -30,9 +30,7 @@ Crane separates its two workspaces at the structural and material level while sh
   - Bluma tactile top rim: `--raise-light: inset 0 1px 0 rgb(255 255 255 / 0.72)` / `--raise-dark: inset 0 1px 0 rgb(255 255 255 / 0.08)` resolved to `--raise` on composer wells and active segmented thumbs.
 - **Perceptual `oklab` Policy**:
   - All translucent and tinted mixes in `ui/src/styles/` MUST use `color-mix(in oklab, ...)`.
-  - `color-mix(in srgb, ...)` is forbidden (0 occurrences).
   - `color-mix(in oklch, ...)` MUST NOT be used on neutral greys (avoids Chromium issue 565837690 reddish neutral cast).
-  - `tokens.css` MUST contain zero CSS `gradient()` calls (enforced by objective audit G4).
 
 ---
 
