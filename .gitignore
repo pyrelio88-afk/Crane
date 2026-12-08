@@ -35,3 +35,6 @@ android/local.properties
 
 # 冻结资产截图只写到仓库外（scripts/frozen/run.mjs 拒绝仓库内输出目录）；以防万一
 scripts/frozen/**/*.png
+
+# 端到端测试产物（截图、性能指标）
+e2e/.out/

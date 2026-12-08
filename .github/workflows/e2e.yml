@@ -1,0 +1,22 @@
+name: e2e
+on: [push, pull_request]
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:ui
+      - run: npm run test:e2e
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-shots-and-metrics
+          path: e2e/.out/
+          if-no-files-found: ignore
