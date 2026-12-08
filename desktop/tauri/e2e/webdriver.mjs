@@ -27,12 +27,12 @@ const check = (name, ok, detail = "") => {
 };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; } };
 
-async function wd(method, path, body) {
+async function wd(method, path, body, ms = 60_000) {
   const res = await fetch(`${base}${path}`, {
     method,
     headers: { "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(ms),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(data?.value ?? data).slice(0, 300)}`);
@@ -48,7 +48,8 @@ try {
   for (let i = 0; i < 60; i++) {
     try { await wd("GET", "/status"); break; } catch { await sleep(500); }
   }
-  session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { browserName: "wry", "tauri:options": { application: app } } } })).sessionId;
+  // Creating the session starts the app; the native driver waits for its WebView, so allow a cold start.
+  session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { browserName: "wry", "tauri:options": { application: app } } } }, 180_000)).sessionId;
   check("tauri-driver 会话建立 / WebDriver session", Boolean(session), session);
 
   let url = "";
@@ -87,6 +88,9 @@ try {
   check("quitApp 后 Core 进程不残留 / Core gone after quitApp", gone, `pid=${corePid}`);
 } catch (e) {
   check("WebDriver 流程 / WebDriver flow", false, e?.message ?? e);
+  // Did the app start at all, and did its Core? (The app writes these under CRANE_HOME.)
+  const read = (f) => { try { return readFileSync(join(home, "state", f), "utf8"); } catch { return `(no ${f})`; } };
+  console.log(`--- desktop.json: ${read("desktop.json")}\n--- desktop-app.log (tail)\n${read("desktop-app.log").split("\n").slice(-30).join("\n")}`);
 } finally {
   if (session) await wd("DELETE", `/session/${session}`).catch(() => {});
   driver.kill();
