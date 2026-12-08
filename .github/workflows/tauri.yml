@@ -96,18 +96,34 @@ jobs:
             msedgedriver-tool.exe
             ls -la msedgedriver.exe
           fi
-      - name: e2e WebDriver (tauri-driver)
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
+      # WebView2 Runtime 150+ ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS (how msedgedriver asks for
+      # --remote-debugging-port) in an elevated process, and GitHub's Windows runners run as admin, so the
+      # session never opens. Run the WebDriver check de-elevated (Medium integrity) with gsudo.
+      # https://github.com/tauri-apps/wry/issues/1782
+      - name: De-elevation for WebDriver (gsudo, Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          winget install gerardog.gsudo --accept-source-agreements --accept-package-agreements --disable-interactivity
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH','User')
+          $gsudo = (Get-Command gsudo -ErrorAction Stop).Source
+          Split-Path $gsudo | Add-Content -Path $env:GITHUB_PATH
+          & $gsudo --version
+          icacls "$env:GITHUB_WORKSPACE" /grant "Everyone:(OI)(CI)F" | Out-Null
+      - name: e2e WebDriver (tauri-driver, Windows, de-elevated)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $driver = Join-Path $env:GITHUB_WORKSPACE "msedgedriver.exe"
+          gsudo --integrity Medium pwsh -NoProfile -Command "Set-Location '$env:GITHUB_WORKSPACE'; node desktop/tauri/e2e/webdriver.mjs desktop/tauri/src-tauri/target/release/crane-desktop.exe '$driver'; exit `$LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: e2e WebDriver (tauri-driver, Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         shell: bash
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            node desktop/tauri/e2e/webdriver.mjs desktop/tauri/src-tauri/target/release/crane-desktop.exe "$PWD/msedgedriver.exe"
-          else
-            dbus-run-session -- xvfb-run -a node desktop/tauri/e2e/webdriver.mjs desktop/tauri/src-tauri/target/release/crane-desktop
-          fi
+        run: dbus-run-session -- xvfb-run -a node desktop/tauri/e2e/webdriver.mjs desktop/tauri/src-tauri/target/release/crane-desktop
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

@@ -100,7 +100,8 @@ try {
 
 const md = [`### Tauri WebDriver (${process.platform})`, "", "| | check | detail |", "|---|---|---|",
   ...results.map((r) => `| ${r.ok ? "✅" : "❌"} | ${r.name} | ${r.detail.replace(/\|/g, "\\|")} |`), ""].join("\n");
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`);
+// The summary file may not be writable from a de-elevated process (Windows WebDriver step); the log has it too.
+if (process.env.GITHUB_STEP_SUMMARY) { try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`); } catch { console.log(md); } }
 const failed = results.filter((r) => !r.ok).length;
 console.log(failed ? `E2E_WEBDRIVER_FAIL ${failed}` : "E2E_WEBDRIVER_OK");
 process.exit(failed ? 1 : 0);

@@ -129,7 +129,8 @@ for (const dir of [home1, home2]) { try { rmSync(dir, { recursive: true, force: 
 
 const rows = results.map((r) => `| ${r.ok ? "✅" : r.required ? "❌" : "ℹ️"} | ${r.name} | ${r.detail.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
 const md = [`### Tauri e2e smoke (${process.platform})`, "", "| | check | detail |", "|---|---|---|", ...rows, ""].join("\n");
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`);
+// The summary file may not be writable from a de-elevated process (Windows WebDriver step); the log has it too.
+if (process.env.GITHUB_STEP_SUMMARY) { try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`); } catch { console.log(md); } }
 const failed = results.filter((r) => r.required && !r.ok);
 console.log(failed.length ? `E2E_SMOKE_FAIL ${failed.length} check(s)` : "E2E_SMOKE_OK");
 process.exit(failed.length ? 1 : 0);
