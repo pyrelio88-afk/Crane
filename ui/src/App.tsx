@@ -13,6 +13,7 @@ import { selectedKindOf } from "./lib/nav-slots.ts";
 import { paneShortcutFor } from "./lib/pane-shortcuts.ts";
 import { isShortcutSheetKey } from "./lib/shortcut-catalog.ts";
 import { publishRoomActivity } from "./modes/bot/room-activity.ts";
+import { FirstRunGuide } from "./features/onboarding/FirstRunGuide.tsx";
 
 const AgentModeWorkspace = lazy(() =>
   import("./modes/agent/AgentModeWorkspace.tsx").then((m) => ({ default: m.AgentModeWorkspace })),
@@ -379,6 +380,7 @@ export function App() {
         }} />
       </DeferredModal>
       <DeferredModal modal="settingsOpen"><SettingsModal /></DeferredModal>
+      <FirstRunGuide />
     </div>
   );
 }

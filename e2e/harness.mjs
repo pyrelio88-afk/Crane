@@ -26,14 +26,17 @@ export function rssKb(pid) {
 }
 
 /** Start the bundled Core in a fresh home. Resolves once it prints its address. */
-export async function startCore({ home = mkdtempSync(join(tmpdir(), "crane-e2e-home-")), env = {} } = {}) {
+export async function startCore({ home = mkdtempSync(join(tmpdir(), "crane-e2e-home-")), env = {}, seedUserHome } = {}) {
   assertBuilt();
+  // 用户目录也是临时的：Core 读的 ~/.claude、~/.codex、~/.cc-switch 都在这里，不碰本机真实配置。
+  const userHome = join(home, "user-home");
+  mkdirSync(userHome, { recursive: true });
+  seedUserHome?.(userHome);
   const startedAt = performance.now();
   const child = spawn(process.execPath, [join(ROOT, "core-dist", "cli.mjs"), "serve", "--port", "0"], {
-    cwd: home, env: { ...process.env, ...env, CRANE_HOME: home, HOME: join(home, "user-home"), USERPROFILE: join(home, "user-home") },
+    cwd: home, env: { ...process.env, ...env, CRANE_HOME: home, CRANE_USER_HOME: userHome, HOME: userHome, USERPROFILE: userHome },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  mkdirSync(join(home, "user-home"), { recursive: true });
   let log = "";
   child.stderr.on("data", (d) => { log += d; });
   const base = await new Promise((accept, reject) => {
@@ -62,7 +65,7 @@ export async function startCore({ home = mkdtempSync(join(tmpdir(), "crane-e2e-h
     }
     rmSync(home, { recursive: true, force: true });
   };
-  return { base, home, userHome: join(home, "user-home"), token, api, pid: child.pid, listenMs, startedAt, log: () => log, stop };
+  return { base, home, userHome, token, api, pid: child.pid, listenMs, startedAt, log: () => log, stop };
 }
 
 /** Send one Code message over the API and wait for the turn to end (reads the SSE stream to its close). */

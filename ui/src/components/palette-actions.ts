@@ -6,7 +6,8 @@ import type React from "react";
 import { useAppStore, type UIMode } from "../store/app-store.ts";
 import { paletteKeys } from "../lib/shortcut-catalog.ts";
 import { openCreateFlow } from "./UnifiedShell.tsx";
-import { CircleUserRound, Columns3, CraneBot, CraneQuill, Gauge, Keyboard, PanelLeftClose, PanelRight, Puzzle, Settings } from "./Icons.tsx";
+import { openLocalImport } from "../features/onboarding/first-run.ts";
+import { CircleUserRound, Columns3, CraneBot, CraneQuill, Gauge, Import, Keyboard, PanelLeftClose, PanelRight, Puzzle, Settings } from "./Icons.tsx";
 
 interface PaletteAction {
   id: string;
@@ -32,6 +33,7 @@ export function paletteActions(mode: UIMode): PaletteAction[] {
     mode === "code"
       ? { id: "act-quota", title: "打开 Code 算力舱与额度", keywords: "quota usage account key pool compute 账号 号池", keys: paletteKeys("Ctrl+U"), icon: Gauge, run: () => store().setModal("quotaOpen", true) }
       : { id: "act-bot-pool", title: "打开 Bot 算力舱", keywords: "quota usage account pool compute 账号 号池", keys: paletteKeys("Ctrl+U"), icon: CircleUserRound, run: () => store().setModal("botPoolOpen", true) },
+    { id: "act-import-configs", title: "导入 Claude Code / Codex / CC Switch 配置", keywords: "import claude code codex cc switch ccswitch config key 导入 迁移 配置", icon: Import, run: openLocalImport },
     { id: "act-plugins", title: "打开按需插件与适配器商店", keywords: "plugin store adapter install cli 安装", icon: Puzzle, run: () => store().setModal("pluginsOpen", true) },
     { id: "act-eval", title: "打开多模型并行评测器", keywords: "eval compare models benchmark 对比", icon: Columns3, run: () => store().setModal("evalOpen", true) },
     { id: "act-sidebar", title: "显示或隐藏侧栏", keywords: "sidebar toggle left panel", keys: paletteKeys("Ctrl+B"), icon: PanelLeftClose, run: () => store().toggleSidebar() },

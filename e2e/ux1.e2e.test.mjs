@@ -48,6 +48,17 @@ test("首页加载：冷启动到首屏", async () => {
   await shot(page, "01-home");
 });
 
+test("新手引导可跳过，跳过后刷新不再出现", async () => {
+  const guide = page.getByRole("complementary", { name: "新手引导" });
+  await guide.waitFor();
+  await guide.getByRole("button", { name: "跳过引导" }).click();
+  await guide.waitFor({ state: "detached" });
+  await page.reload();
+  await page.getByText("设置", { exact: true }).first().waitFor();
+  await page.waitForTimeout(1500);
+  assert.equal(await guide.count(), 0);
+});
+
 test("命令面板：Ctrl+K 打开、英文别名可搜、回车执行；Ctrl+/ 打开快捷键页", async () => {
   await page.keyboard.press("Control+k");
   const input = page.getByRole("combobox", { name: "搜索对话或命令" });
@@ -79,11 +90,10 @@ test("长对话：只挂载最新 150 行；「显示更早」后视图不跳", 
   await page.reload();
   const tOpen = performance.now();
   await openThread("长对话起点");
-  await page.getByRole("button", { name: /显示更早的 \d+ 条/ }).waitFor();
+  // 时间线按页到达：等 420 行全部到齐（按钮显示 270 条）再数挂载了几行
+  await page.getByRole("button", { name: "显示更早的 270 条" }).waitFor();
   metrics.longThreadOpenMs = Math.round(performance.now() - tOpen);
   assert.equal(await rows().count(), 150, "只挂载最新 150 行");
-  const label = await page.getByRole("button", { name: /显示更早的 \d+ 条/ }).textContent();
-  assert.match(label, /显示更早的 270 条/);
   await shot(page, "05-long-thread-newest-150");
 
   // 滚到顶，记下第一行的位置，点「显示更早」，同一行应停在原处
@@ -135,7 +145,7 @@ test("长对话滚动：掉帧与长任务、JS 堆", async () => {
 test("向上阅读时，新的流式回复不把视图顶走", async () => {
   await page.reload();
   await openThread("长对话起点");
-  await page.getByRole("button", { name: /显示更早的 \d+ 条/ }).waitFor();
+  await page.getByRole("button", { name: "显示更早的 270 条" }).waitFor();
   // 用户用滚轮往上读到中间某一行（真实输入，不是程序设置 scrollTop）
   const area = await scrollBox().boundingBox();
   await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);

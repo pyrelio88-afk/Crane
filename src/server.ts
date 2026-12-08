@@ -60,6 +60,7 @@ import { scopedWorktreeCwd } from "./worktree-cwd-scope.ts";
 import { validateDiscardPath } from "./worktrees.ts";
 import { readJsonBody, sseHead } from "./http-io.ts";
 import { installShutdownSignals } from "./shutdown-signals.ts";
+import { localConfigRoute } from "./local-config-import.ts";
 
 const UI_DIST_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".png": "image/png", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".map": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".txt": "text/plain; charset=utf-8" };
@@ -709,6 +710,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         return json(res, 200, { ...summary, rows: usageRowNames(crane, summary.rows) }); // LV-R09
       }
 
+      // ---- one-click import of Claude Code / Codex / CC Switch configs (read-only preview, keys go only to the vault) ----
+      if (parts[0] === "import" && parts[1] === "local-configs" && !parts[2] && (m === "GET" || m === "POST")) return json(res, 200, await localConfigRoute(crane, m, () => readBody(req), device.id));
       // ---- threads: every conversation in one list (direct chats with a role + rooms) ----
       if (m === "GET" && parts[0] === "threads" && parts.length === 1) {
         const out: any[] = [], roomSessions = crane.rooms.memberSessionKeys(); // BX-R03/S07: the 回收区's rooms count too
@@ -1308,9 +1311,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
 
       // ---- 后台统一调度器 (Quota / Check-in / Warmups) ----
       if (parts[0] === "scheduler") {
-        if (parts[1] === "tasks" && !parts[2] && m === "GET") {
-          return json(res, 200, { tasks: crane.scheduler.list() });
-        }
+        if (parts[1] === "tasks" && !parts[2] && m === "GET") return json(res, 200, { tasks: crane.scheduler.list() });
         if (parts[1] === "tasks" && parts[2] && parts[3] === "trigger" && !parts[4] && m === "POST") {
           const task = await crane.scheduler.triggerNow(decodeURIComponent(parts[2]));
           if (!task) return json(res, 404, { error: "task not found" });
@@ -2151,9 +2152,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           return json(res, 200, { ok: crane.terminals.kill(decodeURIComponent(parts[1])) });
         }
       }
-      if (parts[0] === "ports" && !parts[1] && m === "GET") {
-        return json(res, 200, { ports: await crane.terminals.discoverListeningPorts() });
-      }
+      if (parts[0] === "ports" && !parts[1] && m === "GET") return json(res, 200, { ports: await crane.terminals.discoverListeningPorts() });
 
       // ---- M5: Unified Bots (merged Roles + 7 Platform Presets), Workspace Vault & LocalProxyBridge ----
       // ---- Bot pool (platform accounts, BotArk model). Separate from the Code pool (/api/quotas, /api/provider-instances). ----
