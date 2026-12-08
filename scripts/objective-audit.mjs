@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Crane Objective Pure-Code Auditor (客观纯代码审查器 — Dual-Mode ui/ Edition)
 // Evaluates strict quantitative pass/fail gates across static code/icon invariants,
-// live Crane HTTP server APIs (Magpie + BotArk + Optional Persona Injection),
+// live Crane HTTP server APIs (legacy-data compatibility + BotArk + Optional Persona Injection),
 // and real ego-browser Chromium layout, modal interactions, & WCAG contrast.
 
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -246,7 +246,7 @@ export async function runObjectiveAudit(options = {}) {
   check("G4-Aesthetic&Contrast", "Public avatar assets exist & decode cleanly in ui/public/avatars/", badPngs.length === 0, badPngs.length ? `bad=${badPngs.join(",")}` : "all 8 PNGs verified");
 
   // =========================================================================
-  // GATE 5: Live Crane HTTP Server APIs (Magpie + BotArk + Optional Persona)
+  // GATE 5: Live Crane HTTP Server APIs (legacy gateway data + BotArk + Optional Persona)
   // =========================================================================
   const tmpRoot = mkdtempSync(join(tmpdir(), "crane-obj-audit-"));
   const home = join(tmpRoot, "home");
@@ -274,13 +274,12 @@ export async function runObjectiveAudit(options = {}) {
     }),
   );
 
-  const magpieData = join(tmpRoot, "magpie");
-  mkdirSync(magpieData, { recursive: true });
+  // A channel left by the removed Magpie integration (preset "magpie") next to a direct channel.
   writeFileSync(
-    join(magpieData, "providers.json"),
-    JSON.stringify({ providers: [
-      { id: "audit-direct", baseUrl: "https://audit.example.test/v1", models: ["audit-model"] },
-      { id: "audit-magpie-bridge", baseUrl: "http://127.0.0.1:3425/v1", models: ["audit-bridge-model"] },
+    join(home, "providers.json"),
+    JSON.stringify({ version: 1, providers: [
+      { id: "audit-direct", name: "Audit direct", protocol: "openai", baseUrl: "https://audit.example.test/v1", enabled: true, keyOptional: true, mode: "rotate", defaultModel: "audit-model", models: ["audit-model"], keys: [], added: 1 },
+      { id: "audit-magpie-bridge", name: "Audit legacy", preset: "magpie", protocol: "openai", baseUrl: "http://127.0.0.1:3425/v1", enabled: true, keyOptional: true, mode: "rotate", defaultModel: "audit-bridge-model", models: ["audit-bridge-model"], keys: [], added: 1 },
     ] }),
   );
 
@@ -291,16 +290,13 @@ export async function runObjectiveAudit(options = {}) {
   const authHeaders = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
   try {
-    const importRes = await fetch(`${baseUrl}/api/pool/import-magpie`, {
-      method: "POST", headers: authHeaders, body: JSON.stringify({ magpieDir: magpieData }),
-    });
-    const imported = await importRes.json();
+    const removedRes = await fetch(`${baseUrl}/api/pool/import-magpie`, { method: "POST", headers: authHeaders, body: "{}" });
     const modelsRes = await fetch(`${baseUrl}/v1/models`, { headers: authHeaders });
     const models = (await modelsRes.json()).data?.map((model) => model.id) ?? [];
     check(
-      "G5-LiveServerAPIs", "Crane /v1 lists migrated direct models and omits the Magpie bridge",
-      importRes.status === 200 && imported.imported?.length === 1 && models.includes("audit-model") && !models.includes("audit-bridge-model"),
-      `imported=${imported.imported?.length}, nativeModel=${models.includes("audit-model")}, bridge=${models.includes("audit-bridge-model")}`,
+      "G5-LiveServerAPIs", "Crane /v1 lists direct models, omits the retired legacy gateway channel, and the Magpie import route is gone",
+      removedRes.status === 404 && models.includes("audit-model") && !models.includes("audit-bridge-model"),
+      `importRoute=${removedRes.status}, nativeModel=${models.includes("audit-model")}, bridge=${models.includes("audit-bridge-model")}`,
     );
 
     const botArkImp = await fetch(`${baseUrl}/api/bots/import-botark`, {

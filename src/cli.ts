@@ -13,7 +13,6 @@ import { resolveServeNetwork } from "./deploy.ts";
 import "./qr.js"; // classic script: defines globalThis.CraneQR for CLI pairing output
 import { PRESETS } from "./providers/presets.ts";
 import { parseSince } from "./usage.ts";
-import { syncMagpieUsage } from "./magpie-usage.ts";
 import { installCrashGuard } from "./crash-guard.ts";
 import { roomsCommand } from "./rooms-cli.ts";
 
@@ -45,10 +44,9 @@ async function main() {
   crane accounts [role]               account pool health (disabled / cooling / unsupported models)
   crane accounts test [role]          send one real 1-token request per account (costs a tiny amount)
   crane accounts reset <role> [acct]  clear disabled/cooldown state
-  crane accounts import <uri> [--owner <role>]   import provider from magpie://import?... or crane://import-provider?...
+  crane accounts import <uri> [--owner <role>]   import provider from crane://import-provider?...
   crane accounts batch-keys <providerId> <file>  batch-import keys from file (# comments, | / ---- supported)
-  crane usage [--role r] [--source all|crane|magpie] [--since 7d|today|month|all|YYYY-MM-DD]   tokens and cost per role/account/model
-  crane usage import-magpie [--file <path>] [--dry-run] [--full] [--json]   import & deduplicate local Magpie token history (no credentials copied)
+  crane usage [--role r] [--since 7d|today|month|all|YYYY-MM-DD]   tokens and cost per role/account/model
   crane memory <role> [tidy]          show a role's memory / consolidate it with the fast model (old file archived)
   crane rewind <role> [id] [--diff] [--yes]   list workspace checkpoints / show a diff / roll back
   crane mcp <role> [approve <server>]  MCP servers, pin state (tool descriptions changed?) / re-approve after review
@@ -272,7 +270,7 @@ Home: ${home}   (override with CRANE_HOME)`);
   if (cmd === "accounts") {
     const sub = args[1];
     if (sub === "import") {
-      if (!args[2]) throw new Error("usage: crane accounts import <magpie://import?...> [--owner <role>]");
+      if (!args[2]) throw new Error("usage: crane accounts import <crane://import-provider?...> [--owner <role>]");
       const p = crane.changePool((v) => v.importFromUri(args[2], flag("owner")));
       console.log(`Imported provider "${p.name}" (${p.id}) -> ${p.baseUrl} [mode=${p.mode}]`);
       return;
@@ -309,29 +307,12 @@ Home: ${home}   (override with CRANE_HOME)`);
   }
 
   if (cmd === "usage") {
-    if (args[1] === "import-magpie") {
-      const res = await syncMagpieUsage(crane.ledger, crane.home, {
-        file: flag("file"),
-        dryRun: flag("dry-run") === "true",
-        full: flag("full") === "true",
-      });
-      if (flag("json") === "true") {
-        console.log(JSON.stringify(res, null, 2));
-      } else if (!res.detected) {
-        console.log("No local Magpie usage.jsonl was found. Nothing to import.");
-      } else {
-        console.log(`${res.dryRun ? "[dry-run] " : ""}Magpie usage.jsonl one-time import (${res.incremental ? "incremental" : "full"}): scanned ${res.scannedLines}, imported ${res.imported} record(s), skipped ${res.skippedDuplicates} duplicate(s), ${res.skippedCraneOwn} own Crane record(s), ${res.skippedMalformed} malformed; tokens imported ${res.totalTokensImported}; months: ${res.monthsTouched.join(", ") || "-"}`);
-      }
-      return;
-    }
-    const srcRaw = flag("source");
-    const source = srcRaw === "crane" || srcRaw === "magpie" ? srcRaw : "all";
-    const { currency, rows, totals } = crane.ledger.summary({ since: parseSince(flag("since") ?? "month"), role: flag("role"), source });
+    const { currency, rows, totals } = crane.ledger.summary({ since: parseSince(flag("since") ?? "month"), role: flag("role") });
     if (!rows.length) { console.log("No usage recorded for this period."); return; }
     console.log(`${"role".padEnd(16)} ${"account".padEnd(20)} ${"model".padEnd(26)} ${"calls".padStart(6)} ${"fail".padStart(5)} ${"input".padStart(10)} ${"output".padStart(9)} ${"cached".padStart(9)} ${"cost".padStart(10)}`);
     for (const r of rows)
       console.log(`${r.role.padEnd(16)} ${r.account.padEnd(20)} ${r.model.padEnd(26)} ${String(r.calls).padStart(6)} ${String(r.failed).padStart(5)} ${String(r.input).padStart(10)} ${String(r.output).padStart(9)} ${String(r.cacheRead).padStart(9)} ${(r.costKnown ? r.cost.toFixed(4) : r.cost ? `≥${r.cost.toFixed(4)}` : "?").padStart(10)}`);
-    console.log(`Total: ${totals.calls} calls (Crane ${totals.craneCalls}, Magpie ${totals.magpieCalls}) · in ${totals.input} · out ${totals.output} · cached ${totals.cacheRead} (${Math.round((totals.cacheRate ?? 0) * 100)}% of input)`);
+    console.log(`Total: ${totals.calls} calls · in ${totals.input} · out ${totals.output} · cached ${totals.cacheRead} (${Math.round((totals.cacheRate ?? 0) * 100)}% of input)`);
     console.log(currency ? `cost in ${currency} (prices from ~/.crane/prices.json)` : "cost needs a price table: ~/.crane/prices.json (see README)");
     return;
   }

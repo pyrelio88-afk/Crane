@@ -24,5 +24,5 @@ export interface GroupRule {
 export interface RouteGroup { name?: string; members: string[]; rules?: GroupRule[] }
 export interface RoutingConfig { affinity?: AffinityMode; affinityMinutes?: number; groups?: Record<string, RouteGroup> }
 
-/** Magpie-style time-of-day billing multiplier window (supports cross-midnight spans like "00:30-08:30"). */
+/** Time-of-day billing multiplier window (supports cross-midnight spans like "00:30-08:30"). */
 export interface RateWindow { hours: string; days?: string[]; rate: number; label?: string }

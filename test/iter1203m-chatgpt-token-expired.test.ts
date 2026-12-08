@@ -1,7 +1,7 @@
 // iter-1203 核实 src/providers/chatgpt.ts:306（`token_expired` 被当作吊销）：
 // - 那一行处理的是**刷新端点本身**的拒绝（grant_type=refresh_token 返回 error=token_expired）：刷新令牌已不可用，再刷新也没用，
-//   判登出是对的——与 Magpie `siwcDead`（internal/provider/chatgpt_api.go:437）一致，保留不变（下面第 1 个测试钉住）。
-// - 真正「可刷新」的是**调用 API 时**的 401 token_expired（访问令牌按自身 exp 还没到期，但后端说过期了，Magpie codex_expired.go）：
+//   判登出是对的，保留不变（下面第 1 个测试钉住）。
+// - 真正「可刷新」的是**调用 API 时**的 401 token_expired（访问令牌按自身 exp 还没到期，但后端说过期了）：
 //   以前 Crane 把它当 auth 失败直接禁用这个 ChatGPT 账号（直到重置）。现在先强制刷新一次、用新令牌在同一个账号上重试一次，
 //   仍被拒才按 auth 处理。合成令牌、本机假上游，不连 OpenAI。
 import { test, type TestContext } from "node:test";
@@ -33,7 +33,7 @@ function auth(t: TestContext, refreshReply: (n: number) => { status: number; bod
 
 const okRefresh = (n: number) => ({ status: 200, body: { access_token: `at-new-${n}-access-token-value`, refresh_token: `rt-new-${n}-refresh-token-value`, expires_in: 3600, scope: "chatgpt.tokens.use.direct" } });
 
-test("refresh endpoint refusing with token_expired: the sign-in is gone (kept as before, same as Magpie siwcDead)", async (t) => {
+test("refresh endpoint refusing with token_expired: the sign-in is gone (kept as before)", async (t) => {
   const { auth: a } = auth(t, () => ({ status: 400, body: { error: "token_expired" } }));
   await assert.rejects(a.token("cgtest01", { force: true }), (e: any) => e.status === 401);
   assert.equal(a.get("cgtest01")!.signedIn, false);

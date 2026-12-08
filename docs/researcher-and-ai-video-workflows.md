@@ -6,7 +6,7 @@
 1. **视频制作工作流（12 个 `video_*` 工具 + `src/video-media.ts` + InkoAI NLE Studio）**：已实现 `video_project`、`video_plan`、`video_autopilot`、`video_generate_image`、`video_edit_image`、`video_generate_clip`、`video_generate_audio`、`video_job_status`、`video_edit`、`video_optimize`、`video_review`、`video_export`；支持一句话自动规划、角色一致性锚点、多镜头装配、SRT/WebVTT 字幕、人声+BGM 闪避混音、EBU R128 `-16 LUFS` 响度均衡、`+faststart` 优化、强制人工审阅与多产物导出；`roles/video-director.json` 按需求刻意留空角色卡/头像（`"tags": ["video", "card-placeholder"]`）。
 2. **学者（Researcher / Writer）与可复现 Provenance**：除了 `evidence_add` / `evidence_list` / `evidence_check` 哈希引文账本外，已新增只读本地 Zotero Desktop 回环连接器与 `.bib`/`.csl.json` 检索工具 `zotero_search`，以及导出五元组（消息、工作区代码哈希、执行日志、去敏环境、evidence 完整性复核）的 `provenance_export`。
 3. **守卫（Guard）与可恢复隔离区**：在只读 `workspace_scan` 和受控 `system_health` 基础上，新增受 `write` 审批门禁保护的 `workspace_quarantine`（`scan` / `quarantine` / `list` / `restore`），将研发残余移入 `.crane-quarantine/<batchId>` 并以 SHA-256 校验原位恢复；绝不做删除或进攻性破甲操作。
-4. **Magpie 用量无损导入 & 多号池调度兼容**：支持一次性无损导入本机 Magpie `usage.jsonl`（手动触发，可增量/全量，成本按 Crane 价格表计算，不调用 magpie CLI、不定时同步）；新增 `hark2api`、`muse-local`、`new-api` 预设、`weight`/`cheap`/`expiring` 策略、`rateWindows` 时段折扣、BotHub 1:1 固定代理池、New API `modelMap` + 连续失败自动禁用与 CC Switch 隔离 CLI 导入脚本。
+4. **多号池调度兼容**：新增 `hark2api`、`muse-local`、`new-api` 预设、`weight`/`cheap`/`expiring` 策略、`rateWindows` 时段折扣、BotHub 1:1 固定代理池、New API `modelMap` + 连续失败自动禁用与 CC Switch 隔离 CLI 导入脚本。
 
 ## 决策摘要
 
@@ -14,7 +14,7 @@
 2. **视频流程：以 OpenMotion 当前公开的可编辑项目/MCP/Studio/模型网关/渲染验证架构作为主要参考；不直接 vendoring 或复制整仓。** 将它作为可选、版本锁定、独立评估的接口对象；Node 运行时、渲染工具链、assets/template/模型授权分别审计。可并行考察更轻的自有项目格式，不把项目绑定在单个 Agent 或 MCP 命名上。
 3. **已接入的官方后端候选：Alibaba DashScope Wan。** Crane 自有 Node adapter 使用 `wan2.6-t2i` / `wan2.6-image` 异步图片任务及 `wan2.7-t2v` / `wan2.7-i2v` 视频任务，通过角色自己的 `qwen-cn` 或 `qwen-intl` DashScope API-key preset 解析密钥；不会将 key 返回给模型或移动端。新增 fake-provider 测试覆盖任务持久化、图生视频、媒体下载、审核/审批和导出。未发生真实付费调用，具体区域、模型可用性、定价、输出权利和 API payload 仍须对真实账户验收。Crane 未把官方 SDK 源码 vendoring 进来。
 4. **无限画布与时间线必须是两种界面、共享一个版本化项目。** Excalidraw 是当前最合适的 MIT 策划/分镜白板起点；它不提供多轨剪辑。时间线要由独立的媒体/渲染引擎负责。最终可迁移数据格式归 Crane 所有。
-5. **不使用独立 Magpie，也不把 Magpie 作为视频/客户端/账号池缺口的依赖方案。** 目前仓库中的 ChatGPT 有 Crane 原生、按官方公开流程实现的 SIWC 登录；旧的 `src/subscriptions.ts` Magpie CLI 订阅桥已删除，Crane 不再调用外部 `magpie` 可执行文件，Magpie 只支持一次性直接导入。其余订阅应改为 Crane 内按供应商拆分的官方授权/请求适配器。未经供应商公开授权的协议、CLI client id 或私有 token 不应仿冒；逐家核实允许的 OAuth/API、能力、额度接口后实现并测试。不能在 README 宣称所有订阅服务均已原生支持。
+5. **不使用独立 Magpie，也不把 Magpie 作为视频/客户端/账号池缺口的依赖方案。** 目前仓库中的 ChatGPT 有 Crane 原生、按官方公开流程实现的 SIWC 登录；旧的 `src/subscriptions.ts` Magpie CLI 订阅桥已删除，Crane 不再调用外部 `magpie` 可执行文件；之后 Magpie 一次性导入也已整体移除。其余订阅应改为 Crane 内按供应商拆分的官方授权/请求适配器。未经供应商公开授权的协议、CLI client id 或私有 token 不应仿冒；逐家核实允许的 OAuth/API、能力、额度接口后实现并测试。不能在 README 宣称所有订阅服务均已原生支持。
 6. **当前有首个 Crane 自有视频角色，但不是完整剪辑工作站。** `roles/video-director.json` 覆盖研究/知识工具、分镜、生成、任务轮询、审核与发布交接；`web/video.html` 提供配对设备可用的本地项目预览/人工批准页。真实 provider/手机预览验收、编辑 timeline 与实际 multi-clip render 仍是后续工作。角色卡要求对付费生成先取得用户确认，不会把生成结果冒称为已发布。
 
 ## 研究员：Skills、MCP 与审查机制

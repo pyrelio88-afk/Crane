@@ -1,5 +1,5 @@
 // iter-1203 P0-2（用户第 2 条「精确选用某个 API 配置」的路由组部分）：路由组成员可以写成 provider/model#<凭据 id>，
-// 钉住某把 Key / 某个账号。钉住的凭据失败时只走**下一个成员**，不溢出到同渠道的其他 Key（Magpie MemberAccount 语义）。
+// 钉住某把 Key / 某个账号。钉住的凭据失败时只走**下一个成员**，不溢出到同渠道的其他 Key。
 // 角色 routing.groups 与网关 Auto-Pick 组（candidates[].credentialId）都支持。合成 Key、本机假上游。
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";

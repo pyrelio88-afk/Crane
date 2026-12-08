@@ -17,7 +17,7 @@ export function splitPinnedUse(a: { use?: unknown; credentials?: unknown }): { u
   return { use: a.use.slice(0, cut), credentials: [cred, ...extra] };
 }
 
-/** A group member `provider/model[#credential]` (iter-1203 P0-2; same shape as Magpie `provider/model#account`). */
+/** A group member `provider/model[#credential]` (iter-1203 P0-2). */
 interface GroupMember { providerId: string; model: string; credentialId?: string }
 
 /** Split `provider/model#cred`. Not for `group/<id>` references. Model ids never contain `#` (bot-compute MODEL_ID_RE). */

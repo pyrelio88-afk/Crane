@@ -8,7 +8,6 @@ import { registerSecret } from "./security/redact.ts";
 import { PRESETS } from "./providers/presets.ts";
 import { replyTimeoutField } from "./reply-timeout.ts";
 import { CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, isContextWindow } from "./context-window.ts";
-import { isLocalMagpieGateway, MAGPIE_GATEWAY_DISABLED } from "./profiles.ts";
 import { agentDef, resolveAntigravityBinary } from "./runtimes/catalog.ts";
 import { runOnce, startLogin, whichSync } from "./runtimes/external.ts";
 import { readSecrets, writeSecrets } from "./security/secret-store.ts";
@@ -511,7 +510,6 @@ export async function probeComputeHost(
   } = {},
 ): Promise<BotComputeProbeResult> {
   const host = validateBotComputeHost(rawHost);
-  if (isLocalMagpieGateway(host.gatewayUrl, opts.userHome)) throw badRequest(MAGPIE_GATEWAY_DISABLED);
   const timeoutMs = Math.max(500, Math.min(opts.timeoutMs ?? 3000, 15_000));
   const env = opts.env ?? process.env;
   const checkedAt = Date.now();

@@ -32,10 +32,12 @@ test("no real-looking secrets in tracked non-test files", () => {
   assert.deepEqual(hits, []);
 });
 
-// was: §1 Magpie 网关残留 —「删除所有网关、代理、中转、外部 CLI 运行时依赖、订阅传输路径」
-test("Magpie is import-only: no sync loop, no CLI subprocess, no subscription bridge module", () => {
+// was: §1 Magpie 网关残留 —「删除所有网关、代理、中转、外部 CLI 运行时依赖、订阅传输路径」；
+// 之后用户决定把 Magpie 集成整个移除（导入、发现、用量同步、网关识别、界面）。只剩老数据兼容：旧预设 / 旧请求头照常加载并标停用。
+test("Magpie integration is removed: no import, discovery, usage sync, gateway detection or bridge module", () => {
   assert.ok(!tracked.includes("src/subscriptions.ts"), "src/subscriptions.ts must stay deleted");
-  const RUNTIME = /\brunMagpieSync\b|\bsyncMagpie\b|["'`]magpie["'`]\s*,\s*\[\s*["'`](?:data|usage)["'`]|magpie usage --csv|magpie data\b/;
+  assert.ok(!tracked.includes("src/magpie-usage.ts"), "src/magpie-usage.ts must stay deleted");
+  const RUNTIME = /\brunMagpieSync\b|\bsyncMagpie|discoverMagpie|readMagpieGatewayPort|isLocalMagpieGateway|isMagpieLoopbackGateway|MagpieSync|CRANE_MAGPIE_|import-magpie|discover-magpie|magpie:\/\/|["'`]magpie["'`]\s*,\s*\[\s*["'`](?:data|usage)["'`]|magpie usage --csv|magpie data\b/;
   const hits = tracked.filter((p) => /^(src|ui\/src|desktop|bin)\//.test(p) && /\.(ts|tsx|mjs|cjs|js)$/.test(p) && !isTest(p) && RUNTIME.test(read(p)));
   assert.deepEqual(hits, []);
 });

@@ -10,7 +10,6 @@ import { registerPoolSecrets } from "./security/redact.ts";
 import { probeErrorText } from "./vendor-error.ts";
 import { CONTEXT_WINDOW_RULE, isContextWindow } from "./context-window.ts";
 import { getPreset, PRESETS } from "./providers/presets.ts";
-import { isLocalMagpieGateway } from "./profiles.ts";
 import {
   AFFINITY_MODES, effectiveRateAt, parseBatchCredentials, parseProviderImportUri,
   planProxyPoolAssignment, redactProxyUrl, validateModelMap, validateProxyList, validateRateWindows,
@@ -18,19 +17,20 @@ import {
 import type { AffinityMode, RateWindow } from "./types/routing.ts";
 
 /**
- * 号池：用户自己的 API Key，按供应商收拢（思路参考 Magpie 的 providers.json + new-api 的渠道/多 Key，未复用代码）。
+ * 号池：用户自己的 API Key，按供应商收拢（思路参考 new-api 的渠道/多 Key，未复用代码）。
  *  - providers.json 只存元数据（名称、地址、模型、Key 的别名与指纹），0600。
  *  - secrets/keys.json 存 Key 原文，0600，从不经 API 返回。
  *  - 角色在 accounts 里写 { "id": "ds", "use": "<供应商 id>", "models": {...} }，加载时按启用的 Key 展开成多个账号，
  *    由角色自己的 AccountPool 轮换/冷却/禁用。每个角色仍是独立的池，只是 Key 统一在这里管理。
  */
-export const LEGACY_GATEWAY_PRESETS = new Set(["magpie", "hark2api", "muse-local", "hark", "muse", "bothub"]);
+export const LEGACY_GATEWAY_PRESETS = new Set(["magpie", "hark2api", "muse-local", "hark", "muse", "bothub"]); // 已停用（含已移除 Magpie 集成留下的）：照常加载可删，不发请求
+export const RETIRED_GATEWAY_MESSAGE = "此旧版网关已停用，请配置直连渠道或原生订阅。";
 
 function isLegacyGatewayPreset(preset?: string): boolean {
   return typeof preset === "string" && LEGACY_GATEWAY_PRESETS.has(preset.trim().toLowerCase());
 }
 
-/** 号池内部怎么在多个 Key / 账号之间分请求（对应 Magpie 的路由策略）。 */
+/** 号池内部怎么在多个 Key / 账号之间分请求（路由策略）。 */
 export type PickMode =
   | "rotate"   // 同级按权重随机轮换
   | "order"    // 按列表顺序：前一个冷却/失败才用下一个
@@ -39,7 +39,7 @@ export type PickMode =
   | "drain"    // 用完再换：一直用上次成功的那个，它不可用才换；前面的恢复了也不切回
   | "smart"    // 智能：额度快照有余量的账号里，最先重置的先用；额度未知的保持原顺序
   | "pace"     // 到期前用完：剩余% ÷ 距重置小时数，最高的先用；额度未知的保持原顺序
-  | "weight"   // 权重均衡：按各 Key/账号权重平滑分配（等价 Magpie Weight）
+  | "weight"   // 权重均衡：按各 Key/账号权重平滑分配（确定性加权均衡）
   | "cheap"    // 价格优先：当前有效费率/单价最低的先用（结合时段折扣率）
   | "expiring"; // 临期优先：最快到期/重置的 Key 或额度窗口先用
 export const PICK_MODES: PickMode[] = ["rotate", "order", "usage", "fast", "drain", "smart", "pace", "weight", "cheap", "expiring"];
@@ -83,11 +83,11 @@ export interface VaultProvider {
   autoCooldown?: boolean;
   /** 会话粘性（覆盖角色的 routing.affinity）：auto / session / turn / off / strict。未设置 = 跟随角色。 */
   affinity?: AffinityMode;
-  /** Magpie UseFirst: 共享号池中优先排在普通厂商之前。 */
+  /** UseFirst: 共享号池中优先排在普通厂商之前。 */
   useFirst?: boolean;
-  /** Magpie NoStandIn: 不加入 use:"*" 通配兜底池，只允许显式绑定。 */
+  /** NoStandIn: 不加入 use:"*" 通配兜底池，只允许显式绑定。 */
   noStandIn?: boolean;
-  /** Magpie MaxImages: 单次请求最大允许携带的图片数，超出时跳过并故障转移。 */
+  /** MaxImages: 单次请求最大允许携带的图片数，超出时跳过并故障转移。 */
   maxImages?: number;
   /** BL-16: this channel's context window in tokens (optional). Unset: guessed from the model name. */
   contextWindow?: number;
@@ -97,7 +97,7 @@ export interface VaultProvider {
   autoDisableAfter?: number;
   /** New API / One API 模型名称映射表（请求模型 -> 上游实际模型）。 */
   modelMap?: Record<string, string>;
-  /** Magpie 时段倍率/闲时折扣窗口。 */
+  /** 时段倍率/闲时折扣窗口。 */
   rateWindows?: RateWindow[];
   /** 脱敏后的代理地址列表（含账密的原地址仅存 secrets/keys.json）。 */
   proxiesRedacted?: string[];
@@ -120,20 +120,19 @@ const badInput = (message: string) => Object.assign(new Error(message), { status
 
 /**
  * 订阅账号：没有可存的凭据——登录态在厂商或本机网关手里。
- * 这里只记「怎么把请求指到它」：网关用 header + value（如 x-magpie-account），
- * 留空则由网关自己挑（相当于 Magpie 的「智能」路由）。
+ * 这里只记「怎么把请求指到它」：网关用 header + value，留空则由网关自己挑。
  */
 export interface VaultAccount {
   id: string;
   name: string;            // 用户给的别名，界面只显示它
   plan?: string;           // 订阅套餐（Team / Plus / Free…），仅展示
-  header?: string;         // 高级 · 手动指定：e.g. x-magpie-account
+  header?: string;         // 高级 · 手动指定：账号路由请求头
   value?: string;          // 高级 · 手动指定：用户自己填的账号名
-  /** 经厂商登录流加入的账号：Magpie 的 agent（codex / claude …）。 */
+  /** 经厂商登录流加入的账号：agent（codex / claude …）。 */
   agent?: string;
   /** 本机 HMAC(agent, 身份) 前缀：能对上 discover() 的账号，不能反推身份。身份本身绝不落盘。 */
   ref?: string;
-  /** 用户起的别名（与 Magpie alias 同步）。 */
+  /** 用户起的别名。 */
   alias?: string;
   /** 只给某个角色用（角色 id）；未设置 = 用这个厂商的角色都能用。 */
   only?: string;
@@ -281,7 +280,7 @@ export class ProviderVault {
   }
 
   isRetiredGateway(provider: Pick<VaultProvider, "preset" | "baseUrl">): boolean {
-    return isLegacyGatewayPreset(provider.preset) || isLocalMagpieGateway(provider.baseUrl, this.userHome);
+    return isLegacyGatewayPreset(provider.preset);
   }
 
   private draft?: { data: VaultFile; dirty: boolean; secrets?: Record<string, string>; secretsDirty: boolean };
@@ -722,7 +721,7 @@ export class ProviderVault {
     return out;
   }
 
-  /** One-click import from `magpie://import?...` or `crane://import-provider?...`. */
+  /** One-click import from `crane://import-provider?...`. */
   importFromUri(uri: string, owner?: string): VaultProvider {
     const parsed = parseProviderImportUri(uri);
     return this.add({
@@ -744,7 +743,7 @@ export class ProviderVault {
     });
   }
 
-  /** Magpie-style auto-discovered cross-provider model groups (models offered by >= 2 enabled shared providers). */
+  /** Auto-discovered cross-provider model groups (models offered by >= 2 enabled shared providers). */
   foundModelGroups(): Record<string, { name: string; members: string[]; providers: string[] }> {
     const byModel = new Map<string, Set<string>>();
     for (const p of this.list()) {
@@ -772,7 +771,7 @@ export class ProviderVault {
   cliSnippet(id: string, agent: "claude" | "codex" | "gemini" = "claude") {
     const p = this.get(id);
     if (!p) throw Object.assign(new Error("no such provider"), { status: 404 });
-    if (this.isRetiredGateway(p)) throw badInput("此旧版网关已停用，请配置直连渠道或原生订阅。");
+    if (this.isRetiredGateway(p)) throw badInput(RETIRED_GATEWAY_MESSAGE);
     if (!["claude", "codex", "gemini"].includes(agent)) throw badInput("agent must be claude, codex, or gemini");
     const envVar = p.protocol === "anthropic" || agent === "claude" ? "ANTHROPIC_BASE_URL" : agent === "gemini" ? "GEMINI_API_BASE" : "OPENAI_BASE_URL";
     const keyVar = agent === "claude" ? "ANTHROPIC_API_KEY" : agent === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
@@ -810,7 +809,7 @@ export class ProviderVault {
   /**
    * 往厂商里加一个订阅账号。
    *  - { agent, ref, alias?, plan? }：厂商登录流发现的账号，身份不存，只存 ref。
-   *  - { name, plan?, header?, value? }：高级 · 手动指定（Magpie 不支持的厂商）。
+   *  - { name, plan?, header?, value? }：高级 · 手动指定。
    */
   /**
    * 原生「用 ChatGPT 登录」：一个固定的厂商 chatgpt（Responses API），每个登录的账号是它的一个账号。
@@ -923,7 +922,7 @@ export class ProviderVault {
   async test(id: string, keyId?: string, fetchImpl: typeof fetch = fetch, proxied?: (url: string, init: { method: string; headers: Record<string, string>; signal?: AbortSignal }, proxyUrl: string) => Promise<Response>): Promise<{ ok: boolean; ms: number; models: string[]; error?: string; keyId?: string }> {
     const p = this.get(id);
     if (!p) throw Object.assign(new Error("no such provider"), { status: 404 });
-    if (this.isRetiredGateway(p)) throw badInput("此旧版网关已停用，请配置直连渠道或原生订阅。");
+    if (this.isRetiredGateway(p)) throw badInput(RETIRED_GATEWAY_MESSAGE);
     const k = keyId !== undefined ? p.keys.find((x) => x.id === keyId) : p.keys.find((x) => x.enabled) ?? p.keys[0];
     if (keyId !== undefined && !k) throw Object.assign(new Error("no such key"), { status: 404 });
     const { secrets, locked } = this.readableSecrets();
@@ -973,7 +972,7 @@ export class ProviderVault {
     if (!p.enabled || this.isRetiredGateway(p)) return [];
     const { use, credentials, ...rest } = a;
     // Pinned credentials: only these keys/accounts. An id that is gone stays in the list and matches nothing —
-    // the role never widens to the rest of the channel (Magpie "gone is kept, matching nothing").
+    // the role never widens to the rest of the channel ("gone is kept, matching nothing").
     const pinned: Set<string> | undefined = Array.isArray(credentials) ? new Set(credentials.filter((x: unknown): x is string => typeof x === "string")) : undefined;
     const base = {
       ...rest,
@@ -1000,7 +999,7 @@ export class ProviderVault {
     // 「只给某个角色用」的 Key 和账号，别的角色（以及不知道是谁在用时：网关、Bot）都看不到。
     const keys = p.keys.filter((k) => k.enabled && (!k.only || k.only === roleId) && (!pinned || pinned.has(k.id)));
     const accounts = (p.accounts ?? []).filter((acct) =>
-      acct.enabled && !acct.agent && !acct.ref && acct.header?.toLowerCase() !== "x-magpie-account" && (!acct.only || acct.only === roleId)
+      acct.enabled && !acct.agent && !acct.ref && acct.header?.toLowerCase() !== "x-magpie-account" /* legacy gateway account */ && (!acct.only || acct.only === roleId)
       && (!pinned || pinned.has(acct.id)));
     if (pinned && !keys.length && !accounts.length) return [];
     // Neither a key nor a named account: a keyless local gateway still serves this provider without decrypting secrets unless proxies exist.
@@ -1055,6 +1054,7 @@ export class ProviderVault {
     const pxState = !p.proxiesRedacted?.length ? undefined : locked ? "locked" : rawPx.length ? "present" : "missing";
     return {
       ...p,
+      ...(this.isRetiredGateway(p) ? { retired: true, retiredReason: RETIRED_GATEWAY_MESSAGE } : {}),
       ...(pxState ? { proxyCredential: pxState } : {}),
       rateNow: effectiveRateAt(p.rateWindows),
       visionAuto: Object.fromEntries([...new Set([p.defaultModel, ...(p.models ?? [])].filter((m): m is string => !!m))].slice(0, 300).map((m) => [m, visionGuess(m)])),

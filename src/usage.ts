@@ -22,7 +22,8 @@ export interface UsageLine {
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number;
   latencyMs: number; ttftMs?: number; status: string; httpStatus?: number; message?: string;
   cost: number | null; currency?: string; test?: boolean;
-  source?: "crane" | "magpie"; sourceId?: string;
+  /** Read-only legacy fields: lines imported from other tools by older versions carry their origin here. They still count. */
+  source?: string; sourceId?: string;
   /** BC-15: sent but no reply (first-byte timeout / reset): the upstream may have billed it. Placeholder line, tokens unknown. */
   /** QA1 NT-F8: "accepted" = 2xx / output received, then the attempt failed; it ran upstream and may be billed, tokens unknown. */
   outcome?: "uncertain" | "accepted";
@@ -122,53 +123,6 @@ export class UsageLedger {
     return line;
   }
 
-  /** Idempotently import external/historical usage lines into monthly JSONL files without double-counting. */
-  importLines(lines: UsageLine[]): { imported: number; skippedDuplicates: number; monthsTouched: string[] } {
-    const byMonth = new Map<string, UsageLine[]>();
-    for (const line of lines) {
-      const d = new Date(line.ts);
-      if (isNaN(d.getTime())) continue;
-      const m = monthKey(d);
-      (byMonth.get(m) ?? byMonth.set(m, []).get(m)!).push(line);
-    }
-    let imported = 0, skippedDuplicates = 0;
-    const monthsTouched: string[] = [];
-    for (const [month, items] of byMonth) {
-      const existing = this.readMonth(month);
-      const seenIds = new Set<string>();
-      const seenNativeMagpie = new Set<string>();
-      for (const e of existing) {
-        if (e.sourceId) seenIds.add(e.sourceId);
-        if ((e.preset === "magpie" || e.provider === "magpie" || e.source === "magpie") && !e.test) {
-          const bucket = Math.floor(Date.parse(e.ts) / 5000);
-          seenNativeMagpie.add(`${bucket}|${e.model}|${e.input ?? 0}|${e.output ?? 0}`);
-        }
-      }
-      const toWrite: UsageLine[] = [];
-      for (const item of items) {
-        if (item.sourceId && seenIds.has(item.sourceId)) { skippedDuplicates++; continue; }
-        if (item.source === "magpie") {
-          const bucket = Math.floor(Date.parse(item.ts) / 5000);
-          const fp = `${bucket}|${item.model}|${item.input ?? 0}|${item.output ?? 0}`;
-          const prevBucket = `${bucket - 1}|${item.model}|${item.input ?? 0}|${item.output ?? 0}`;
-          const nextBucket = `${bucket + 1}|${item.model}|${item.input ?? 0}|${item.output ?? 0}`;
-          if (seenNativeMagpie.has(fp) || seenNativeMagpie.has(prevBucket) || seenNativeMagpie.has(nextBucket)) {
-            if (!item.sourceId) { skippedDuplicates++; continue; }
-          }
-        }
-        if (item.sourceId) seenIds.add(item.sourceId);
-        toWrite.push(item);
-      }
-      if (!toWrite.length) continue;
-      mkdirSync(this.dir, { recursive: true });
-      appendJsonlText(join(this.dir, `${month}.jsonl`), toWrite.map((l) => JSON.stringify(l)).join("\n") + "\n", { mode: 0o600 });
-      if (this.scanned.has(month)) for (const l of toWrite) this.fold(l);
-      imported += toWrite.length;
-      monthsTouched.push(month);
-    }
-    return { imported, skippedDuplicates, monthsTouched: monthsTouched.sort() };
-  }
-
   spent(role: string, period: "day" | "month", at = new Date()): Totals {
     this.ensureScanned(monthKey(at));
     return this.totals.get(`${role}|${period === "day" ? dayKey(at) : monthKey(at)}`) ?? { cost: 0, tokens: 0, calls: 0 };
@@ -197,20 +151,17 @@ export class UsageLedger {
     return out;
   }
 
-  /** All lines since a date (inclusive), optionally for one role or source. */
-  lines(opts: { since?: Date; role?: string; source?: "all" | "crane" | "magpie" } = {}): UsageLine[] {
+  /** All lines since a date (inclusive), optionally for one role. */
+  lines(opts: { since?: Date; role?: string } = {}): UsageLine[] {
     const since = opts.since?.getTime() ?? 0;
     const months = existsSync(this.dir) ? readdirSync(this.dir).filter((f) => /^\d{4}-\d{2}\.jsonl$/.test(f)).sort() : [];
     const out: UsageLine[] = [];
-    const wantSource = opts.source && opts.source !== "all" ? opts.source : undefined;
     for (const f of months) {
       if (opts.since && f.slice(0, 7) < monthKey(opts.since)) continue;
       for (const l of this.readMonth(f.slice(0, 7))) {
         const tsMs = Date.parse(l.ts);
         if (!Number.isFinite(tsMs) || tsMs < since) continue;
         if (opts.role && l.role !== opts.role) continue;
-        const src = l.source ?? (l.role.startsWith("magpie:") ? "magpie" : "crane");
-        if (wantSource && src !== wantSource) continue;
         out.push(l);
       }
     }
@@ -218,9 +169,9 @@ export class UsageLedger {
   }
 
   /** Aggregate by role / account / model, plus totals, daily series, provider breakdown, and swap warnings. */
-  summary(opts: { since?: Date; role?: string; source?: "all" | "crane" | "magpie" } = {}) {
+  summary(opts: { since?: Date; role?: string } = {}) {
     type Row = {
-      role: string; account: string; model: string; provider: string; source: "crane" | "magpie";
+      role: string; account: string; model: string; provider: string;
       calls: number; ok: number; failed: number; input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number;
       cost: number; costKnown: boolean; avgLatencyMs: number; avgTtftMs: number | null; modelSwapCount: number;
     };
@@ -230,15 +181,14 @@ export class UsageLedger {
     const days = new Map<string, { day: string; input: number; output: number; cacheRead: number; cacheWrite: number; calls: number; cost: number }>();
     const providers = new Map<string, { provider: string; calls: number; tokens: number; cost: number }>();
     const swaps = new Map<string, SwapWarn>();
-    const totals = { calls: 0, ok: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0, costKnown: true, craneCalls: 0, magpieCalls: 0, cacheRate: 0, modelSwapCount: 0 };
+    const totals = { calls: 0, ok: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0, costKnown: true, cacheRate: 0, modelSwapCount: 0 };
     let totalLatencySum = 0, totalTtftSum = 0, totalTtftCount = 0;
 
     for (const l of this.lines(opts)) {
       if (l.test) continue;
-      const src: "crane" | "magpie" = l.source ?? (l.role.startsWith("magpie:") ? "magpie" : "crane");
       const k = `${l.role}|${l.account}|${l.model}`;
       const r = rows.get(k) ?? {
-        role: l.role, account: l.account, model: l.model, provider: l.provider || "unknown", source: src,
+        role: l.role, account: l.account, model: l.model, provider: l.provider || "unknown",
         calls: 0, ok: 0, failed: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0, costKnown: true, avgLatencyMs: 0, avgTtftMs: null, modelSwapCount: 0,
       };
       const lat = l.latencyMs || 0;
@@ -263,7 +213,6 @@ export class UsageLedger {
       }
       r.calls++;
       totals.calls++;
-      if (src === "magpie") totals.magpieCalls++; else totals.craneCalls++;
       if (l.status === "ok") { r.ok++; totals.ok++; } else { r.failed++; totals.failed++; }
       const inp = l.input ?? 0, outp = l.output ?? 0, cr = l.cacheRead ?? 0, cw = l.cacheWrite ?? 0, reas = l.reasoning ?? 0;
       r.input += inp; r.output += outp; r.cacheRead += cr; r.cacheWrite += cw; r.reasoning += reas;

@@ -98,11 +98,11 @@ export interface AccountConfig {
   poolAffinity?: AffinityMode;
   /** Per-provider model mapping (requested alias/model -> upstream model id). */
   modelMap?: Record<string, string>;
-  /** Time-of-day pricing multipliers (Magpie rateWindows). */
+  /** Time-of-day pricing multipliers (rateWindows). */
   rateWindows?: RateWindow[];
   /** Whether this slot's model takes images: one flag, or per model id (the pool's 看图 switch); unset = guessed by name (vision.ts). */
   vision?: boolean | Record<string, boolean>;
-  /** Maximum images allowed per request for this slot (Magpie maxImages). */
+  /** Maximum images allowed per request for this slot (maxImages). */
   maxImages?: number;
   /** Per-key model allow/exclude globs. */
   keyModels?: string[];

@@ -28,7 +28,6 @@ export interface Sandbox {
   readonly xdgConfig: string;
   readonly xdgData: string;
   readonly xdgCache: string;
-  readonly magpieDir: string;
   readonly botarkDir: string;
   readonly env: Record<string, string>;
   childEnv(extra?: Record<string, string | undefined>): Record<string, string>;
@@ -60,10 +59,9 @@ export function createSandbox(label = "run"): Sandbox {
   const xdgConfig = join(userHome, ".config");
   const xdgData = join(userHome, ".local", "share");
   const xdgCache = join(userHome, ".cache");
-  const magpieDir = join(root, "isolated-magpie");
   const botarkDir = join(root, "isolated-botark");
 
-  for (const dir of [craneHome, userHome, appData, localAppData, xdgConfig, xdgData, xdgCache, magpieDir]) {
+  for (const dir of [craneHome, userHome, appData, localAppData, xdgConfig, xdgData, xdgCache]) {
     mkdirSync(dir, { recursive: true });
   }
 
@@ -98,8 +96,6 @@ export function createSandbox(label = "run"): Sandbox {
     XDG_CONFIG_HOME: xdgConfig,
     XDG_DATA_HOME: xdgData,
     XDG_CACHE_HOME: xdgCache,
-    CRANE_MAGPIE_CONFIG_DIR: magpieDir,
-    CRANE_MAGPIE_DATA_DIR: magpieDir,
     CRANE_BOTARK_DIR: botarkDir,
     CRANE_NO_TERMINAL: "1",
     NO_COLOR: "1",
@@ -155,7 +151,6 @@ export function createSandbox(label = "run"): Sandbox {
     xdgConfig,
     xdgData,
     xdgCache,
-    magpieDir,
     botarkDir,
     env,
     childEnv,

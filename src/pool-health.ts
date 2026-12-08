@@ -1,5 +1,5 @@
 /**
- * iter-1203 P0-5：凭据健康状态全局共享（参考 Magpie rest_store 与 LiteLLM 按 deployment 记冷却）。
+ * iter-1203 P0-5：凭据健康状态全局共享（参考 LiteLLM 按 deployment 记冷却）。
  *
  * 以前休息/禁用/「模型不支持」按「角色 × 槽位」记在 `state/pool-<role>.json`，网关又在内存里按候选集合另记一份：
  * 同一把 Key 在角色 A 被 429 或 401 后，角色 B、网关、Bot 仍会立刻撞上去，还会重复罚它。

@@ -56,7 +56,7 @@ test("quotaView: deciding window is the latest reset; past resets and errors are
   assert.deepEqual(v, { known: true, headroom: true, resetsAt: Date.parse("2026-11-20T00:00:00Z"), remaining: 50 });
   assert.equal(quotaView(e([{ name: "5h", used: 100, resetsAt: "2026-11-17T04:00:00Z" }, { name: "7d", used: 10, resetsAt: "2026-11-20T00:00:00Z" }]), now).headroom, false, "any spent window means no headroom");
   assert.deepEqual(quotaView(e([{ name: "5h", used: 100, resetsAt: "2026-11-16T04:00:00Z" }]), now), { known: false }, "a window past its reset is stale");
-  assert.deepEqual(quotaView(e([{ name: "x", used: 10 }], { error: "Magpie 暂未取得此账号额度" }), now), { known: false });
+  assert.deepEqual(quotaView(e([{ name: "x", used: 10 }], { error: "暂未取得此账号额度" }), now), { known: false });
   assert.deepEqual(quotaView(e([{ name: "unl", unlimited: true }]), now), { known: false });
   assert.deepEqual(quotaView(undefined, now), { known: false });
 });

@@ -26,7 +26,6 @@ import { BotDelivery } from "./bot-delivery.ts";
 import { botCancelledError, botTruncatedError, botNotCommitted, botSessionId, botTurnAccepted, botTurnRanTools, closeOpenBotTurn, resetBotContext, settleBotTurn } from "./bot-turn.ts";
 import { RoomMcp } from "./room-mcp.ts";
 import { makeProvider } from "./providers/index.ts";
-import { isLocalMagpieGateway, MAGPIE_GATEWAY_DISABLED } from "./profiles.ts";
 import { slotBlockedReason } from "./pool-guard.ts";
 import { toolsFor, AGENT_BASE_TOOLS, bash, stopBackgroundJobs, useJobRegistry } from "./tools/index.ts";
 import { MODES, renderTodo } from "./tools/session.ts";
@@ -2178,7 +2177,6 @@ export class Crane {
       } else {
         const apiKey = this.botRuntimeCredentials.getApiKey(bot.id);
         const provCfg = resolveBotApiProviderConfig(binding, apiKey);
-        if (isLocalMagpieGateway(provCfg.baseUrl, this.userHome)) throw Object.assign(new Error(MAGPIE_GATEWAY_DISABLED), { status: 400 });
         if (!apiKey && !provCfg.keyOptional) {
           throw Object.assign(
             new Error("此 Bot 尚未绑定专用 API Key。"),
@@ -2269,7 +2267,6 @@ export class Crane {
 
     // 2.5 Bound remote computeHost HTTP gateway (`instabox` / `vps` OpenAI-compatible agent gateway)
     const callRemoteOpenAiGateway = async (base: string, modelName: string, label: string, bearerKey?: string): Promise<string> => {
-      if (isLocalMagpieGateway(base, this.userHome)) throw Object.assign(new Error(MAGPIE_GATEWAY_DISABLED), { status: 400 });
       const cleanBase = base.replace(/\/+$/, "");
       const candidateUrls = /\/v\d+$/i.test(cleanBase)
         ? [`${cleanBase}/chat/completions`]
@@ -3291,8 +3288,8 @@ export class Crane {
     const rows: { id: string; model: string; ok: boolean; kind?: string; status?: number; latencyMs: number; message?: string }[] = [];
     for (const slot of agent.pool.slots) {
       const model = AccountPool.modelFor(slot.cfg, agent.role.model) ?? AccountPool.modelFor(slot.cfg)!;
-      // Config-level refusals send nothing upstream: the retired Magpie gateway, an unreadable 1:1 proxy (RL1 R-1).
-      const refused = isLocalMagpieGateway(slot.cfg.baseUrl, this.userHome) ? MAGPIE_GATEWAY_DISABLED : slotBlockedReason(slot.cfg);
+      // Config-level refusals send nothing upstream: an unreadable 1:1 proxy (RL1 R-1).
+      const refused = slotBlockedReason(slot.cfg);
       if (refused) {
         rows.push({ id: slot.cfg.id, model, ok: false, kind: "config", latencyMs: 0, message: refused });
         continue;

@@ -7,7 +7,7 @@
 Crane 不再区分 Code / Bot 模式：视图跟着侧栏选中的东西走，选项目会话看代码和终端，选 Bot 看对话和详情；`Ctrl+U` 打开算力舱与额度。
 
 - **Crane 自带网关**。Code 通过 Crane 的 `/v1` 接口和共享渠道处理模型请求、路由与用量记录。需要固定本地端口的客户端可以在 Code 算力舱启用独立监听。
-- **迁移本机数据**。从 Magpie 导入直连供应商、兼容插件账号和历史账单，从 BotArk 导入 Bot、房间、文本历史与账号记录，从 T3 Code 导入隔离 CLI 实例。BotArk 目录须勾选后授权，平台账号在 Crane 的独立分区内登录。
+- **迁移本机数据**。从 BotArk 导入 Bot、房间、文本历史与账号记录，从 T3 Code 导入隔离 CLI 实例。BotArk 目录须勾选后授权，平台账号在 Crane 的独立分区内登录。
 - **Bot 形象**。内置 19 种造型、12 种适配深浅色的颜色、6 种表情和 10 种配饰。对话形象支持眨眼、视线跟随与点击反馈，也可上传自定义头像。
 - **双模式可选角色卡注入**：无论在项目会话还是 Bot 对话中，每轮对话均可自由选择 **`不注入角色卡 (纯净直连)`**（剥离 System Persona 与世界书，纯净调用底层模型）或 **`动态注入任意指定角色卡`**。
 
@@ -18,7 +18,7 @@ Crane 不再区分 Code / Bot 模式：视图跟着侧栏选中的东西走，�
 | **独立心性 · Persona & Lore** | 专属 `persona`、开场白、对话范例与大小写无关的字面量关键词世界书（`worldbook`），支持单链防环继承（`extends`，深度 ≤ 5）与 SillyTavern v2/v3 角色卡净化导入。 |
 | **独立记忆 · Memory & Log** | 互不可见的长期记忆 `MEMORY.md` 与单调递增的崩溃安全事件日志 `<sid>.jsonl`；模型所见历史完全由落盘事件纯函数推导（*model-visible means logged*）。 |
 | **独立羽翼 · Tools & Runtime** | 可选内置 `chat`、`agent`（收集上下文 → 行动 → 验证闭环），或通过 `stream-json` / `app-server` / `ACP` 驱动本机 Claude Code、Codex、Gemini、Qoder 等官方 CLI；支持角色专属 `scriptTools` 与零依赖双代际 MCP。 |
-| **独立粮仓 · Account Pool** | 角色可挂载专属账号或绑定共享号池；支持 **10 种路由策略**、跨午夜错峰费率 `rateWindows`、BotHub 式 **1:1 固定代理隔离**、通配 `modelMap` 与 Magpie 历史账本一次性无损导入。 |
+| **独立粮仓 · Account Pool** | 角色可挂载专属账号或绑定共享号池；支持 **10 种路由策略**、跨午夜错峰费率 `rateWindows`、BotHub 式 **1:1 固定代理隔离**与通配 `modelMap`。 |
 | **独立疆界 · Workspace & Snapshots** | 文件读写严格锁死在角色自有 `workspace` 内，逐级 `lstat` 拒绝符号链接与 Windows Junction 逃逸；每次回合与写操作前自动向隐藏影子 Git 仓库拍下检查点，随时查看 Diff 或无损回滚。 |
 | **独立戒律 · Gate & Audit** | `read / write / exec / net` 四类风险默认策略 + `action × glob` 规则链（**任何匹配的 `deny` 永远胜出**）；支持 Plan / Ask / Act 三态与「一次 / 本会话 / 始终」远程审批，全部写入哈希链防篡改审计日志。 |
 
@@ -112,7 +112,6 @@ node bin/crane.js accounts                         # 检查号池健康度、冷
 node bin/crane.js accounts test coder              # 对角色号池逐槽发送 1-token 真实连通性探测
 node bin/crane.js accounts batch-keys <id> <file>  # 多分隔符批量导入 API Key（自动去重与保留权重）
 node bin/crane.js usage --since 7d                 # 按角色 / 账号 / 模型统计 Token 与成本
-node bin/crane.js usage import-magpie --file <usage.jsonl>  # 一次性无损导入 Magpie 历史账单（不带 --file 时依次读 CRANE_MAGPIE_DATA_DIR、$XDG_CONFIG_HOME/magpie、~/.config/magpie、%APPDATA%\magpie、~/Library/Application Support/magpie）
 node bin/crane.js devices                          # 查看已配对手机与桌面端；devices revoke <id> 即时吊销并断流
 ```
 
@@ -129,7 +128,7 @@ Crane 将密钥管理与模型调度拆分为两层：**加密保险库（`Provi
 | **主流大模型官方 API** | `deepseek` / `deepseek-anthropic`、`kimi-cn` / `kimi-intl`、`glm-cn` / `zai`、`qwen-cn` / `qwen-intl`、`gemini`、`openai`、`anthropic` | 自动填充官方端点、认证头与默认环境变量名；支持角色级模型别名映射（绝不静默降级）。 |
 | **会员 / Token Plan 官方 Key** | `kimi-code-cn` / `intl`（含 Anthropic 协议）、`minimax-m-plan*`、`mimo-token-plan-*`（CN / SGP / AMS） | 严格遵循各家公开文档要求（如真实上报 `User-Agent: Crane/<当前版本>`，即 `package.json` 的 version），不仿冒私有客户端 ID。 |
 | **聚合路由与本地推理** | `openrouter`、`siliconflow-cn` / `intl`、`ollama`（`:11434`）、`lmstudio`（`:1234`） | 本地无密钥服务自动启用 `keyOptional: true`。 |
-| **自建多号池与本地网关** | `hark2api`（`:18611`）、`muse-local`（`:18612`）、`new-api`（`:3000`，兼容 One API / BotHub） | 支持 `crane://import-provider` 链接导入（`magpie://import` 仅作一次性迁移入口）、通配模型映射与独立代理槽。Magpie 不作为网关或运行时依赖。 |
+| **自建多号池与本地网关** | `hark2api`（`:18611`）、`muse-local`（`:18612`）、`new-api`（`:3000`，兼容 One API / BotHub） | 支持 `crane://import-provider` 链接导入、通配模型映射与独立代理槽。 |
 | **原生 ChatGPT 登录** | 号池面板「用 ChatGPT 登录」 | 依 OpenAI 公开开源规范实现动态客户端注册、PKCE S256、JWKS RS256 验签与令牌轮换，直连 `/v1/responses`（`store: false`）。 |
 
 ### 十种路由模式与高阶特性
@@ -232,7 +231,7 @@ Crane 将密钥管理与模型调度拆分为两层：**加密保险库（`Provi
 | **角色与自检** | `GET\|POST /api/roles` · `GET\|PATCH /api/roles/:id/config` · `DELETE /api/roles/:id` · `POST /api/roles/import` · `POST /api/roles/:id/eval` | 角色管理、安全脱敏编辑、保留数据的角色归档、角色卡预览导入、离线人格与边界压测 |
 | **会话与流** | `GET\|POST /api/roles/:id/sessions` · `GET /api/roles/:id/sessions/:sid[/events\|/state\|/routing]` · `POST .../messages\|/cancel\|/mode\|/compact\|/fork` · `GET\|POST\|DELETE .../queue[/:qid]` | 会话创建、SSE 断线续传、状态与路由决策时间线、发消息、取消、切模式、压缩、分叉、插话与排队 |
 | **审批与快照** | `GET /api/approvals` · `POST /api/approvals/:id` · `GET /api/roles/:id/checkpoints` · `GET .../diff` · `POST .../restore` | 工具/计划远程四级审批、影子 Git 检查点列表、Diff 预览与带保险检查点的无损回滚 |
-| **号池与用量** | `GET\|POST /api/pool` · `PATCH\|DELETE /api/pool/:id` · `POST /api/pool/import-uri` · `POST /api/pool/:id/keys[/batch]` · `GET /api/pool/:id/cli-snippet` · `GET /api/usage` · `POST /api/usage/import-magpie` | 厂商与多 Key 管理、URI 导入、批量导 Key、CC Switch 脚本生成、用量成本统计与 Magpie 账本一次性导入 |
+| **号池与用量** | `GET\|POST /api/pool` · `PATCH\|DELETE /api/pool/:id` · `POST /api/pool/import-uri` · `POST /api/pool/:id/keys[/batch]` · `GET /api/pool/:id/cli-snippet` · `GET /api/usage` | 厂商与多 Key 管理、URI 导入、批量导 Key、CC Switch 脚本生成、用量成本统计 |
 | **视频工作室** | `GET\|POST /api/roles/:id/video/projects` · `GET /api/roles/:id/video/projects/:pid` · `POST .../edit\|/optimize\|/review` · `GET .../assets/:aid` | InkoAI 一句话企划、非线性自动剪辑、响度与流式优化、人工审看门禁及 RFC 9110 Range 媒体流 |
 | **群聊与运维** | `GET\|POST /api/rooms` · `POST /api/rooms/:id/messages\|/cancel` · `GET /api/ego` · `GET /api/audit[/verify]` · `GET\|PATCH /api/settings` | 鹤群协作、ego lite Space 状态与接手恢复、审计哈希链校验、带 CAS 版本号的跨设备设置同步 |
 
@@ -242,7 +241,6 @@ Crane 将密钥管理与模型调度拆分为两层：**加密保险库（`Provi
 src/
   engine.ts · role.ts · session.ts · context.ts   # 核心引擎、角色契约与继承、事件溯源日志、窗口压缩
   accounts.ts · routing.ts · vault.ts · usage.ts  # 号池故障状态机、10 模式路由与时段费率、加密库、成本账本
-  magpie-usage.ts · quotas                       # Magpie 历史用量一次性直接导入（不调用 magpie CLI、不定时同步）
   video.ts · video-media.ts · ego.ts · rooms.ts   # AI 视频工作室、FFmpeg/纯 TS 媒体引擎、ego 浏览器、群聊
   mcp.ts · skills.ts · snapshots.ts · server.ts   # 零依赖 MCP、SKILL.md 渐进加载、影子 Git、HTTP/SSE 服务
   botark-migrator.ts · bots.ts · quota-aggregator.ts # 零依赖 BotArk LevelDB 迁移、双模式 Bot 名册与统一多源额度池

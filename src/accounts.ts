@@ -6,7 +6,6 @@ import { HttpError } from "./types.ts";
 import { makeProvider } from "./providers/index.ts";
 import { requestForSlot, visionCapable } from "./vision.ts";
 import { writeJsonAtomic } from "./fs/atomic.ts";
-import { isLocalMagpieGateway, MAGPIE_GATEWAY_DISABLED } from "./profiles.ts";
 import { redactLogText } from "./security/redact.ts";
 import { stoppedStreamUsage } from "./token-estimate.ts";
 import { classifyUpstreamStatus, extractRetryAfterMs, type UpstreamErrorKind } from "./vendor-error.ts";
@@ -71,7 +70,7 @@ export interface PoolOptions {
 }
 
 /**
- * 错误分类（参考 magpie 的休息规则与 new-api 的自动禁用思路，未复用代码）：
+ * 错误分类（参考 new-api 的自动禁用思路，未复用代码）：
  *  bad_request      400/413/422/上下文超长 → 原样返回调用方，不切号、不冷却
  *  model_not_found  404/模型不存在          → 标记 (账号, 模型) 不支持，切下一个
  *  auth             401/403/key 无效        → 禁用该账号并记录原因，切下一个
@@ -84,7 +83,7 @@ export interface PoolOptions {
 export type ErrorKind = UpstreamErrorKind | "config" | "aborted";
 
 /**
- * A 401 saying the ACCESS token expired and asking for a refresh (ChatGPT backend, Magpie codex_expired.go). Not
+ * A 401 saying the ACCESS token expired and asking for a refresh (ChatGPT backend). Not
  * refresh_token_expired / token_revoked: those say the sign-in itself is gone.
  */
 export const ACCESS_TOKEN_EXPIRED_RE = /\btoken_expired\b|authentication token (?:is|has) expired|please try refreshing it/i;
@@ -174,7 +173,7 @@ export interface CompleteHooks {
 /** A slot and the model id it is asked for (a group member may pick another model than the role alias). */
 interface Cand { slot: Slot; model: string; via?: string }
 /** Why a slot cannot take a request right now. */
-type Unusable = { code: "not_served" | "disabled_auth" | "model_unsupported" | "expired" | "key_model_filtered" | "too_many_images" | "gateway_disabled"; until?: number; detail?: string };
+type Unusable = { code: "not_served" | "disabled_auth" | "model_unsupported" | "expired" | "key_model_filtered" | "too_many_images"; until?: number; detail?: string };
 
 /**
  * A role's account pool.
@@ -368,7 +367,6 @@ export class AccountPool {
   /** Is this slot usable for `model` at all (ignoring a temporary rest)? */
   private unusable(s: Slot, model: string | undefined, now: number, ctx?: RouteContext): Unusable | undefined {
     if (model === undefined) return { code: "not_served" };
-    if (isLocalMagpieGateway(s.cfg.baseUrl, this.opts.userHome)) return { code: "gateway_disabled", detail: MAGPIE_GATEWAY_DISABLED };
     if (s.st.disabled) return { code: "disabled_auth", detail: redactLogText(s.st.disabled.reason).slice(0, 120) };
     if (s.cfg.expiresAt) {
       const exp = Date.parse(s.cfg.expiresAt);
@@ -409,7 +407,7 @@ export class AccountPool {
    *  drain    用完再换：最近一次成功的先用（粘住它直到它冷却/失败）；从没成功过的保持列表顺序。
    *  smart    智能：额度快照显示有余量的账号里，决定性窗口最先重置的先用（重置前把它用掉）。
    *  pace     到期前用完：剩余% ÷ 距重置小时数，最高的先用。
-   *  weight   权重均衡：按 okCount / weight 最小者先用（确定性加权均衡，Magpie Weight）。
+   *  weight   权重均衡：按 okCount / weight 最小者先用（确定性加权均衡）。
    *  cheap    低价优先：结合时段费率倍率 (rateWindows) 与价格表，有效费率/价格最低的先用（free/discount first）。
    *  expiring 临期优先：最快到期 (expiresAt) 或额度最快重置的先用，无到期时间的排在后面。
    */
@@ -498,7 +496,7 @@ export class AccountPool {
       poolMode: (s.cfg as any).poolMode, okCount: s.st.okCount ?? 0, ttftMs: s.st.ttftMs,
       vision: visionCapable(s.cfg, s.cfg.models?.main || s.cfg.models?.strong || s.cfg.model),
       priority: s.cfg.priority ?? 0, weight: s.cfg.weight ?? 1,
-      ready: !s.st.disabled && s.st.cooldownUntil <= now && !isLocalMagpieGateway(s.cfg.baseUrl, this.opts.userHome),
+      ready: !s.st.disabled && s.st.cooldownUntil <= now,
       cooldownMs: Math.max(0, s.st.cooldownUntil - now),
       restKind: s.st.cooldownUntil > now ? s.st.restKind : undefined,
       restSource: s.st.cooldownUntil > now ? s.st.restSource : undefined,
@@ -814,7 +812,7 @@ export class AccountPool {
           ...(stopped ? { usage: stoppedStreamUsage(req, streamedOut, hooks.context?.tokens), estimated: true } : {}) });
         if (c.kind === "aborted" || req.signal?.aborted) { trace.candidates.push(this.traceEntry({ slot, model, via }, "failed", "aborted")); index++; untried(); throw e; }
         // iter-1203: the API called a ChatGPT access token expired while it still had time by its exp. Refresh it once (forced)
-        // and ask the same account again; only a second refusal counts as an auth failure (Magpie codex_expired.go).
+        // and ask the same account again; only a second refusal counts as an auth failure.
         if (chatgpt && c.kind === "auth" && c.status === 401 && !delivered && !uncertain && !accepted && !refreshedOnce.has(chatgpt)
           && ACCESS_TOKEN_EXPIRED_RE.test(e instanceof Error ? e.message : String(e)) && this.opts.resolveChatGPT) {
           refreshedOnce.add(chatgpt);

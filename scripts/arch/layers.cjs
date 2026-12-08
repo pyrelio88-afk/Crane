@@ -46,7 +46,6 @@ const LAYERS = [
     name: "编排：角色、群聊、Bot 运行",
     paths: [
       f("engine.ts"), f("room-compute.ts"), f("rooms.ts"), f("room-mcp.ts"), f("hermes-bots.ts"), "^src/botark-[^/]*\\.ts$", f("bot-workspace-archive.ts"),
-      f("magpie-usage.ts"),
     ],
   },
   {

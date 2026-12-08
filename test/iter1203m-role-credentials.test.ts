@@ -1,5 +1,5 @@
 // iter-1203 P0-1（用户第 2 条）：角色可以钉住号池里的具体 Key / 账号（accounts[].credentials），Key 也可以「只给某个角色」。
-// Key 被删除后，钉住它的角色什么都匹配不到，绝不放开到整个渠道（照 Magpie：gone is kept, matching nothing）。合成 Key，不调真实 LLM。
+// Key 被删除后，钉住它的角色什么都匹配不到，绝不放开到整个渠道（gone is kept, matching nothing）。合成 Key，不调真实 LLM。
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";

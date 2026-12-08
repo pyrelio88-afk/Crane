@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  ArrowRightLeft,
   BarChart3,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   GitBranch,
-  Import,
   Key,
   Layers,
   Link2,
@@ -20,7 +18,6 @@ import {
   Router,
   Shield,
   SlidersHorizontal,
-  Sparkles,
   TimerReset,
   Trash2,
   X,
@@ -95,10 +92,9 @@ const QUOTA_TABS = [
   { id: "vault", label: "API 渠道 & 多密钥池", short: "API 渠道", icon: Key },
   { id: "gateway", label: "故障转移组 & 本地网关", short: "网关与路由", icon: Network },
   { id: "subagent", label: "子智能体闲置分流", short: "子智能体", icon: Router },
-  { id: "usage", label: "用量账单 & Magpie 导入", short: "用量账单", icon: BarChart3 },
+  { id: "usage", label: "用量账单", short: "用量账单", icon: BarChart3 },
 ] as const;
 type UsageRange = "today" | "7d" | "month" | "all";
-type UsageSource = "all" | "crane" | "magpie";
 
 interface AutoPickCandidate {
   providerId: string;
@@ -115,14 +111,6 @@ interface AutoPickGroup {
   candidates: AutoPickCandidate[];
 }
 
-interface MagpieDiscoveryView {
-  found: boolean;
-  magpieDir?: string;
-  providers: Array<{ id: string; name: string; baseUrl: string; protocol: string; models?: string[] }>;
-  pluginProviders?: Array<{ id: string; name: string; accountCount: number }>;
-  pluginAccounts?: Array<{ providerName: string; email?: string; alias?: string; disabled?: boolean }>;
-}
-
 interface UsageSummaryView {
   currency?: string;
   totals?: {
@@ -135,8 +123,6 @@ interface UsageSummaryView {
     cacheWrite: number;
     cost: number;
     costKnown: boolean;
-    craneCalls: number;
-    magpieCalls: number;
     cacheRate: number;
   };
   rows?: Array<{
@@ -144,7 +130,6 @@ interface UsageSummaryView {
     account: string;
     model: string;
     provider: string;
-    source: string;
     calls: number;
     input: number;
     output: number;
@@ -153,11 +138,6 @@ interface UsageSummaryView {
     cost: number;
   }>;
   byProvider?: Array<{ provider: string; calls: number; tokens: number; cost: number }>;
-  magpie?: {
-    dir?: string | null;
-    lastSyncedAt?: string | null;
-    totalSynced?: number;
-  };
 }
 
 function fmtCompactNum(n: number | undefined | null): string {
@@ -367,7 +347,7 @@ function ProviderDetailDrawer({
     });
   };
 
-  const saveMagpieOptions = async (e: React.FormEvent) => {
+  const saveChannelOptions = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedMap: Record<string, string> = {};
     for (const rawLine of modelMapText.split(/\r?\n/)) {
@@ -557,7 +537,7 @@ function ProviderDetailDrawer({
         </form>
       )}
 
-      <form noValidate onSubmit={saveMagpieOptions} className="space-y-3 pt-2">
+      <form noValidate onSubmit={saveChannelOptions} className="space-y-3 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-[var(--fg)]">调度属性与模型映射</span>
           <Button type="submit" disabled={busy} variant="primary" size="sm">保存渠道策略</Button>
@@ -645,10 +625,8 @@ export function QuotaConsoleModal({
   const [poolData, setPoolData] = useState<{ providers: any[]; presets: any[]; lockedCredentialStores?: unknown }>({ providers: [], presets: [] });
   const [gwStatus, setGwStatus] = useState<any>(null);
   const [schedTasks, setSchedTasks] = useState<any[]>([]);
-  const [magpieDisc, setMagpieDisc] = useState<MagpieDiscoveryView | null>(null);
   const [usageSummary, setUsageSummary] = useState<UsageSummaryView | null>(null);
   const [usageRange, setUsageRange] = useState<UsageRange>("month");
-  const [usageSource, setUsageSource] = useState<UsageSource>("all");
   const [expandedProvIds, setExpandedProvIds] = useState<string[]>([]);
 
   const [snippetAgent, setSnippetAgent] = useState<"claude" | "codex" | "gemini" | "opencode">("claude");
@@ -669,13 +647,13 @@ export function QuotaConsoleModal({
   const [vaultBaseUrl, setVaultBaseUrl] = useState("");
   const [showCustomUrl, setShowCustomUrl] = useState(false);
 
-  const loadUsage = useCallback(async (range: UsageRange, source: UsageSource) => {
+  const loadUsage = useCallback(async (range: UsageRange) => {
     usageRequest.current?.abort();
     const request = new AbortController();
     usageRequest.current = request;
     setUsageError(null);
     try {
-      const res = await apiFetch<UsageSummaryView>(`/api/usage?since=${encodeURIComponent(range)}&source=${encodeURIComponent(source)}`, { signal: request.signal });
+      const res = await apiFetch<UsageSummaryView>(`/api/usage?since=${encodeURIComponent(range)}`, { signal: request.signal });
       if (!request.signal.aborted && res && typeof res === "object") setUsageSummary(res);
     } catch {
       if (!request.signal.aborted) setUsageError("用量暂时无法读取");
@@ -716,7 +694,6 @@ export function QuotaConsoleModal({
         if (value.port !== undefined) setGatewayPortDraft(String(value.port));
       }),
       requestData<{ tasks: any[] }>("/api/scheduler/tasks", (value) => setSchedTasks(value.tasks ?? [])),
-      requestData<MagpieDiscoveryView>("/api/pool/discover-magpie", setMagpieDisc),
     ]);
     if (!request.signal.aborted && results.some((result) => result.status === "rejected")) {
       setLoadError("部分算力数据加载失败，已显示读取成功的内容");
@@ -734,9 +711,9 @@ export function QuotaConsoleModal({
   useEffect(() => {
     if (!open) return;
     setUsageSummary(null);
-    void loadUsage(usageRange, usageSource);
+    void loadUsage(usageRange);
     return () => usageRequest.current?.abort();
-  }, [open, usageRange, usageSource, loadUsage]);
+  }, [open, usageRange, loadUsage]);
 
   const refreshQuotas = async () => {
     setBusy(true);
@@ -769,32 +746,6 @@ export function QuotaConsoleModal({
       setNotice(`已导入 ${res.imported?.length ?? 0} 个 Antigravity 实例（跳过 ${res.skipped ?? 0} 个已有）`);
     } catch (err: any) {
       setError(err?.message || "导入失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleImportMagpie = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await apiFetch<{
-        imported: any[];
-        importedPluginProviders?: number;
-        importedPluginAccounts?: number;
-        skipped: number;
-        usageSynced: number;
-      }>("/api/pool/import-magpie", {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      await loadAll();
-      await loadUsage(usageRange, usageSource);
-      setNotice(
-        `已导入 Crane：${res.imported?.length ?? 0} 个渠道，${res.importedPluginAccounts ?? 0} 个 OAuth 账号，${res.usageSynced ?? 0} 条用量记录`,
-      );
-    } catch (err: any) {
-      setError(err?.message || "迁移账号失败");
     } finally {
       setBusy(false);
     }
@@ -985,23 +936,6 @@ export function QuotaConsoleModal({
     await toggleGateway({ autoPickGroups: nextGroups });
   };
 
-  const importMagpieUsageNow = async (opts?: { full?: boolean }) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await apiFetch<{ imported?: number; skippedDuplicates?: number }>(
-        "/api/usage/import-magpie",
-        { method: "POST", body: JSON.stringify(opts ?? {}) },
-      );
-      await loadUsage(usageRange, usageSource);
-      setNotice(`已导入 Magpie 用量：新增 ${res.imported ?? 0} 条（跳过重复 ${res.skippedDuplicates ?? 0} 条）`);
-    } catch (err: any) {
-      setError(err?.message || "导入 Magpie 用量失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const toggleExpandProvider = (id: string) => {
     setExpandedProvIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
@@ -1031,6 +965,7 @@ export function QuotaConsoleModal({
                           <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--fg)]">
                             <span>{prov.name}</span>
                             <span className="font-mono text-[11px] font-normal text-[var(--fg-3)]">({prov.protocol})</span>
+                            {prov.retired && <span title={prov.retiredReason} className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--err)]">已停用</span>}
                             {prov.useFirst && <span className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--fg)]">UseFirst</span>}
                             {providerNeedsReauth(prov) && <span title={REAUTH_TITLE} className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--err)]">{REAUTH_LABEL}</span>}
                             {providerProxyLost(prov) && <span title={PROXY_LOST_TITLE} className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--err)]">{PROXY_LOST_LABEL}</span>}
@@ -1050,6 +985,9 @@ export function QuotaConsoleModal({
                               : `${prov.keys?.length ?? 0} 个密钥`}{" "}
                             · {prov.models?.length ?? 0} 个模型 · {prov.baseUrl || "预设端点"}
                           </div>
+                          {prov.retired && (
+                            <div className="mt-0.5 text-[11px] text-[var(--err)]" role="note">{prov.retiredReason || "此旧版网关已停用，请配置直连渠道或原生订阅。"}可直接删除此渠道。</div>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1185,28 +1123,6 @@ export function QuotaConsoleModal({
         </div>
       </div>
 
-      {/* Detected local Magpie quick-sync strip */}
-      {magpieDisc?.found && (magpieDisc.providers.length > 0 || (magpieDisc.pluginProviders?.length ?? 0) > 0) && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] bg-[var(--cr-fill)] px-4 py-3 text-xs">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Sparkles className="shrink-0 text-[var(--fg-2)]" />
-            <span className="truncate text-[var(--fg)]">
-              检测到本机 Magpie 配置：{magpieDisc.providers.length} 个 API 渠道
-              {(magpieDisc.pluginProviders?.length ?? 0) > 0
-                ? ` + ${magpieDisc.pluginProviders!.length} 个 OAuth 插件渠道（${magpieDisc.pluginProviders!.reduce((sum, p) => sum + (p.accountCount || 0), 0)} 个账号）`
-                : ""}
-              {magpieDisc.providers.length > 0
-                ? `（${magpieDisc.providers.slice(0, 4).map((p) => p.name).join("、")}${magpieDisc.providers.length > 4 ? "…" : ""}）`
-                : ""}
-            </span>
-          </div>
-          <Button disabled={busy} onClick={handleImportMagpie} variant="primary" size="sm" className="shrink-0">
-            <Import />
-            <span>导入到 Crane</span>
-          </Button>
-        </div>
-      )}
-
       {/* Single-row underline tablist + Refresh */}
       <div className="mb-5 flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap" role="tablist" aria-label="额度与路由视图"
@@ -1290,10 +1206,6 @@ export function QuotaConsoleModal({
                   <Button disabled={busy} onClick={refreshQuotas} variant="primary" size="sm">
                     <RefreshCw />
                     <span>探测本机 CLI 额度</span>
-                  </Button>
-                  <Button disabled={busy} onClick={handleImportMagpie} size="sm">
-                    <ArrowRightLeft />
-                    <span>迁移 Magpie 账号至 Crane 原生算力舱</span>
                   </Button>
                   <Button disabled={busy} onClick={handleImportT3} size="sm">
                     <VendorBrandIcon idOrName="antigravity" size={14} framed={false} />
@@ -1437,10 +1349,6 @@ export function QuotaConsoleModal({
                 <Key className="text-[var(--fg-2)]" />
                 <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">API 渠道与多密钥池</h3>
               </div>
-              <Button disabled={busy} onClick={handleImportMagpie} size="sm">
-                <ArrowRightLeft />
-                <span>迁移 Magpie 渠道</span>
-              </Button>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -1753,7 +1661,7 @@ export function QuotaConsoleModal({
             )}
           </div>
 
-          {/* Magpie Auto-Pick Failover Groups */}
+          {/* Auto-Pick Failover Groups */}
           <div className="crane-section-card space-y-4" data-testid="autopick-groups-card">
             <div className="flex items-center gap-2.5">
               <GitBranch className="text-[var(--fg-2)]" />
@@ -1955,16 +1863,7 @@ export function QuotaConsoleModal({
       {tab === "usage" && (
         <div className="crane-section-card space-y-5" data-testid="usage-ledger-panel">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="min-w-0 text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">用量账单与 Magpie 历史导入</h3>
-            <Button
-              disabled={busy}
-              onClick={() => void importMagpieUsageNow({ full: false })}
-              variant="primary" size="sm"
-              title="从默认 Magpie 目录读取 usage.jsonl；其他位置用 CRANE_MAGPIE_DATA_DIR 或 crane usage import-magpie --file 指定"
-            >
-              <Import />
-              <span>导入 Magpie 账单</span>
-            </Button>
+            <h3 className="min-w-0 text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">用量账单</h3>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1979,22 +1878,6 @@ export function QuotaConsoleModal({
                   key={val}
                   onClick={() => setUsageRange(val)}
                   variant={usageRange === val ? "primary" : "secondary"}
-                  size="sm"
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {([
-                ["all", "全部来源"],
-                ["crane", "Crane 原生"],
-                ["magpie", "Magpie 导入"],
-              ] as const).map(([val, label]) => (
-                <Button
-                  key={val}
-                  onClick={() => setUsageSource(val)}
-                  variant={usageSource === val ? "primary" : "secondary"}
                   size="sm"
                 >
                   {label}
@@ -2021,7 +1904,7 @@ export function QuotaConsoleModal({
           {usageError ? (
             <div className="flex items-center gap-2 text-xs" role="status">
               <span>{usageError}</span>
-              <Button size="sm" onClick={() => void loadUsage(usageRange, usageSource)}>重试用量</Button>
+              <Button size="sm" onClick={() => void loadUsage(usageRange)}>重试用量</Button>
             </div>
           ) : !usageSummary ? (
             <p className="text-xs text-[var(--fg-2)]" role="status">正在读取用量…</p>

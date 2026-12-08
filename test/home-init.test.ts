@@ -48,7 +48,7 @@ const LEGACY_DAEMON_SETTINGS = {
   maxSteps: 60,
 };
 
-test("home-init: upgrades pre-v0.10 home (`providers.json: []` + legacy `settings.json`) and preserves Magpie usage", async (t) => {
+test("home-init: upgrades pre-v0.10 home (`providers.json: []` + legacy `settings.json`) and preserves usage imported by older versions (incl. the removed Magpie import)", async (t) => {
   const home = makeTempHome(t);
   mkdirSync(join(home, "usage"), { recursive: true });
   mkdirSync(join(home, "state"), { recursive: true });
@@ -119,9 +119,11 @@ test("home-init: upgrades pre-v0.10 home (`providers.json: []` + legacy `setting
     const res = await fetch(`http://127.0.0.1:${srv.port}${endpoint}`, { headers: auth });
     assert.equal(res.status, 200, `${endpoint} failed`);
   }
-  const usageSummary = crane.ledger.summary({ source: "magpie" });
-  assert.equal(usageSummary.totals.magpieCalls, 1);
+  // Lines imported by the removed Magpie integration still count; the leftover sync-state file is left untouched.
+  const usageSummary = crane.ledger.summary({ since: new Date(0) });
+  assert.equal(usageSummary.totals.calls, 1);
   assert.equal(usageSummary.totals.input, 1200);
+  assert.equal(readFileSync(join(home, "state", "magpie-usage-sync.json"), "utf8"), syncMeta);
 });
 
 test("home-init: recovers a half-initialized home where roles.d was already populated before crash", async (t) => {

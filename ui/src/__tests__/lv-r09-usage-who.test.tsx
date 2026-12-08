@@ -17,7 +17,7 @@ describe("LV-R09 usage ledger rows name the role / Bot", () => {
       if (url === "/api/quotas/unified") return jsonRes({ summary: { healthyAccounts: 1 }, bars: [] });
       if (url.startsWith("/api/usage")) {
         return jsonRes({
-          totals: { calls: 3, ok: 3, failed: 0, input: 30, output: 3, cacheRead: 0, cacheWrite: 0, cost: 0, costKnown: true, craneCalls: 3, magpieCalls: 0, cacheRate: 0 },
+          totals: { calls: 3, ok: 3, failed: 0, input: 30, output: 3, cacheRead: 0, cacheWrite: 0, cost: 0, costKnown: true, cacheRate: 0 },
           rows: [
             { role: "coder", roleName: "码匠", account: "a", model: "glm-4.6", provider: "openai", source: "crane", calls: 1, input: 10, output: 1, cacheRead: 0, cacheRate: 0, cost: 0 },
             { role: "bot-bot-1", roleName: "丙鹤", account: "a", model: "glm-4.6", provider: "openai", source: "crane", calls: 1, input: 10, output: 1, cacheRead: 0, cacheRate: 0, cost: 0 },

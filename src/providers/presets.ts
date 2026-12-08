@@ -25,13 +25,6 @@ export interface Preset {
   docs: string;
 }
 
-export function isMagpieLoopbackGateway(url: URL, configuredPort?: string | ((port: string) => boolean)): boolean {
-  const host = url.hostname.replace(/\.$/, "");
-  const loopback = host === "localhost" || host.startsWith("127.") || host === "[::1]" || host === "0.0.0.0";
-  const port = url.port || (url.protocol === "https:" ? "443" : "80");
-  return loopback && (port === "3425" || (typeof configuredPort === "function" ? configuredPort(port) : port === configuredPort));
-}
-
 export const PRESETS: Record<string, Preset> = {
   openai: { id: "openai", label: "OpenAI", provider: "openai", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY", region: "global", docs: "https://platform.openai.com/docs/api-reference" },
   anthropic: { id: "anthropic", label: "Anthropic", provider: "anthropic", baseUrl: "https://api.anthropic.com/v1", apiKeyEnv: "ANTHROPIC_API_KEY", region: "global", docs: "https://docs.anthropic.com/en/api/messages" },
@@ -76,7 +69,7 @@ export const PRESETS: Record<string, Preset> = {
   "new-api": { id: "new-api", label: "New API / One API 聚合网关", provider: "openai", baseUrl: "http://127.0.0.1:3000/v1", apiKeyEnv: "NEW_API_KEY", region: "local", docs: "https://github.com/QuantumNous/new-api" },
   ollama: { id: "ollama", label: "Ollama (local)", provider: "openai", baseUrl: "http://localhost:11434/v1", keyOptional: true, region: "local", docs: "https://docs.ollama.com/api/openai-compatibility" },
   lmstudio: { id: "lmstudio", label: "LM Studio (local)", provider: "openai", baseUrl: "http://localhost:1234/v1", keyOptional: true, region: "local", streamUsage: false, docs: "https://lmstudio.ai/docs/developer/openai-compat" },
-  // From the Magpie preset collection (yetone/magpie internal/provider/presets.go, MIT) plus common OpenAI-compatible vendors.
+  // Common OpenAI-compatible vendors (part of this list was first collected from yetone/magpie presets.go, MIT).
   minimax: { id: "minimax", label: "MiniMax 按量付费 (international)", provider: "openai", baseUrl: "https://api.minimax.io/v1", apiKeyEnv: "MINIMAX_API_KEY", region: "intl", docs: "https://platform.minimax.io" },
   "minimax-cn": { id: "minimax-cn", label: "MiniMax 按量付费（国内）", provider: "openai", baseUrl: "https://api.minimaxi.com/v1", apiKeyEnv: "MINIMAX_API_KEY", region: "cn", docs: "https://platform.minimaxi.com" },
   "zhipu-coding": { id: "zhipu-coding", label: "智谱 GLM Coding Plan（国内）", provider: "openai", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", apiKeyEnv: "ZHIPU_API_KEY", region: "cn", docs: "https://open.bigmodel.cn" },

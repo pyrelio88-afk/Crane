@@ -4,7 +4,7 @@ import { writeJsonAtomic } from "./fs/atomic.ts";
 
 /**
  * 额度快照：调用方注入的只读额度读取（Crane 原生适配器）的最近一次结果，存在 state/quotas.json
- * （不进 providers.json，免得一次读取就触发角色号池重建）。Crane 不从 Magpie 网关读取额度。
+ * （不进 providers.json，免得一次读取就触发角色号池重建）。
  * 只存脱敏字段：kind / plan / balance / windows / readAt，以及号池账号的 id 与别名；绝不存账号身份。
  * 读取有频率限制：成功后 30 秒内、失败后 5 秒内不再读。
  */

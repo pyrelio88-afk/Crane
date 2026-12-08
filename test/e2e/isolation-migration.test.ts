@@ -38,114 +38,6 @@ async function withCoreSandbox<T>(
   }
 }
 
-function seedMagpieFixture(sandbox: Sandbox, directBaseUrl: string): {
-  gwKey1: string;
-  gwKey2: string;
-  directKey: string;
-  disabledKey: string;
-  usageRawKey: string;
-  usageErrKey: string;
-} {
-  const gwKey1 = "sk-magpie-gw-secret-111111";
-  const gwKey2 = "sk-magpie-gw-secret-222222";
-  const directKey = "sk-direct-magpie-test-99887766";
-  const disabledKey = "sk-disabled-000000";
-  const usageRawKey = "sk-usage-raw-key-123456";
-  const usageErrKey = "sk-ant-leaked-in-err-1234567890abcd";
-
-  writeFileSync(join(sandbox.magpieDir, "gateway.json"), JSON.stringify({ addr: "127.0.0.1:4555" }), "utf8");
-  writeFileSync(
-    join(sandbox.magpieDir, "providers.json"),
-    JSON.stringify(
-      {
-        providers: [
-          {
-            id: "magpie-gw-default",
-            name: "MagpieGW3425",
-            baseUrl: "http://127.0.0.1:3425/v1",
-            apiKey: gwKey1,
-            models: ["gpt-4o"],
-          },
-          {
-            id: "magpie-gw-custom",
-            name: "MagpieGW4555",
-            baseUrl: "http://localhost:4555/v1",
-            apiKey: gwKey2,
-            models: ["gpt-4o"],
-          },
-          {
-            id: "direct-mock-openai",
-            name: "DirectMockOpenAI",
-            protocol: "openai",
-            baseUrl: directBaseUrl,
-            apiKey: directKey,
-            models: ["mock-gpt-4o"],
-            defaultModel: "mock-gpt-4o",
-          },
-          {
-            id: "disabled-prov",
-            name: "DisabledProv",
-            off: true,
-            baseUrl: "https://disabled.example.test/v1",
-            apiKey: disabledKey,
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
-
-  const now = Date.now();
-  const t1 = new Date(now - 90_000).toISOString();
-  const t2 = new Date(now - 60_000).toISOString();
-  const t3 = new Date(now - 30_000).toISOString();
-
-  const lines = [
-    JSON.stringify({
-      t: t1,
-      agent: "claude",
-      provider: "openai",
-      model: "mock-gpt-4o",
-      in: 120,
-      out: 30,
-      ms: 250,
-      status: 200,
-      route_id: 101,
-      providerAccount: "alice@example.test",
-      providerKeyId: usageRawKey,
-    }),
-    JSON.stringify({
-      t: t2,
-      agent: "crane",
-      provider: "openai",
-      model: "mock-gpt-4o",
-      in: 999,
-      out: 999,
-      ms: 100,
-      status: 200,
-      route_id: 102,
-    }),
-    JSON.stringify({
-      t: t3,
-      agent: "codex",
-      provider: "anthropic",
-      model: "mock-claude-sonnet",
-      in: 50,
-      out: 20,
-      ms: 400,
-      status: 429,
-      route_id: 103,
-      err: `Bearer ${usageErrKey} rejected for alice@example.test`,
-    }),
-    "{malformed-json-line",
-  ];
-  writeFileSync(join(sandbox.magpieDir, "usage.jsonl"), lines.join("\n") + "\n", "utf8");
-
-  return { gwKey1, gwKey2, directKey, disabledKey, usageRawKey, usageErrKey };
-}
-
 function seedBotArkFixture(sandbox: Sandbox): {
   trustedDir: string;
   noteSecret: string;
@@ -311,90 +203,49 @@ async function dialConnectViaProxy(
   });
 }
 
-describe("F2: Direct Magpie & BotArk Import", () => {
-  test(testId("F2", 1, 1, "GET /api/pool/discover-magpie discovers sandbox providers without leaking secrets"), async () => {
-    const llm = await startMockLlm();
+describe("F2: BotArk Import, URI import & leftovers of the removed Magpie integration", () => {
+  test(testId("F2", 1, 1, "Leftover Magpie data (preset channel, x-magpie-account account, sync state, imported usage) loads without loss and is marked retired"), async () => {
+    const llm = await startMockLlm([{ text: "direct-ok", json: true }], { models: ["mock-gpt-4o"] });
     try {
-      let secrets!: ReturnType<typeof seedMagpieFixture>;
+      const usageLine = { ts: new Date(Date.UTC(2026, 10, 16, 12)).toISOString(), role: "magpie:codex", account: "magpie:openai", provider: "openai", model: "gpt-5",
+        input: 1200, output: 300, latencyMs: 420, status: "ok", cost: null, source: "magpie", sourceId: "legacy-1" };
+      const syncState = JSON.stringify({ version: 1, autoSync: true, totalImported: 1 });
       await withCoreSandbox(
         "f2-t1-01",
         async ({ sandbox, core, token }) => {
-          const res = await core.fetchJson<{
-            found: boolean;
-            magpieDir: string;
-            providers: Array<{ id: string; hasKey: boolean; keyCount: number; keys?: unknown }>;
-          }>("/api/pool/discover-magpie", { token });
-          assert.equal(res.status, 200);
-          assert.equal(res.body.found, true);
-          assert.equal(res.body.magpieDir, sandbox.magpieDir);
-
-          const direct = res.body.providers.find((p) => p.id === "direct-mock-openai");
-          assert.ok(direct, "direct-mock-openai should be discovered");
-          assert.equal(direct.hasKey, true);
-          assert.equal(direct.keyCount, 1);
-          assert.equal(direct.keys, undefined);
-
-          assertNoCredentialLeaks(res.body, [
-            secrets.gwKey1,
-            secrets.gwKey2,
-            secrets.directKey,
-            secrets.disabledKey,
-          ]);
-        },
-        {
-          beforeStart: (sandbox) => {
-            secrets = seedMagpieFixture(sandbox, llm.baseUrl);
-          },
-        },
-      );
-    } finally {
-      await llm.close();
-    }
-  });
-
-  test(testId("F2", 1, 2, "POST /api/pool/import-magpie skips loopback gateway providers and imports direct providers"), async () => {
-    const llm = await startMockLlm([{ text: "ok", json: true }], { models: ["mock-gpt-4o"] });
-    try {
-      let secrets!: ReturnType<typeof seedMagpieFixture>;
-      await withCoreSandbox(
-        "f2-t1-02",
-        async ({ core, token }) => {
-          const impRes = await core.fetchJson<{
-            ok: boolean;
-            imported: Array<{ id: string; baseUrl: string }>;
-          }>("/api/pool/import-magpie", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(impRes.status, 200);
-          assert.equal(impRes.body.ok, true);
-          assert.equal(impRes.body.imported.length, 1);
-          assert.equal(impRes.body.imported[0].id, "direct-mock-openai");
-
-          const poolRes = await core.fetchJson<{
-            providers: Array<{ id: string }>;
-          }>("/api/pool", { token });
+          const poolRes = await core.fetchJson<{ providers: Array<{ id: string; retired?: boolean; retiredReason?: string; accounts?: unknown[] }> }>("/api/pool", { token });
           assert.equal(poolRes.status, 200);
-          const ids = new Set(poolRes.body.providers.map((p) => p.id));
-          assert.equal(ids.has("direct-mock-openai"), true);
-          assert.equal(ids.has("magpie-gw-default"), false);
-          assert.equal(ids.has("magpie-gw-custom"), false);
-          assert.equal(ids.has("disabled-prov"), false);
-
-          const testRes = await core.fetchJson<{ ok: boolean }>("/api/pool/direct-mock-openai/test", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(testRes.status, 200);
-          assert.equal(testRes.body.ok, true);
-
-          assertNoCredentialLeaks(impRes.body, [secrets.directKey, secrets.gwKey1, secrets.gwKey2]);
+          const legacy = poolRes.body.providers.find((p) => p.id === "legacy-magpie");
+          const direct = poolRes.body.providers.find((p) => p.id === "direct-openai");
+          assert.equal(legacy?.retired, true);
+          assert.match(legacy?.retiredReason ?? "", /旧版网关已停用/);
+          assert.equal(legacy?.accounts?.length, 2, "legacy accounts are kept for display");
+          assert.ok(direct && !direct.retired);
+          const usage = await core.fetchJson<{ totals: { calls: number; input: number } }>("/api/usage?since=all", { token });
+          assert.equal(usage.status, 200);
+          assert.equal(usage.body.totals.calls, 1);
+          assert.equal(usage.body.totals.input, 1200);
+          for (const [method, path] of [["GET", "/api/pool/discover-magpie"], ["POST", "/api/pool/import-magpie"], ["POST", "/api/usage/import-magpie"]] as const) {
+            const res = await core.fetchJson(path, { method, token, ...(method === "POST" ? { body: {} } : {}) });
+            assert.equal(res.status, 404, `${method} ${path} must be gone`);
+          }
+          assert.equal(existsSync(join(sandbox.craneHome, "state", "magpie-usage-sync.json")), true);
+          const removed = await core.fetchJson(`/api/pool/legacy-magpie`, { method: "DELETE", token });
+          assert.equal(removed.status, 200);
         },
         {
           beforeStart: (sandbox) => {
-            secrets = seedMagpieFixture(sandbox, llm.baseUrl);
+            mkdirSync(join(sandbox.craneHome, "state"), { recursive: true });
+            mkdirSync(join(sandbox.craneHome, "usage"), { recursive: true });
+            writeFileSync(join(sandbox.craneHome, "state", "magpie-usage-sync.json"), syncState);
+            writeFileSync(join(sandbox.craneHome, "usage", "2026-11.jsonl"), JSON.stringify(usageLine) + "\n");
+            writeFileSync(join(sandbox.craneHome, "providers.json"), JSON.stringify({ version: 1, providers: [
+              { id: "legacy-magpie", name: "Legacy Magpie", preset: "magpie", protocol: "openai", baseUrl: "http://127.0.0.1:3425/v1",
+                enabled: true, keyOptional: true, mode: "rotate", defaultModel: "gpt-5", models: ["gpt-5"], keys: [], added: 1,
+                accounts: [{ id: "a1", name: "Codex", enabled: true, agent: "codex", ref: "abc" }, { id: "a2", name: "Hdr", enabled: true, header: "x-magpie-account", value: "acct" }] },
+              { id: "direct-openai", name: "Direct", protocol: "openai", baseUrl: llm.baseUrl, enabled: true, keyOptional: true,
+                mode: "rotate", defaultModel: "mock-gpt-4o", models: ["mock-gpt-4o"], keys: [], added: 1 },
+            ] }));
           },
         },
       );
@@ -403,14 +254,14 @@ describe("F2: Direct Magpie & BotArk Import", () => {
     }
   });
 
-  test(testId("F2", 1, 3, "POST /api/pool/import-uri imports magpie://import and crane://import-provider URIs"), async () => {
+  test(testId("F2", 1, 3, "POST /api/pool/import-uri imports crane://import-provider URIs (query and data= payload)"), async () => {
     await withCoreSandbox("f2-t1-03", async ({ core, token }) => {
-      const key1 = "sk-uri-magpie-secret-1234567890";
+      const key1 = "sk-uri-payload-secret-1234567890";
       const key2 = "sk-uri-crane-secret-0987654321";
 
       const b64Payload = Buffer.from(
         JSON.stringify({
-          name: "UriMagpie",
+          name: "UriPayload",
           protocol: "openai",
           baseUrl: "https://api.example.test/v1",
           key: key1,
@@ -419,14 +270,14 @@ describe("F2: Direct Magpie & BotArk Import", () => {
         "utf8",
       ).toString("base64url");
 
-      const magpieRes = await core.fetchJson<{ id: string; name: string }>("/api/pool/import-uri", {
+      const payloadRes = await core.fetchJson<{ id: string; name: string }>("/api/pool/import-uri", {
         method: "POST",
         token,
-        body: { uri: `magpie://import?data=${b64Payload}` },
+        body: { uri: `${E2E_CONFIG.legacyUriScheme}://import-provider?data=${b64Payload}` },
       });
-      assert.equal(magpieRes.status, 200);
-      assert.equal(magpieRes.body.name, "UriMagpie");
-      assertNoCredentialLeaks(magpieRes.body, [key1]);
+      assert.equal(payloadRes.status, 200);
+      assert.equal(payloadRes.body.name, "UriPayload");
+      assertNoCredentialLeaks(payloadRes.body, [key1]);
 
       const craneUri = `${E2E_CONFIG.legacyUriScheme}://import-provider?name=UriCrane&protocol=openai&baseUrl=${encodeURIComponent("https://crane.example.test/v1")}&key=${encodeURIComponent(key2)}&models=gpt-4o`;
       const craneRes = await core.fetchJson<{ id: string; name: string }>("/api/pool/import-uri", {
@@ -438,63 +289,6 @@ describe("F2: Direct Magpie & BotArk Import", () => {
       assert.equal(craneRes.body.name, "UriCrane");
       assertNoCredentialLeaks(craneRes.body, [key1, key2]);
     });
-  });
-
-  test(testId("F2", 1, 4, "POST /api/usage/import-magpie imports JSONL usage, hashes identities, redacts errors, and deduplicates"), async () => {
-    const llm = await startMockLlm();
-    try {
-      let secrets!: ReturnType<typeof seedMagpieFixture>;
-      await withCoreSandbox(
-        "f2-t1-04",
-        async ({ core, token }) => {
-          const imp1 = await core.fetchJson<{
-            ok: boolean;
-            imported: number;
-            skippedCraneOwn: number;
-            skippedMalformed: number;
-          }>("/api/usage/import-magpie", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(imp1.status, 200);
-          assert.equal(imp1.body.ok, true);
-          assert.equal(imp1.body.imported, 2);
-          assert.equal(imp1.body.skippedCraneOwn, 1);
-          assert.equal(imp1.body.skippedMalformed, 1);
-
-          const usageRes = await core.fetchJson<{
-            totals: { calls: number; input: number; output: number; magpieCalls: number };
-          }>("/api/usage?source=magpie", { token });
-          assert.equal(usageRes.status, 200);
-          assert.equal(usageRes.body.totals.calls, 2);
-          assert.equal(usageRes.body.totals.magpieCalls, 2);
-          assert.equal(usageRes.body.totals.input, 170);
-          assert.equal(usageRes.body.totals.output, 50);
-
-          assertNoCredentialLeaks(usageRes.body, [
-            "alice@example.test",
-            secrets.usageRawKey,
-            secrets.usageErrKey,
-          ]);
-
-          const imp2 = await core.fetchJson<{ imported: number }>("/api/usage/import-magpie", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(imp2.status, 200);
-          assert.equal(imp2.body.imported, 0);
-        },
-        {
-          beforeStart: (sandbox) => {
-            secrets = seedMagpieFixture(sandbox, llm.baseUrl);
-          },
-        },
-      );
-    } finally {
-      await llm.close();
-    }
   });
 
   test(testId("F2", 1, 5, "GET /api/bots/discover-botark & POST /api/bots/import-botark preview & real import with isolation"), async () => {
@@ -695,73 +489,15 @@ describe("F2: Direct Magpie & BotArk Import", () => {
     });
   });
 
-  test(testId("F2", 2, 4, "POST /api/pool/import-magpie deduplicates repeat imports and merges new models"), async () => {
-    const llm = await startMockLlm();
-    try {
-      await withCoreSandbox(
-        "f2-t2-04",
-        async ({ sandbox, core, token }) => {
-          const first = await core.fetchJson<{ imported: unknown[]; skipped: number }>("/api/pool/import-magpie", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(first.status, 200);
-          assert.equal(first.body.imported.length, 1);
-
-          writeFileSync(
-            join(sandbox.magpieDir, "providers.json"),
-            JSON.stringify({
-              providers: [
-                {
-                  id: "direct-mock-openai",
-                  name: "DirectMockOpenAI",
-                  protocol: "openai",
-                  baseUrl: llm.baseUrl,
-                  apiKey: "sk-direct-magpie-test-99887766",
-                  models: ["mock-gpt-4o", "mock-gpt-4o-mini"],
-                  defaultModel: "mock-gpt-4o",
-                },
-              ],
-            }),
-            "utf8",
-          );
-
-          const second = await core.fetchJson<{ imported: unknown[]; skipped: number }>("/api/pool/import-magpie", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(second.status, 200);
-          assert.equal(second.body.imported.length, 0);
-          assert.ok(second.body.skipped >= 1);
-
-          const poolRes = await core.fetchJson<{
-            providers: Array<{ id: string; models: string[] }>;
-          }>("/api/pool", { token });
-          const prov = poolRes.body.providers.find((p) => p.id === "direct-mock-openai");
-          assert.ok(prov);
-          assert.deepEqual(prov.models, ["mock-gpt-4o", "mock-gpt-4o-mini"]);
-        },
-        {
-          beforeStart: (sandbox) => {
-            seedMagpieFixture(sandbox, llm.baseUrl);
-          },
-        },
-      );
-    } finally {
-      await llm.close();
-    }
-  });
-
-  test(testId("F2", 2, 5, "POST /api/pool/import-uri rejects malformed URIs, non-magpie/crane schemes, and bad base64 payloads"), async () => {
+  test(testId("F2", 2, 5, "POST /api/pool/import-uri rejects malformed URIs, non-crane schemes (incl. the removed magpie://), and bad base64 payloads"), async () => {
     await withCoreSandbox("f2-t2-05", async ({ core, token }) => {
       const badUris = [
         "",
         "http://api.example.test/import?key=sk-123456",
-        "magpie://unknown?baseUrl=https://api.example.test/v1",
-        "magpie://import?data=not-valid-json-$$$",
-        "magpie://import?name=NoBaseUrl",
+        "magpie://import?baseUrl=https://api.example.test/v1",
+        "crane://unknown?baseUrl=https://api.example.test/v1",
+        "crane://import-provider?data=not-valid-json-$$$",
+        "crane://import-provider?name=NoBaseUrl",
       ];
       for (const uri of badUris) {
         const res = await core.fetchJson("/api/pool/import-uri", {
@@ -774,62 +510,6 @@ describe("F2: Direct Magpie & BotArk Import", () => {
     });
   });
 
-  test(testId("F2", 2, 6, "POST /api/usage/import-magpie full:true still deduplicates via sourceId without double-counting"), async () => {
-    const llm = await startMockLlm();
-    try {
-      await withCoreSandbox(
-        "f2-t2-06",
-        async ({ sandbox, core, token }) => {
-          const imp1 = await core.fetchJson<{ imported: number }>("/api/usage/import-magpie", {
-            method: "POST",
-            token,
-            body: {},
-          });
-          assert.equal(imp1.status, 200);
-          assert.equal(imp1.body.imported, 2);
-
-          const appendLine = JSON.stringify({
-            t: new Date(Date.now() - 10_000).toISOString(),
-            agent: "claude",
-            provider: "openai",
-            model: "mock-gpt-4o",
-            in: 30,
-            out: 10,
-            ms: 150,
-            status: 200,
-            route_id: 104,
-          });
-          const usageFile = join(sandbox.magpieDir, "usage.jsonl");
-          const prevContent = await import("node:fs").then((fs) => fs.readFileSync(usageFile, "utf8"));
-          writeFileSync(usageFile, prevContent + appendLine + "\n", "utf8");
-
-          const impFull = await core.fetchJson<{ imported: number; skippedDuplicates: number }>("/api/usage/import-magpie", {
-            method: "POST",
-            token,
-            body: { full: true },
-          });
-          assert.equal(impFull.status, 200);
-          assert.equal(impFull.body.imported, 1);
-          assert.equal(impFull.body.skippedDuplicates, 2);
-
-          const usageRes = await core.fetchJson<{
-            totals: { calls: number; input: number; output: number };
-          }>("/api/usage?source=magpie", { token });
-          assert.equal(usageRes.status, 200);
-          assert.equal(usageRes.body.totals.calls, 3);
-          assert.equal(usageRes.body.totals.input, 200);
-          assert.equal(usageRes.body.totals.output, 60);
-        },
-        {
-          beforeStart: (sandbox) => {
-            seedMagpieFixture(sandbox, llm.baseUrl);
-          },
-        },
-      );
-    } finally {
-      await llm.close();
-    }
-  });
 });
 
 describe("F3: OAuth/Proxy/Partition Isolation & Zero UA Spoofing", () => {

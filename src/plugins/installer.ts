@@ -466,37 +466,6 @@ export class PluginInstaller {
     this.npmRegistryUrl = (opts.npmRegistryUrl ?? process.env.CRANE_NPM_REGISTRY ?? "https://registry.npmjs.org").replace(/\/+$/, "");
   }
 
-  /** Keep an imported provider's package in Crane so the source app can be removed after migration. */
-  stageImportedProvider(id: string, sourceDir: string, sourceEntry: string) {
-    const source = realpathSync(sourceDir);
-    const entry = relative(source, realpathSync(sourceEntry));
-    if (!entry || entry === ".." || entry.startsWith(`..${sep}`) || isAbsolute(entry))
-      throw new PluginInstallError("Imported provider entry is outside its package");
-    const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
-    const version: string = typeof manifest.version === "string" ? manifest.version : "0.0.0";
-    const egressAllow = normalizeEgressList(manifest?.permissions?.egressAllow ?? manifest?.crane?.egressAllow).filter((host) => host !== "*");
-    const root = join(this.registry.pluginsDir, "imported");
-    const previous = this.registry.getInstalled(id);
-    if (previous && previous.version === version && dirname(previous.installDir) === root && previous.entryPath && existsSync(previous.entryPath))
-      return { installDir: previous.installDir, entryPath: previous.entryPath, version, egressAllow };
-
-    mkdirSync(root, { recursive: true });
-    const installDir = mkdtempSync(join(root, `${sanitizePkgSlug(id)}-`));
-    try {
-      cpSync(source, installDir, {
-        recursive: true,
-        filter: (file) => {
-          if (lstatSync(file).isSymbolicLink()) throw new PluginInstallError("Imported provider package contains a symbolic link");
-          return true;
-        },
-      });
-      return { installDir, entryPath: join(installDir, entry), version, egressAllow };
-    } catch (error) {
-      rmSync(installDir, { recursive: true, force: true });
-      throw error;
-    }
-  }
-
   /**
    * Install a catalog plugin (or ad-hoc npm/ACP/skill/MCP item) on demand.
    * Always enforces PluginCircuitBreakerError on withdrawn plugins before downloading anything.

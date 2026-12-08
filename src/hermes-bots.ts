@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { writeJsonAtomic } from "./fs/atomic.ts";
 import type { BotRegistry } from "./bots.ts";
 import { parseSSE } from "./providers/sse.ts";
-import { isLocalMagpieGateway, MAGPIE_GATEWAY_DISABLED } from "./profiles.ts";
 import { redactText, registerSecret } from "./security/redact.ts";
 import { readSecrets, writeSecrets } from "./security/secret-store.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
@@ -127,7 +126,6 @@ export class HermesBots {
   }
 
   private async request(base: string, key: string, path: string, init: RequestInit = {}) {
-    if (isLocalMagpieGateway(base, this.bots.userHome)) throw Object.assign(new Error(MAGPIE_GATEWAY_DISABLED), { status: 400 });
     const response = await fetch(base + path, {
       ...init, redirect: "error", signal: init.signal ?? AbortSignal.timeout(12_000),
       headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },

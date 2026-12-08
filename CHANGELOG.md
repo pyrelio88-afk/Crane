@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Removed
+- **移除 Magpie 集成**：删除 Magpie 渠道与 OAuth 插件账号的发现和导入（`GET /api/pool/discover-magpie`、`POST /api/pool/import-magpie`）、`usage.jsonl` 用量导入（`POST /api/usage/import-magpie`、`crane usage import-magpie`）、`magpie://` 导入链接、按端口识别 Magpie 本机网关，以及算力舱里的 Magpie 入口、用量来源筛选与 `crane usage --source`。`crane://import-provider` 链接照常可用。
+- **老数据兼容**：已有的 preset `magpie` 渠道（含 `x-magpie-account` / agent 账号）照常加载、标「已停用」、可删除，从不发请求；`state/magpie-usage-sync.json` 原样保留不读；旧版导入的用量记录仍计入统计；旧版迁移进来的 OAuth 插件账号（`magpie-oauth-*`）继续可用。
+- **不再按端口拦截**：用户自建、指向 `127.0.0.1:3425` 的普通渠道（非 preset `magpie`）不再被识别为 Magpie 网关而拦下，按普通渠道照常使用。
+
 ## [0.11.0] — 2026-12-06
 
 **云栖台迭代：群聊并入项目、鹤图标「东方笔意」、项目删除进回收区，另含本轮 46 条修复。** 每项均附回归测试。

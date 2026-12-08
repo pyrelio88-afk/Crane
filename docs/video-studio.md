@@ -4,7 +4,7 @@
 
 ## Setup & Usage
 
-1. Configure an official Qwen DashScope API-key account (`qwen-cn` or `qwen-intl`) or bind your shared Account Pool (`hark2api`, `muse-local`, `BotHub`, `New API`). Magpie is only a one-time import source for providers and usage, never a pool or gateway. Provider keys remain encrypted in Core and are never sent to the model or phone.
+1. Configure an official Qwen DashScope API-key account (`qwen-cn` or `qwen-intl`) or bind your shared Account Pool (`hark2api`, `muse-local`, `BotHub`, `New API`). Provider keys remain encrypted in Core and are never sent to the model or phone.
 2. Select **视频导演 / Video Director** in the Electron Desktop app, portable launcher, or paired Android app.
 3. Open **Video Studio** (or send a 1-sentence prompt): `video_plan` / `video_autopilot` infers target platform & aspect ratio (`9:16` TikTok/Douyin/Reels, `16:9` Bilibili/YouTube, `3:4` Xiaohongshu), aesthetic preset (`short-drama`, `anime`, `cartoon`, `general-story`, `promo`), character consistency anchors, shot list, narration, BGM mood, and cost estimate before any billable generation call.
 4. Generated assets, assembled rough cuts, subtitles, and exports live under `<workspace>/.crane/video/projects/<project-id>/` and `<workspace>/.crane/video/exports/`.

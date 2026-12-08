@@ -323,7 +323,7 @@ describe("Bot compute host, preset order, and memory UI", () => {
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/pool")).toHaveLength(1);
   });
 
-  it("renders redesigned Magpie 5-tab QuotaConsoleModal with multi-key drawer, failover groups, usage ledger, and commits ResizablePane on lostpointercapture", async () => {
+  it("renders redesigned 5-tab QuotaConsoleModal with multi-key drawer, failover groups, usage ledger, and commits ResizablePane on lostpointercapture", async () => {
     let gwConfigBody: any = null;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/provider-instances") return jsonRes({ instances: [] });
@@ -346,9 +346,6 @@ describe("Bot compute host, preset order, and memory UI", () => {
           }],
         });
       }
-      if (url === "/api/pool/discover-magpie") {
-        return jsonRes({ found: true, providers: [{ id: "or", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", protocol: "openai" }] });
-      }
       if (url === "/api/gateway/status") return jsonRes({ enabled: true, running: true, port: 7790, actualPort: 7790, maskingEnabled: true, autoPickGroups: [], tokenHint: "9999" });
       if (url === "/api/gateway/config" && init?.method === "PATCH") {
         gwConfigBody = JSON.parse(String(init.body || "{}"));
@@ -357,8 +354,8 @@ describe("Bot compute host, preset order, and memory UI", () => {
       if (url === "/api/gateway/snippet?agent=opencode") return jsonRes({ agent: "opencode", bash: "export OPENAI_BASE_URL=..." });
       if (url.startsWith("/api/usage")) {
         return jsonRes({
-          totals: { calls: 12, ok: 12, failed: 0, input: 12000, output: 3000, cacheRead: 6000, cacheWrite: 0, cost: 0.12, costKnown: true, craneCalls: 4, magpieCalls: 8, cacheRate: 0.5 },
-          rows: [{ role: "coder", account: "ds-1", model: "deepseek-chat", provider: "DeepSeek", source: "magpie", calls: 8, input: 10000, output: 2000, cacheRead: 5000, cacheRate: 0.5, cost: 0.08 }],
+          totals: { calls: 12, ok: 12, failed: 0, input: 12000, output: 3000, cacheRead: 6000, cacheWrite: 0, cost: 0.12, costKnown: true, cacheRate: 0.5 },
+          rows: [{ role: "coder", account: "ds-1", model: "deepseek-chat", provider: "DeepSeek", calls: 8, input: 10000, output: 2000, cacheRead: 5000, cacheRate: 0.5, cost: 0.08 }],
         });
       }
       return jsonRes({});
@@ -369,9 +366,8 @@ describe("Bot compute host, preset order, and memory UI", () => {
     render(<QuotaConsoleModal />);
 
     expect(await screen.findByTestId("quota-kpi-strip")).toHaveTextContent("1 渠道");
-    expect(await screen.findByText(/检测到本机 Magpie 配置/)).toBeInTheDocument();
 
-    // Multi-key drawer & Magpie flags
+    // Multi-key drawer & channel flags
     fireEvent.click(screen.getByRole("tab", { name: /API 渠道 & 多密钥池/ }));
     fireEvent.click(await screen.findByRole("button", { name: /密钥与映射/ }));
     expect(await screen.findByTestId("provider-drawer-ds-1")).toHaveTextContent("***abcd");
@@ -386,19 +382,15 @@ describe("Bot compute host, preset order, and memory UI", () => {
     await waitFor(() => expect(gwConfigBody?.autoPickGroups?.[0]?.id).toBe("coding-auto"));
 
     // Usage ledger tab
-    fireEvent.click(screen.getByRole("tab", { name: /用量账单 & Magpie 导入/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /用量账单/ }));
     const usagePanel = await screen.findByTestId("usage-ledger-panel");
     expect(usagePanel).toHaveTextContent("deepseek-chat");
-    // R1-31: Magpie 只做一次性手动导入，自动同步开关已删除，请求体不再带 autoSync
+    // The Magpie integration is removed: no import button, no source filter, and the modal never calls the removed routes.
     expect(within(usagePanel).queryByRole("checkbox")).toBeNull();
-    expect(within(usagePanel).queryByText("自动同步")).toBeNull();
-    // R1b-fix N4: 不显示面向开发者的目录提示行，技术说明只在导入按钮的 title 里
-    expect(within(usagePanel).queryByText(/CRANE_MAGPIE_DATA_DIR/)).toBeNull();
-    expect(within(usagePanel).getByRole("button", { name: /导入 Magpie 账单/ })).toHaveAttribute("title", expect.stringContaining("CRANE_MAGPIE_DATA_DIR"));
-    fireEvent.click(within(usagePanel).getByRole("button", { name: /导入 Magpie 账单/ }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === "/api/usage/import-magpie" && i?.method === "POST")).toBe(true));
-    const importCall = fetchMock.mock.calls.find(([u, i]) => u === "/api/usage/import-magpie" && i?.method === "POST");
-    expect(JSON.parse(String(importCall?.[1]?.body || "{}"))).not.toHaveProperty("autoSync");
+    expect(within(usagePanel).queryByRole("button", { name: /Magpie/ })).toBeNull();
+    expect(within(usagePanel).queryByText(/Magpie/)).toBeNull();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/") && String(u).includes("magpie"))).toBe(false);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/") && String(u).includes("source="))).toBe(false);
 
     // Verify ResizablePane keeps dragged width on lostpointercapture at 862px
     cleanup();

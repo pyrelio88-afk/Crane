@@ -20,7 +20,7 @@ describe("QA1 UI NT", () => {
   it("NT-UI-05: Code 算力舱 shows each import action once", () => {
     const src = readFileSync(resolve(__dirname, "../components/QuotaConsoleModal.tsx"), "utf8");
     expect(src.match(/<span>导入本机 T3 Antigravity<\/span>/g)?.length).toBe(1);
-    expect(src.match(/<span>迁移 Magpie 账号至 Crane 原生算力舱<\/span>/g)?.length).toBe(1);
+    expect(src).not.toMatch(/Magpie/);
   });
 });
 

@@ -22,7 +22,7 @@ import { UsageLedger } from "../src/usage.ts";
 import { LEGACY_GATEWAY_PRESETS, ProviderVault } from "../src/vault.ts";
 import { fakeModel, tempHome } from "./helpers.ts";
 
-test("legacy Magpie/Hark/BotHub gateway presets and aliases are removed while new-api resolves cleanly", () => {
+test("legacy gateway presets (magpie/hark/bothub…) and aliases are removed while new-api resolves cleanly", () => {
   assert.equal(PRESETS.magpie, undefined);
   assert.equal(PRESETS.hark2api, undefined);
   assert.equal(PRESETS["muse-local"], undefined);
@@ -326,8 +326,8 @@ test("Server HTTP endpoints: import-uri, keys/batch, found-groups, cli-snippet w
   const { token } = await pairRes.json() as any;
   const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
-  // 1. Import via magpie://import URI (direct provider preset, never gateway)
-  const uri = "magpie://import?preset=ollama&name=MyOllama&defaultModel=gpt-5&models=gpt-5,claude-sonnet-4-5&useFirst=true&rateWindows="
+  // 1. Import via crane://import-provider URI (direct provider preset, never gateway)
+  const uri = "crane://import-provider?preset=ollama&name=MyOllama&defaultModel=gpt-5&models=gpt-5,claude-sonnet-4-5&useFirst=true&rateWindows="
     + encodeURIComponent(JSON.stringify([{ hours: "00:00-23:59", rate: 0.5, label: "half" }]));
   const impRes = await fetch(`http://127.0.0.1:${srv.port}/api/pool/import-uri`, {
     method: "POST", headers: auth, body: JSON.stringify({ uri }),

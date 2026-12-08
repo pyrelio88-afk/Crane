@@ -1,96 +1,51 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverMagpieProviders } from "../src/profiles.ts";
 import { Crane } from "../src/engine.ts";
 import { startServer } from "../src/server.ts";
 import { tempHome, fakeModel, readSSE } from "./helpers.ts";
 
 const acct = (url: string) => [{ id: "m", provider: "openai" as const, baseUrl: url, apiKey: "k", model: "m" }];
 
-test("Magpie providers.json discovery redacts keys and POST /api/pool/import-magpie imports idempotently", async (t) => {
-  const magpieDir = mkdtempSync(join(tmpdir(), "crane-magpie-imp-"));
-  writeFileSync(
-    join(magpieDir, "providers.json"),
-    JSON.stringify({
-      providers: [
-        {
-          id: "deepseek-main",
-          name: "DeepSeek Magpie",
-          base_url: "https://api.deepseek.com/v1",
-          protocol: "openai",
-          models: ["deepseek-chat", "deepseek-reasoner"],
-          default_model: "deepseek-chat",
-          keys: [{ name: "primary", key: "sk-secret-magpie-key-123456" }],
-        },
-      ],
-    }),
-  );
+/**
+ * Seed the state an earlier Crane version left after migrating an OpenCode OAuth plugin account (the removed Magpie
+ * import wrote exactly this): a package staged under <home>/plugins/imported/, an installed-plugin record with the
+ * `magpie-oauth-<provider>` id, the account secret in the plugin host and a plugin account in providers.json.
+ * Those users keep their accounts, so the migrated state must keep serving without the import code.
+ */
+function seedMigratedPluginAccount(crane: Crane, home: string, opts: {
+  providerId: string; name: string; baseUrl: string; wireProtocol: "openai" | "openai-responses"; models: string[];
+  credentials: Record<string, unknown>; entrySource: string;
+}) {
+  const pluginId = `magpie-oauth-${opts.providerId}`;
+  const installDir = join(home, "plugins", "imported", `${opts.providerId}-legacy`);
+  mkdirSync(installDir, { recursive: true });
+  writeFileSync(join(installDir, "package.json"), JSON.stringify({ name: opts.providerId, version: "1.0.0", main: "index.mjs" }));
+  writeFileSync(join(installDir, "index.mjs"), opts.entrySource);
+  const now = Date.now();
+  crane.plugins.recordInstall({
+    id: pluginId, kind: "provider-auth", name: `${opts.name} (Crane Native OAuth)`, version: "1.0.0",
+    installDir, entryPath: join(installDir, "index.mjs"), enabled: true, source: { type: "local", path: installDir },
+    riskStatus: "active", egressAllow: [new URL(opts.baseUrl).host], agents: ["*"], providerId: opts.providerId,
+    wireProtocol: opts.wireProtocol, baseUrl: opts.baseUrl, models: opts.models, defaultModel: opts.models[0],
+    installedAt: now, updatedAt: now,
+  } as any);
+  const ref = crane.pluginHost.saveAccountSecret(pluginId, opts.credentials, opts.name, "fp-legacy-fixture", true);
+  crane.changePool((vault) => vault.upsertPluginAccount({
+    id: opts.providerId, name: opts.name, protocol: opts.wireProtocol, baseUrl: opts.baseUrl, pluginId, handle: ref.handle,
+    fp: "fp-legacy-fixture", accountLabel: opts.name, models: opts.models, defaultModel: opts.models[0],
+  }));
+  crane.syncSchedulerTasks();
+  return pluginId;
+}
 
-  const redacted = discoverMagpieProviders({ magpieDir });
-  assert.equal(redacted.providers.length, 1);
-  assert.equal(redacted.providers[0].name, "DeepSeek Magpie");
-  assert.equal(redacted.providers[0].keyCount, 1);
-  assert.equal(redacted.providers[0].keys, undefined, "raw keys never exposed by default");
-
-  const dirs = tempHome([{ id: "coder", name: "码匠", persona: "p", runtime: "chat", accounts: [] }]);
-  const crane = new Crane(dirs);
-  const { server, port, devices } = await startServer(crane, { port: 0, automations: false });
-  const { token } = devices.create("test");
-  t.after(async () => {
-    await crane.close();
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
-    rmSync(magpieDir, { recursive: true, force: true });
-  });
-
-  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-  const imp1 = await (
-    await fetch(`http://127.0.0.1:${port}/api/pool/import-magpie`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ magpieDir }),
-    })
-  ).json();
-  assert.equal(imp1.ok, true);
-  assert.equal(imp1.imported.length, 1);
-  assert.ok(!JSON.stringify(imp1).includes("sk-secret-magpie-key-123456"));
-
-  const imp2 = await (
-    await fetch(`http://127.0.0.1:${port}/api/pool/import-magpie`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ magpieDir }),
-    })
-  ).json();
-  assert.equal(imp2.imported.length, 0);
-  assert.equal(imp2.skipped, 1);
-});
-
-test("A migrated Responses account serves a role after its Magpie package is moved", async (t) => {
+test("A Responses plugin account migrated by an earlier version still serves a role", async (t) => {
   const dirs = tempHome([{
     id: "coder", name: "Coder", persona: "Answer briefly", runtime: "chat",
     accounts: [{ id: "shared", use: "*" }],
   }]);
-  const magpieDir = join(dirs.home, "magpie-source");
-  const packageDir = join(magpieDir, "plugins", "node_modules", "migration-fixture");
-  mkdirSync(packageDir, { recursive: true });
-  const authFile = join(magpieDir, "plugin-auth.json");
-  writeFileSync(authFile, JSON.stringify({ "migration-fixture": { token: "fixture-token", accountId: "fixture-id" } }));
-  writeFileSync(join(magpieDir, "plugin-providers.json"), JSON.stringify([{
-    id: "migration-fixture", name: "Fixture", spec: "migration-fixture@1.0.0", npm: "@ai-sdk/openai",
-    api: "https://fixture.invalid/v1", models: ["fixture-default", "fixture-model"],
-  }]));
-  writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "migration-fixture", version: "1.0.0", main: "index.mjs" }));
-  writeFileSync(join(packageDir, "index.mjs"), [
-    "export default { async translateAndFetch(_ctx, req, creds) {",
-    "  if (creds?.token !== 'fixture-token') throw new Error('unexpected credential');",
-    "  return { text: 'completed with ' + req.model, toolCalls: [] };",
-    "} };",
-  ].join("\n"));
-
   const crane = new Crane(dirs);
   const { server, port, devices } = await startServer(crane, { port: 0, automations: false, channels: false });
   t.after(async () => {
@@ -102,25 +57,20 @@ test("A migrated Responses account serves a role after its Magpie package is mov
   const headers = { authorization: `Bearer ${devices.create("migration-test").token}`, "content-type": "application/json" };
   const api = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}/api${path}`, { ...init, headers });
   await api("/gateway/config", { method: "PATCH", body: JSON.stringify({ enabled: false, port: 0 }) });
-  const importAccount = async () => {
-    const response = await api("/pool/import-magpie", { method: "POST", body: JSON.stringify({ magpieDir }) });
-    assert.equal(response.status, 200);
-    const raw = await response.text();
-    assert.ok(!raw.includes("fixture-token"));
-    assert.equal(JSON.parse(raw).importedPluginAccounts, 1);
-  };
-  await importAccount();
-  const pluginId = "magpie-oauth-migration-fixture";
-  const installed = crane.plugins.getInstalled(pluginId);
-  assert.ok(installed);
-  assert.ok(installed.entryPath?.startsWith(join(dirs.home, "plugins", "imported")));
-  const before = crane.vault.get("migration-fixture")?.accounts;
-  assert.equal(before?.length, 1);
-  writeFileSync(authFile, JSON.stringify({ "migration-fixture": { token: "stale-token", accountId: "fixture-id" } }));
-  await importAccount();
-  assert.deepEqual(crane.vault.get("migration-fixture")?.accounts, before);
-  assert.equal(crane.plugins.getInstalled(pluginId)?.entryPath, installed.entryPath);
-  renameSync(magpieDir, join(dirs.home, "source-removed"));
+  const pluginId = seedMigratedPluginAccount(crane, dirs.home, {
+    providerId: "migration-fixture", name: "Fixture", baseUrl: "https://fixture.invalid/v1", wireProtocol: "openai-responses",
+    models: ["fixture-default", "fixture-model"], credentials: { token: "fixture-token", accountId: "fixture-id" },
+    entrySource: [
+      "export default { async translateAndFetch(_ctx, req, creds) {",
+      "  if (creds?.token !== 'fixture-token') throw new Error('unexpected credential');",
+      "  return { text: 'completed with ' + req.model, toolCalls: [] };",
+      "} };",
+    ].join("\n"),
+  });
+  assert.ok(crane.plugins.getInstalled(pluginId)?.entryPath?.startsWith(join(dirs.home, "plugins", "imported")));
+  assert.equal(crane.vault.get("migration-fixture")?.accounts?.length, 1);
+  const poolRaw = await (await api("/pool")).text();
+  assert.ok(!poolRaw.includes("fixture-token"));
   crane.reload();
   const role = await (await api("/roles/coder")).json();
   assert.ok(role.availableModels.includes("fixture-model"));
@@ -133,30 +83,15 @@ test("A migrated Responses account serves a role after its Magpie package is mov
   assert.equal(await crane.send("coder", "migration-test", "Complete the task."), "completed with fixture-model");
 });
 
-test("Crane's gateway calls a migrated OpenCode OAuth provider directly after its Magpie source is removed", async (t) => {
+test("Crane's gateway calls an OpenCode OAuth plugin account migrated by an earlier version directly", async (t) => {
   const dirs = tempHome([]);
   const upstream = await fakeModel([
     { text: "NATIVE_GATEWAY_OK", json: true },
     { text: "NATIVE_GATEWAY_ALIAS_OK", json: true },
   ]);
-  const magpieDir = join(dirs.home, "magpie-source");
   const providerId = "native-oauth-fixture";
   const model = "native-fixture-model";
   const fakeToken = "fake-native-migration-token";
-  const pkg = join(magpieDir, "plugins", "node_modules", providerId);
-  mkdirSync(pkg, { recursive: true });
-  writeFileSync(join(magpieDir, "plugin-auth.json"), JSON.stringify({
-    [providerId]: { token: fakeToken, accountId: "test-account" },
-  }));
-  writeFileSync(join(magpieDir, "plugin-providers.json"), JSON.stringify([{
-    id: providerId, name: "Native fixture", spec: `${providerId}@1.0.0`, npm: "@ai-sdk/openai-compatible",
-    api: upstream.url, models: [model],
-  }]));
-  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: providerId, version: "1.0.0", main: "index.mjs" }));
-  writeFileSync(join(pkg, "index.mjs"), `export default () => ({ auth: {
-    provider: ${JSON.stringify(providerId)},
-    async loader(getAuth, provider) { return { baseURL: provider.api, apiKey: (await getAuth()).token }; }
-  } });`);
 
   const crane = new Crane({ ...dirs, userHome: dirs.home });
   const { server, port, devices } = await startServer(crane, { port: 0, automations: false, channels: false, recover: false });
@@ -172,10 +107,14 @@ test("Crane's gateway calls a migrated OpenCode OAuth provider directly after it
   const api = (path: string, method: string, body?: unknown) => fetch(`http://127.0.0.1:${port}/api${path}`, {
     method, headers: auth, body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const imported = await api("/pool/import-magpie", "POST", { magpieDir });
-  assert.equal(imported.status, 200);
-  assert.equal((await imported.json()).importedPluginAccounts, 1);
-  renameSync(magpieDir, join(dirs.home, "source-removed"));
+  seedMigratedPluginAccount(crane, dirs.home, {
+    providerId, name: "Native fixture", baseUrl: upstream.url, wireProtocol: "openai", models: [model],
+    credentials: { token: fakeToken, accountId: "test-account" },
+    entrySource: `export default () => ({ auth: {
+    provider: ${JSON.stringify(providerId)},
+    async loader(getAuth, provider) { return { baseURL: provider.api, apiKey: (await getAuth()).token }; }
+  } });`,
+  });
 
   const enabled = await api("/gateway/config", "PATCH", { enabled: true, port: 0 });
   assert.equal(enabled.status, 200);
@@ -379,39 +318,13 @@ test("Vault @file/@folder expansion, heterogeneous Bot Room [FINAL] auto-stop, n
   assert.ok(receivedLines.some((l) => l.includes("PTY_STREAM_OK")), `terminal output: ${receivedLines.join("\n")}`);
 });
 
-test("Optional Role Card Injection works in BOTH Agent Mode and Bot Mode, plus BotArk & Magpie quota migration", async (t) => {
+test("Optional Role Card Injection works in BOTH Agent Mode and Bot Mode, plus BotArk migration", async (t) => {
   const model = await fakeModel([
     { text: "PURE_AGENT_OK" },
     { text: "SWAPPED_PERSONA_AGENT_OK" },
     { text: "PURE_BOT_OK" },
     { text: "INJECTED_BOT_OK" },
   ]);
-
-  const fakeMagpieDir = mkdtempSync(join(tmpdir(), "crane-magpie-q-"));
-  writeFileSync(
-    join(fakeMagpieDir, "gateway.json"),
-    JSON.stringify({ listen: "127.0.0.1:3425", pid: process.pid }),
-  );
-  writeFileSync(
-    join(fakeMagpieDir, "providers.json"),
-    JSON.stringify({
-      providers: [
-        { id: "openrouter", name: "OpenRouter", keys: [{ name: "OR", key: "sk-or-test-key-12345678" }] },
-      ],
-    }),
-  );
-  writeFileSync(
-    join(fakeMagpieDir, "quotas.json"),
-    JSON.stringify({
-      quotas: {
-        "antigravity:test-1": {
-          provider: "antigravity",
-          plan: "ultra",
-          windows: [{ name: "Claude", used: 15, remaining: 85 }],
-        },
-      },
-    }),
-  );
 
   const fakeBotHubDir = mkdtempSync(join(tmpdir(), "crane-botark-imp-"));
   writeFileSync(
@@ -459,14 +372,8 @@ test("Optional Role Card Injection works in BOTH Agent Mode and Bot Mode, plus B
     await model.close();
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
-    rmSync(fakeMagpieDir, { recursive: true, force: true });
     rmSync(fakeBotHubDir, { recursive: true, force: true });
   });
-
-  // 1. Magpie native provider discovery (never imports Magpie `:3425` local gateway!)
-  const mpDisc = discoverMagpieProviders({ magpieDir: fakeMagpieDir, includeSecrets: true });
-  assert.ok(!mpDisc.providers.some((p) => p.baseUrl.includes("3425")), "Crane never imports Magpie :3425 gateway");
-  assert.ok(mpDisc.providers.some((p) => p.id === "openrouter" && p.baseUrl === "https://openrouter.ai/api/v1"));
 
   // 2. Agent Mode Turn A: Pure mode (injectPersona: false) omits CODER_SECRET_PERSONA_MARKER
   const sess = crane.createSession("coder");

@@ -372,7 +372,7 @@ export class QuotaAggregator {
         };
         for (const key of p.keys) configured.set(key.id, { healthy: isEnabled(key), source: "vault" });
         for (const account of p.accounts ?? []) {
-          if (account.agent || account.ref || account.header?.toLowerCase() === "x-magpie-account") continue;
+          if (account.agent || account.ref || account.header?.toLowerCase() === "x-magpie-account") continue; // legacy gateway accounts (vault.ts)
           configured.set(account.id, {
             healthy: isEnabled(account) && Boolean(account.chatgpt || account.plugin || p.keyOptional),
             source: "subscription",

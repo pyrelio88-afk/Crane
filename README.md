@@ -331,9 +331,9 @@ API Key、登录令牌和代理密码都加密存放在本机 `~/.crane/secrets/
 </details>
 
 <details>
-<summary><b>必须装 Magpie 或 BotArk 吗？</b></summary>
+<summary><b>必须装 BotArk 吗？</b></summary>
 
-不需要。Crane 自带网关。Magpie 和 BotArk 只是可选的一次性导入来源，导入后不再依赖它们。
+不需要。Crane 自带网关。BotArk 只是可选的一次性导入来源，导入后不再依赖它。Magpie 集成已移除：旧版本从 Magpie 导入的渠道会标为「已停用」，可直接删除，其他数据不受影响。
 
 </details>
 

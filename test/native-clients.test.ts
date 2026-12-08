@@ -5,7 +5,6 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { Crane } from "../src/engine.ts";
 import { resolveServeNetwork } from "../src/deploy.ts";
-import { syncMagpieUsage } from "../src/magpie-usage.ts";
 import { startServer } from "../src/server.ts";
 import { ensureCert, findOpenssl } from "../src/tls.ts";
 import { VideoStudio } from "../src/video.ts";
@@ -193,7 +192,7 @@ test("video director card, OpenDyslexic asset, and corrupt-data resilience", asy
   assert.ok(Array.isArray(director.worldbook) && director.worldbook.length >= 1);
   assert.ok(director.tools.includes("video_plan") && director.permissions.exec === "deny");
 
-  // Corrupt video directory & corrupt Magpie lines never crash callers
+  // Corrupt video directory & corrupt usage lines never crash callers
   const { home, rolesDir } = tempHome([director]);
   const crane = new Crane({ home, rolesDir });
   const ws = crane.agent("video-director").role.workspace!;
@@ -202,22 +201,23 @@ test("video director card, OpenDyslexic asset, and corrupt-data resilience", asy
   writeFileSync(join(badProjDir, "project.json"), "{not-valid-json");
   assert.doesNotThrow(() => new VideoStudio().listProjects(ws));
 
-  const magpiePath = join(home, "bad-magpie.jsonl");
-  writeFileSync(magpiePath, "{\"route_id\":101,\"t\":\"2026-11-01T00:00:00Z\",\"agent\":\"codex\",\"provider\":\"openai\",\"model\":\"gpt-4o\",\"in\":10,\"out\":5}\ncorrupt-json-line\n{\"bad\":true}\n");
-  const synced = await syncMagpieUsage(crane.ledger, home, { file: magpiePath });
-  assert.equal(synced.imported, 1);
-  assert.equal(synced.skippedMalformed, 2);
+  // A corrupt usage ledger line is skipped; the rest still counts.
+  mkdirSync(join(home, "usage"), { recursive: true });
+  writeFileSync(join(home, "usage", "2026-11.jsonl"), "{\"ts\":\"2026-11-01T00:00:00Z\",\"role\":\"video-director\",\"account\":\"a\",\"provider\":\"openai\",\"model\":\"gpt-4o\",\"input\":10,\"output\":5,\"latencyMs\":1,\"status\":\"ok\",\"cost\":null}\ncorrupt-json-line\n");
+  const ledgerSummary = crane.ledger.summary({ since: new Date("2026-11-01T00:00:00Z") });
+  assert.equal(ledgerSummary.totals.calls, 1);
+  assert.equal(ledgerSummary.totals.input, 10);
 
-  // OpenDyslexic asset served + cross-site Magpie import blocked
+  // OpenDyslexic asset served + cross-site pool import blocked
   const { server, port, devices } = await startServer(crane, { port: 0, automations: false });
   t.after(() => { server.close(); rmSync(home, { recursive: true, force: true }); });
   const fontRes = await fetch(`http://127.0.0.1:${port}/fonts/OpenDyslexic-Regular.woff2`);
   assert.equal(fontRes.status, 200);
   const { token } = devices.create("Desk");
-  const xsite = await fetch(`http://127.0.0.1:${port}/api/usage/import-magpie`, {
+  const xsite = await fetch(`http://127.0.0.1:${port}/api/pool/import-uri`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "sec-fetch-site": "cross-site", "content-type": "application/json" },
-    body: "{}",
+    body: JSON.stringify({ uri: "crane://import-provider?preset=ollama" }),
   });
   assert.equal(xsite.status, 403);
 });

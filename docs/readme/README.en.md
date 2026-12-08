@@ -330,9 +330,9 @@ No. The view follows what you select in the sidebar: a project session shows cod
 </details>
 
 <details>
-<summary><b>Do I need Magpie or BotArk?</b></summary>
+<summary><b>Do I need BotArk?</b></summary>
 
-No. Crane has its own gateway. Magpie and BotArk are optional one-time import sources; after importing, Crane no longer depends on them.
+No. Crane has its own gateway. BotArk is an optional one-time import source; after importing, Crane no longer depends on it. The Magpie integration has been removed: channels an older version imported from Magpie show as "retired" and can be deleted; nothing else is affected.
 
 </details>
 

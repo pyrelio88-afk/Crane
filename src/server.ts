@@ -21,7 +21,6 @@ import { validateRules } from "./permissions.ts";
 import { PRESETS } from "./providers/presets.ts";
 import { makeProvider, proxiedFetch } from "./providers/index.ts";
 import { BudgetError, parseSince } from "./usage.ts";
-import { getMagpieSyncView, syncMagpieUsage } from "./magpie-usage.ts";
 import { egoStatus, resetEgoStatus } from "./ego.ts";
 import { readRelease } from "./changelog.ts";
 import { presetList } from "./vault.ts";
@@ -35,7 +34,7 @@ import { lockedCredentialStores, resetCraneLockedCredentials } from "./security/
 import { testPoolPluginAccount } from "./pool-plugin-test.ts";
 import { ChannelManager } from "./channels/manager.ts";
 import { VideoStudio } from "./video.ts";
-import { discoverMagpieProviders, linkSharedCliConfig } from "./profiles.ts";
+import { linkSharedCliConfig } from "./profiles.ts";
 import { PluginCircuitBreakerError, type PluginKind } from "./plugins/registry.ts";
 import { issueToThreadSpec } from "./forge.ts";
 import { PLATFORM_BOT_PRESETS, type BotEffectiveNetwork, type BotRecord } from "./bots.ts";
@@ -706,18 +705,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
       if (m === "GET" && parts[0] === "usage" && !parts[1]) {
         let since: Date | undefined;   // a bad ?since= is the caller's mistake (400), not a server error (500)
         try { since = parseSince(url.searchParams.get("since") ?? "month"); } catch (e) { return json(res, 400, { error: (e as Error).message }); }
-        const srcParam = url.searchParams.get("source");
-        const source = srcParam === "crane" || srcParam === "magpie" ? srcParam : "all";
-        const summary = crane.ledger.summary({ since, role: url.searchParams.get("role") ?? undefined, source });
-        return json(res, 200, { ...summary, rows: usageRowNames(crane, summary.rows), magpie: getMagpieSyncView(crane.home) }); // LV-R09
-      }
-      if (m === "POST" && parts[0] === "usage" && parts[1] === "import-magpie" && !parts[2]) {
-        // 一次性手动导入。旧客户端可能仍带 autoSync，按硬规则忽略：Crane 不再定时同步 Magpie。
-        const body = await readBody(req);
-        const r = await syncMagpieUsage(crane.ledger, crane.home, { full: body?.full === true });
-        crane.audit.append("magpie_usage_synced", { imported: r.imported, skipped: r.skippedDuplicates, by: device.id });
-        if (r.imported > 0) broadcastEvent("usage_updated", { imported: r.imported });
-        return json(res, 200, { ok: true, ...r, magpie: getMagpieSyncView(crane.home) });
+        const summary = crane.ledger.summary({ since, role: url.searchParams.get("role") ?? undefined });
+        return json(res, 200, { ...summary, rows: usageRowNames(crane, summary.rows) }); // LV-R09
       }
 
       // ---- threads: every conversation in one list (direct chats with a role + rooms) ----
@@ -814,163 +803,6 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           return json(res, 200, resetCraneLockedCredentials(crane, (await readBody(req))?.confirm, device.id));
         if (m === "GET" && pid === "presets") return json(res, 200, presetList());
         if (m === "GET" && pid === "found-groups" && !parts[2]) return json(res, 200, { groups: crane.vault.foundModelGroups() });
-        if (m === "GET" && pid === "discover-magpie" && !parts[2]) {
-          const discovery = discoverMagpieProviders({ userHome: crane.userHome, includeSecrets: false });
-          return json(res, 200, { ...discovery, found: Boolean(discovery.providersPath || discovery.pluginProviders?.length) });
-        }
-        if (m === "POST" && pid === "import-magpie" && !parts[2]) {
-          const b = await readBody(req);
-          const magpieDir = typeof b?.magpieDir === "string" && b.magpieDir.trim() ? b.magpieDir.trim() : undefined;
-          const owner = typeof b?.owner === "string" && b.owner.trim() ? b.owner.trim() : undefined;
-          const disc = discoverMagpieProviders({ magpieDir, userHome: crane.userHome, includeSecrets: true });
-
-          const existing = crane.vault.list();
-          const imported: any[] = [];
-          let skipped = 0;
-          for (const mp of disc.providers) {
-            const dup = existing.find(
-              (x) =>
-                (x.owner ?? undefined) === owner &&
-                x.baseUrl.replace(/\/+$/, "").toLowerCase() === mp.baseUrl.toLowerCase(),
-            );
-            if (dup) {
-              const models = [...new Set([...(dup.models ?? []), ...mp.models])];
-              const shouldUpdateModels = models.length > (dup.models?.length ?? 0);
-              const nextDefault = dup.defaultModel || mp.defaultModel || mp.models[0];
-              if (shouldUpdateModels || (!dup.defaultModel && nextDefault)) {
-                try {
-                  crane.changePool((vault) =>
-                    vault.update(dup.id, {
-                      ...(shouldUpdateModels ? { models } : {}),
-                      ...(nextDefault ? { defaultModel: nextDefault } : {}),
-                    }),
-                  );
-                } catch {}
-              }
-              skipped++;
-              continue;
-            }
-            try {
-              const firstKey = mp.keys?.[0];
-              const created = crane.changePool((vault) => {
-                const prov = vault.add({
-                  ...(mp.id && /^[a-z0-9][a-z0-9_-]{0,40}$/.test(mp.id) && !vault.get(mp.id) ? { id: mp.id } : {}),
-                  ...(mp.preset && PRESETS[mp.preset] ? { preset: mp.preset } : {}),
-                  name: mp.name,
-                  baseUrl: mp.baseUrl,
-                  protocol: mp.protocol,
-                  models: mp.models,
-                  ...(mp.defaultModel || mp.models[0] ? { defaultModel: mp.defaultModel || mp.models[0] } : {}),
-                  ...(firstKey ? { key: firstKey.key, ...(firstKey.name ? { keyName: firstKey.name } : {}) } : { keyOptional: true }),
-                  ...(owner ? { owner } : {}),
-                });
-                for (const extra of (mp.keys ?? []).slice(1)) {
-                  try { vault.addKey(prov.id, extra.key, extra.name); } catch {}
-                }
-                return vault.get(prov.id) ?? prov;
-              });
-              existing.push(created);
-              imported.push(crane.vault.view(created));
-            } catch {
-              skipped++;
-            }
-          }
-
-          // Migrate all signed-in OpenCode / Magpie OAuth plugin providers & accounts directly into Crane's native PluginHost + Vault!
-          let importedPluginProviders = 0;
-          let importedPluginAccounts = 0;
-          for (const pp of disc.pluginProviders ?? []) {
-            try {
-              const previous = crane.plugins.getInstalled(pp.pluginId);
-              const { egressAllow, ...staged } = crane.pluginInstaller.stageImportedProvider(pp.pluginId, pp.installDir, pp.entryPath);
-              if (previous && previous.entryPath !== staged.entryPath) await crane.pluginHost.stopPlugin(pp.pluginId);
-              crane.plugins.recordInstall({
-                id: pp.pluginId,
-                kind: "provider-auth",
-                name: `${pp.name} (Crane Native OAuth)`,
-                ...staged,
-                enabled: previous?.enabled ?? true,
-                source: { type: "local", path: pp.installDir },
-                riskStatus: previous?.riskStatus ?? "active",
-                egressAllow: previous && !previous.egressAllow.includes("*")
-                  ? previous.egressAllow
-                  : [new URL(pp.baseUrl).host, ...egressAllow],
-                agents: previous?.agents ?? ["*"],
-                supportsCheckIn: pp.supportsCheckIn,
-                supportsQuotaProbe: pp.supportsQuotaProbe,
-                providerId: pp.id,
-                wireProtocol: pp.wireProtocol,
-                baseUrl: pp.baseUrl,
-                models: pp.models,
-                defaultModel: pp.defaultModel,
-                installedAt: previous?.installedAt ?? Date.now(),
-                updatedAt: Date.now(),
-              });
-              let upsertedProv: any = null;
-              for (const acc of pp.accounts) {
-                if (!acc.credentials) continue;
-                const savedRef = crane.pluginHost.saveAccountSecret(pp.pluginId, acc.credentials, acc.label, acc.fp, true);
-                upsertedProv = crane.changePool((vault) =>
-                  vault.upsertPluginAccount({
-                    id: pp.id,
-                    name: pp.name,
-                    protocol: pp.wireProtocol,
-                    baseUrl: pp.baseUrl,
-                    pluginId: pp.pluginId,
-                    handle: savedRef.handle,
-                    fp: acc.fp,
-                    accountLabel: acc.label,
-                    plan: acc.plan,
-                    models: pp.models,
-                    defaultModel: pp.defaultModel,
-                    owner,
-                  }),
-                );
-                importedPluginAccounts++;
-              }
-              if (upsertedProv) {
-                importedPluginProviders++;
-                imported.push(crane.vault.view(upsertedProv));
-              }
-            } catch {
-              skipped++;
-            }
-          }
-
-          crane.syncSchedulerTasks();
-
-          let usageSynced = 0;
-          try {
-            const usageRes = await syncMagpieUsage(crane.ledger, crane.home, {
-              ...(disc.magpieDir ? { file: join(disc.magpieDir, "usage.jsonl") } : {}),
-            });
-            usageSynced = usageRes.imported ?? 0;
-          } catch {}
-          const quotaSnap = crane.quotaAggregator.snapshot({ persist: true });
-          broadcastEvent("quotas_updated", { at: quotaSnap.at });
-          crane.audit.append("pool_magpie_providers_imported", {
-            imported: imported.length,
-            importedPluginProviders,
-            importedPluginAccounts,
-            removedLegacyGateway: 0,
-            skipped,
-            usageSynced,
-            by: device.id,
-          });
-          return json(res, 200, {
-            ok: true,
-            magpieDir: disc.magpieDir,
-            providersPath: disc.providersPath,
-            imported,
-            importedPluginProviders,
-            importedPluginAccounts,
-            removedLegacyGateway: 0,
-            skipped,
-            usageSynced,
-            totalQuotaAccounts: quotaSnap.summary.totalAccounts,
-            gateway: crane.gateway.status(),
-          });
-        }
         if (m === "POST" && pid === "import-uri" && !parts[2]) {
           const b = await readBody(req);
           const p = crane.changePool((vault) => vault.importFromUri(b?.uri, typeof b?.owner === "string" ? b.owner : undefined));

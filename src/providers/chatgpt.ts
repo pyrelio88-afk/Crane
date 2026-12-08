@@ -289,8 +289,8 @@ export class ChatGPTAuth {
     if (!p.sharing) throw new HttpError(401, "这个 ChatGPT 账号没有允许 Crane 使用套餐，请重新登录并允许");
     const c = this.cred(profileId);
     if (!c?.access_token) throw new HttpError(401, "ChatGPT 未登录或已退出，请重新登录");
-    // force (iter-1203): the API called this access token expired although its exp has time left — one refresh mends it
-    // (Magpie codex_expired.go). Without force, refresh only near expiry.
+    // force (iter-1203): the API called this access token expired although its exp has time left — one refresh mends it.
+    // Without force, refresh only near expiry.
     if (!opts.force && (c.expires_at ?? 0) - Date.now() > 5 * 60_000) return c.access_token;
     const running = this.refreshing.get(profileId);
     if (running) return running;
@@ -307,7 +307,7 @@ export class ChatGPTAuth {
     } catch (e: any) {
       // These are the token endpoint's refusals of the REFRESH token (grant_type=refresh_token): it will never work again, so the
       // account is signed out. `token_expired` here is the refresh token's expiry, not the access token's — refreshing again
-      // cannot mend it (same list as Magpie siwcDead, internal/provider/chatgpt_api.go). The access token's own "token_expired"
+      // cannot mend it. The access token's own "token_expired"
       // from the API is handled by the pool: one forced refresh, then the same account once more (accounts.ts, iter-1203).
       const unusable = ["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"];
       if (unusable.includes(e?.oauthError)) { this.markSignedOut(profileId, c); throw new HttpError(401, "ChatGPT 登录已失效，请重新登录"); }

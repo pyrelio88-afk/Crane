@@ -135,10 +135,9 @@ test("QuotaAggregator counts configured Code credentials without snapshots and e
 
   const oauthProvider = vault.linkChatGPT({ id: "cgfixture92", label: "Native fixture" }, ["fixture-model"]);
   const native = oauthProvider.accounts![0];
-  const magpieDir = join(userHome, ".config", "magpie");
-  mkdirSync(magpieDir, { recursive: true });
-  writeFileSync(join(magpieDir, "gateway.json"), JSON.stringify({ addr: "127.0.0.1:4556" }));
+  // A channel left behind by an old gateway preset (e.g. the removed Magpie integration) is retired by its preset.
   const retired = vault.add({ protocol: "openai", name: "Retired fixture", baseUrl: "http://127.0.0.1:4556/v1", key: "fixture-retired-quota-key" });
+  vault.editProvider(retired.id, (p) => { p.preset = "magpie"; });
   const credentialless = vault.add({ preset: "anthropic", name: "No credentials" });
   vault.add({ preset: "ollama", name: "Keyless fixture" });
   instances.create({ id: "cli-fixture", agent: "codex", authStatus: "signed_in", sharedFromPrimary: false });

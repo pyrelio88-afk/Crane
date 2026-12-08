@@ -7,7 +7,7 @@ import { pinnedMemberError } from "./vault-pins.ts";
 import type { AffinityMode, GroupRule, RateWindow, RouteGroup } from "./types/routing.ts";
 
 /**
- * 路由：会话粘性、路由组与规则、额度感知排序的纯函数部分（思路参考 Magpie 的路由页，未复用代码）。
+ * 路由：会话粘性、路由组与规则、额度感知排序的纯函数部分。
  *  - 粘性（affinity）：auto / session / turn / off / strict
  *  - 路由组：group/<id>，成员是 provider/model 或另一个组（≤8 层、禁自包含），可带规则把某一轮交给某个成员
  *  - 额度视图：从脱敏的额度快照得到「有没有余量 / 什么时候重置 / 剩多少」，未知就是未知，绝不编造
@@ -335,7 +335,7 @@ export function resolveMappedModel(requested: string, map?: Record<string, strin
   return requested;
 }
 
-/** Per-key allow/exclude model glob check (Magpie / New API pattern; `!pattern` excludes). */
+/** Per-key allow/exclude model glob check (New API pattern; `!pattern` excludes). */
 export function keyAllowsModel(requested: string, patterns?: string[]): boolean {
   if (!patterns?.length) return true;
   const positives: string[] = [];
@@ -502,16 +502,16 @@ export interface ParsedProviderImport {
 }
 
 /**
- * Parse a `magpie://import?...` or `crane://import-provider?...` URI into validated provider config.
- * Supports query params as well as base64url JSON `data=` payloads used by Magpie share links.
+ * Parse a `crane://import-provider?...` URI into validated provider config.
+ * Supports query params as well as a base64url JSON `data=` payload.
  */
 export function parseProviderImportUri(uri: string): ParsedProviderImport {
   if (typeof uri !== "string" || !uri.trim() || uri.length > 32_768)
     throw Object.assign(new Error("import URI must be a non-empty string"), { status: 400 });
   let u: URL;
   try { u = new URL(uri.trim()); } catch { throw Object.assign(new Error("invalid import URI"), { status: 400 }); }
-  if (!["magpie:", "crane:"].includes(u.protocol))
-    throw Object.assign(new Error("import URI must use magpie:// or crane://"), { status: 400 });
+  if (u.protocol !== "crane:")
+    throw Object.assign(new Error("import URI must use crane://"), { status: 400 });
   const target = `${u.hostname}${u.pathname}`.replace(/^\/+|\/+$/g, "").toLowerCase();
   if (!["import", "import-provider", "provider"].includes(target))
     throw Object.assign(new Error("unsupported import URI action (expected import)"), { status: 400 });
