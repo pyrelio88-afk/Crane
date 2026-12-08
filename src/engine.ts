@@ -1,13 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { BotAccountStore } from "./bot-accounts.ts";
-import {
-  BotRuntimeCredentialStore,
-  botProfileDir,
-  createBotAgentTools,
-  formatComputeHostPrompt,
-  mapSubscriptionAgentToCatalogId,
-  resolveBotApiProviderConfig,
-} from "./bot-compute.ts";
+import { BotRuntimeCredentialStore, createBotAgentTools, formatComputeHostPrompt, resolveBotApiProviderConfig } from "./bot-compute.ts";
+import { botCliRuntime } from "./bot-cli-accounts.ts";
+import { migratePoolPurposes } from "./pool-purpose-migration.ts";
+import { crossPurposeError, purposeOf } from "./pool-purpose.ts";
 import { join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { realpathSync, statSync } from "node:fs";
@@ -473,6 +469,8 @@ export class Crane {
     this.proxyBridge = new LocalProxyBridge();
     this.botAccounts = new BotAccountStore(this.home);
     this.botRuntimeCredentials = new BotRuntimeCredentialStore(this.home);
+    try { const gw = this.gateway.status(); migratePoolPurposes({ home: this.home, rolesDir: this.rolesDir, vault: this.vault, instances: this.providerInstances, bots: this.bots, audit: this.audit, gateway: { enabled: gw.enabled, autoPickProviderIds: gw.autoPickGroups.flatMap((g) => g.candidates.map((c) => c.providerId)), supports: (p) => this.gateway.supportsProvider(p) } }); } // 统一号池 S1 (idempotent, backed up)
+    catch (e: any) { this.audit.append("pool_purpose_migration_failed", { error: String(e?.message ?? e).slice(0, 200) }); } // unset purposes run as Code: a Bot is refused, never handed Code's credentials
     this.chatgpt = new ChatGPTAuth(this.home, {
       ...(opts.chatgpt ?? {}),
       // A finished sign-in joins the shared pool as an account of the ChatGPT provider; old rests of that account are lifted.
@@ -869,6 +867,7 @@ export class Crane {
       const provider = this.vault.get(pid);
       if (!provider) throw Object.assign(new Error(`provider "${pid}" is not in the key pool`), { status: 400 });
       if (provider.owner && provider.owner !== id) throw Object.assign(new Error(`provider "${pid}" belongs to another role`), { status: 400 });
+      if (purposeOf(provider) === "bot") throw crossPurposeError("channel", provider.name, "bot");
     }
     const file = readRoleFile(this.rolesDir, id);
     if (!file) throw Object.assign(new Error("role file not found"), { status: 404 });
@@ -1303,9 +1302,8 @@ export class Crane {
     if (requestedInstanceId && !resolvedInstance && (opts.providerInstanceId || execution || threadOverride?.providerInstanceId)) {
       throw Object.assign(new Error(`no such provider instance: ${requestedInstanceId}`), { status: 404 });
     }
-    if (resolvedInstance && !resolvedInstance.enabled) {
-      throw Object.assign(new Error(`provider instance "${resolvedInstance.id}" is disabled`), { status: 400 });
-    }
+    if (resolvedInstance && !resolvedInstance.enabled) throw Object.assign(new Error(`provider instance "${resolvedInstance.id}" is disabled`), { status: 400 });
+    if (resolvedInstance && purposeOf(resolvedInstance) === "bot") throw crossPurposeError("cli", resolvedInstance.displayName, "bot"); // 统一号池：Bot 专用 CLI 账号不给 Code
 
     let effectiveRole: RoleConfig = wtBinding?.worktreePath ? { ...agent.role, workspace: wtBinding.worktreePath } : agent.role;
     const explicitCard = opts.roleCardId !== undefined;
@@ -1358,7 +1356,7 @@ export class Crane {
         ...(modelOverride ? { model: modelOverride } : {}),
         ...(backend ? { backend } : {}),
         ...claudeAcpAdapter,
-        providerInstanceId: resolvedInstance.id,
+        providerInstanceId: resolvedInstance.id, consumer: "code", purpose: purposeOf(resolvedInstance), // agentEnv() refuses a mismatch
       };
       effectiveRole = { ...effectiveRole, runtime: effectiveRuntime };
     } else if (threadOverride?.runtime || execution?.kind === "pool") {
@@ -2075,19 +2073,17 @@ export class Crane {
       }
     };
 
-    // 1. Bot Subscription CLI execution (supports host "inherit" or isolated `<home>/bot-profiles/<botId>/<agent>`, never Code Vault)
+    // 1. Bot Subscription CLI execution: its Bot-only CLI account (统一号池 S4, `<home>/bot-profiles/<botId>/<agent>`), never Code's login or Vault
     if (binding?.credentialSource === "subscription-cli" && binding.subscriptionAgent) {
-      const catalogAgent = mapSubscriptionAgentToCatalogId(binding.subscriptionAgent);
-      const useIsolated = binding.cliProfileMode === "isolated";
-      const profileDir = useIsolated ? botProfileDir(this.home, bot.id, binding.subscriptionAgent) : undefined;
-      if (profileDir) mkdirSync(profileDir, { recursive: true });
+      const { profileDir, instance: cliAccount } = botCliRuntime(this.providerInstances, this.home, bot, { ...binding, subscriptionAgent: binding.subscriptionAgent });
+      mkdirSync(profileDir, { recursive: true });
       const botMem = this.botMemory(bot.id);
       const sid = botSessionId(bot.id, turnOpts.scope, turnOpts.sessionId);
       const log = new SessionLog(botMem.sessionPath(sid), `bot-${bot.id}`);
       const extCfg: ExternalRuntimeConfig = {
         kind: "external",
-        agent: catalogAgent,
-        ...(profileDir ? { profileDir } : {}),
+        agent: cliAccount.agent,
+        profileDir, providerInstanceId: cliAccount.id, consumer: "bot", purpose: purposeOf(cliAccount),
         ...(turnOpts.model?.trim() || binding.botApiModel ? { model: turnOpts.model?.trim() || binding.botApiModel } : {}),
       };
       const isAgent = binding.mode === "agent";

@@ -23,7 +23,7 @@ async function rig(t: TestContext) {
   const url = `http://127.0.0.1:${(s.address() as any).port}/v1`;
   const dirs = tempHome([{ id: "coder", name: "Coder", persona: "p", runtime: "chat", accounts: [{ id: "a", use: "*" }] }]);
   const crane = new Crane({ home: dirs.home, rolesDir: dirs.rolesDir, userHome: dirs.home });
-  const p = crane.changePool((v: any) => v.add({ id: "relay", name: "Relay", protocol: "openai", baseUrl: url, key: K1, keyName: "K1", defaultModel: "m", models: ["m"] }));
+  const p = crane.changePool((v: any) => v.add({ id: "relay", name: "Relay", protocol: "openai", baseUrl: url, key: K1, keyName: "K1", defaultModel: "m", models: ["m"], purpose: "bot" })); // 统一号池: a Bot-only channel
   const kRole = crane.changePool((v: any) => v.addKey("relay", K_ROLE, "role-only"));
   crane.changePool((v: any) => v.updateKey("relay", kRole.id, { only: "coder" }));
   const { server, port, devices } = await startServer(crane, { port: 0, host: "127.0.0.1", automations: false, channels: false, recover: false } as any);

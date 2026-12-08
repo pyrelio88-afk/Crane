@@ -29,7 +29,7 @@ async function rig(t: TestContext, h: H) {
   const up1 = await up(t, h);
   const dirs = tempHome([{ id: "coder", name: "Coder", persona: "p", runtime: "chat", accounts: [{ id: "a", use: "*" }] }]);
   const crane = new Crane({ home: dirs.home, rolesDir: dirs.rolesDir, userHome: dirs.home });
-  const p = crane.changePool((v: any) => v.add({ id: "relay", name: "Relay", protocol: "openai", baseUrl: up1.url, key: K1, keyName: "K1", defaultModel: "m", models: ["m"], mode: "order" }));
+  const p = crane.changePool((v: any) => v.add({ id: "relay", name: "Relay", protocol: "openai", baseUrl: up1.url, key: K1, keyName: "K1", defaultModel: "m", models: ["m"], mode: "order", purpose: "bot" })); // 统一号池: only a Bot-only channel can be opened to a Bot
   const k2 = crane.changePool((v: any) => v.addKey("relay", K2, "K2"));
   const { server, port, devices } = await startServer(crane, { port: 0, host: "127.0.0.1", automations: false, channels: false, recover: false } as any);
   t.after(async () => { await crane.gateway.stop().catch(() => {}); server.closeAllConnections?.(); server.close(); await crane.close(); });

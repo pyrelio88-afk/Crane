@@ -9,7 +9,7 @@ import { FAKE_A, FAKE_B } from "./bxc-common.ts";
 test("BX-C01 只给角色 bot-alpha 的 Key 不得被 Bot alpha 使用", () => {
   const { home } = tempHome([]);
   const v = new ProviderVault(home);
-  const p = v.add({ name: "P", protocol: "openai", baseUrl: "http://127.0.0.1:9/v1", key: FAKE_A, defaultModel: "m", models: ["m"] });
+  const p = v.add({ name: "P", protocol: "openai", baseUrl: "http://127.0.0.1:9/v1", key: FAKE_A, defaultModel: "m", models: ["m"], purpose: "bot" }); // 统一号池: Bot 渠道
   const k2 = v.addKey(p.id, FAKE_B, "second");
   v.updateKey(p.id, p.keys[0].id, { only: "bot-alpha" }); // 角色 id「bot-alpha」合法（role.ts validId）
   v.editProvider(p.id, (q) => { q.botAllow = ["alpha"]; });

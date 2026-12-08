@@ -15,6 +15,7 @@ import { PRESETS } from "./providers/presets.ts";
 import { parseSince } from "./usage.ts";
 import { installCrashGuard } from "./crash-guard.ts";
 import { roomsCommand } from "./rooms-cli.ts";
+import { creationPurpose } from "./pool-purpose.ts";
 
 const args = process.argv.slice(2);
 const cmd = args[0] ?? "help";
@@ -270,8 +271,8 @@ Home: ${home}   (override with CRANE_HOME)`);
   if (cmd === "accounts") {
     const sub = args[1];
     if (sub === "import") {
-      if (!args[2]) throw new Error("usage: crane accounts import <crane://import-provider?...> [--owner <role>]");
-      const p = crane.changePool((v) => v.importFromUri(args[2], flag("owner")));
+      if (!args[2]) throw new Error("usage: crane accounts import <crane://import-provider?...> --purpose code|bot [--owner <role>]");
+      const p = crane.changePool((v) => v.importFromUri(args[2], flag("owner"), creationPurpose({ owner: flag("owner"), purpose: flag("purpose") })));
       console.log(`Imported provider "${p.name}" (${p.id}) -> ${p.baseUrl} [mode=${p.mode}]`);
       return;
     }

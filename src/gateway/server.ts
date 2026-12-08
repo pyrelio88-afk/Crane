@@ -295,7 +295,7 @@ export class GatewayServer {
   }
 
   supportsProvider(provider: VaultProvider): boolean {
-    return provider.enabled && !provider.owner && !this.vault.isRetiredGateway(provider);
+    return provider.enabled && !provider.owner && provider.purpose !== "bot" && !this.vault.isRetiredGateway(provider); // 本地网关属于 Code
   }
 
   private nativeProviders() {

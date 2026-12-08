@@ -23,7 +23,7 @@ export interface CredentialsView {
   agent?: string;
 }
 
-interface ProviderLike { id: string; owner?: string; enabled?: boolean; noStandIn?: boolean; accounts?: { only?: string; enabled?: boolean }[] }
+interface ProviderLike { id: string; owner?: string; enabled?: boolean; noStandIn?: boolean; purpose?: "code" | "bot"; accounts?: { only?: string; enabled?: boolean }[] }
 
 export function credentialsView(role: Pick<RoleConfig, "id" | "runtime"> & { poolBindings?: string[] }, providers: ProviderLike[] = []): CredentialsView {
   const rt = role.runtime;
@@ -31,7 +31,7 @@ export function credentialsView(role: Pick<RoleConfig, "id" | "runtime"> & { poo
   const all = Array.isArray(providers) ? providers.filter((p) => p && typeof p.id === "string") : [];
   const bound = bindings.includes("*")
     // the shared pool "*" skips providers marked noStandIn (the same rule the pool applies), unless bound by name
-    ? all.filter((p) => !p.owner || p.owner === role.id).filter((p) => bindings.includes(p.id) || (!p.owner && !p.noStandIn))
+    ? all.filter((p) => !p.owner || p.owner === role.id).filter((p) => bindings.includes(p.id) || (!p.owner && !p.noStandIn && p.purpose !== "bot"))
     : all.filter((p) => bindings.includes(p.id));
   const ownProviders = all.filter((p) => p.owner === role.id && bindings.includes(p.id)).map((p) => p.id);
   const roleOnlyAccounts = bound.reduce((n, p) => n + (p.accounts ?? []).filter((a) => a && a.only === role.id && a.enabled !== false).length, 0);

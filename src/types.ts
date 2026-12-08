@@ -281,6 +281,9 @@ export interface ExternalRuntimeConfig {
   backend?: "stream-json" | "acp";
   acpCommand?: string;      // adapter executable for backend "acp" (default: claude-agent-acp on PATH)
   acpArgs?: string[];       // its literal arguments, e.g. ["-y", "@agentclientprotocol/claude-agent-acp@0.108.0"] with acpCommand "npx"
+  /** 统一号池 (in memory only, filled by the engine, never read from a role file): who runs this turn, and the purpose of the CLI account it runs on. */
+  consumer?: "code" | "bot";
+  purpose?: "code" | "bot";
 }
 
 /** Built-in runtime name of a role, or "external". */

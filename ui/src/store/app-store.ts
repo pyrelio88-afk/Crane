@@ -60,8 +60,8 @@ export interface ProviderInstanceSummary {
   poolTags: string[];
   concurrencyLimit: number;
   activeLeases: number;
-  cooldownUntil?: number;
-  quotaWindows?: Array<{ name: string; used?: number; remaining?: number; resetsAt?: string }>;
+  cooldownUntil?: number; quotaWindows?: Array<{ name: string; used?: number; remaining?: number; resetsAt?: string }>;
+  purpose?: "code" | "bot"; // 统一号池: Code or Bot only, locked at creation (unset on records from before the migration = Code)
 }
 
 export interface SegmentedQuotaBar {

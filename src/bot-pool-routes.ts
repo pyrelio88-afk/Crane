@@ -4,35 +4,70 @@
  * - 选项：已放行渠道（id、名称、模型、Key 别名与末 4 位——绝不含 Key）+ 可以放行的渠道。
  * - 一键迁入：用户确认后把 Bot 专用 Key 移入号池（按指纹去重），Bot 改用号池里的这把 Key；响应不回显 Key。
  */
-import type { BotRuntimeBinding } from "./bot-compute.ts";
-import { resolveBotApiProviderConfig, validateBotRuntimeBinding } from "./bot-compute.ts";
+import type { BotRuntimeBinding, BotSubscriptionAgent } from "./bot-compute.ts";
+import { BOT_SUBSCRIPTION_AGENTS, resolveBotApiProviderConfig, startBotSubscriptionLogin, validateBotRuntimeBinding } from "./bot-compute.ts";
+import { attachBotCliAccount, BOT_CLI_INHERIT_RETIRED, ensureBotCliInstance } from "./bot-cli-accounts.ts";
 import type { Crane } from "./engine.ts";
 import { baseAddress, type ProviderVault, type VaultProvider } from "./vault.ts";
 import { BOT_ALLOW_RE } from "./vault-pins.ts";
 import { keyFingerprint } from "./accounts.ts";
 import { botOptions, openToBot } from "./vault-bots.ts";
+import { crossPurposeError, purposeOf } from "./pool-purpose.ts";
 
 /** Why a "pool" binding cannot be saved for this Bot, or undefined when it can (or is not a pool binding). */
 export function botPoolBindingError(vault: ProviderVault, botId: string, binding: BotRuntimeBinding): string | undefined {
   if (binding.credentialSource !== "pool") return undefined;
   const p = vault.get(binding.poolProvider ?? "");
   const label = p?.name ?? binding.poolProvider;
+  if (p && purposeOf(p) !== "bot") return crossPurposeError("channel", p.name, "code").message; // 统一号池：迁移后归 Code 的渠道，Bot 要重新选择
   if (!openToBot(vault, p, botId)) return `渠道「${label}」还没有对这个 Bot 放行，请先在号池里放行。`;
   const cred = binding.poolCredential;
   if (cred && !p.keys.some((k) => k.id === cred && !k.only) && !(p.accounts ?? []).some((a) => a.id === cred && !a.only)) return "选择的 Key / 账号不在这个渠道里";
   return undefined;
 }
 
+type BotBindingOwner = Pick<Crane, "vault" | "providerInstances" | "home">;
+
 /**
- * LV-R02: a plain PATCH /api/bots/:id that carries a runtimeBinding gets the same checks as PATCH …/compute (shape, and a
- * pool binding may not reach a closed channel or a role-only key). `hasBotApiKey` follows the stored key only. Mutates
- * `patch` (the validated binding); returns the refusal, if any.
+ * One check for every route that saves a Bot's runtimeBinding (POST /api/bots, PATCH /api/bots/:id, PATCH …/compute):
+ * shape; a pool binding may not reach a closed / Code channel or a role-only key; a subscription CLI runs on a Bot-only
+ * CLI account, never on the machine's default login (统一号池 S4). Returns the binding to store, or the refusal.
  */
-export function checkBotPatch(vault: ProviderVault, botId: string, patch: Record<string, unknown>): string | undefined {
+export function checkBotBinding(crane: BotBindingOwner, bot: { id: string; name?: string }, raw: unknown): { binding: BotRuntimeBinding } | { error: string } {
+  const binding = validateBotRuntimeBinding(raw);
+  const refusal = botPoolBindingError(crane.vault, bot.id, binding);
+  if (refusal) return { error: refusal };
+  try { return { binding: attachBotCliAccount(crane.providerInstances, crane.home, bot, binding) }; }
+  catch (e: any) { if (e?.status === 400) return { error: String(e.message) }; throw e; }
+}
+
+/**
+ * LV-R02: a plain PATCH /api/bots/:id that carries a runtimeBinding gets the same checks as PATCH …/compute.
+ * `hasBotApiKey` follows the stored key only. Mutates `patch` (the checked binding); returns the refusal, if any.
+ */
+export function checkBotPatch(crane: BotBindingOwner, bot: { id: string; name?: string }, patch: Record<string, unknown>): string | undefined {
   delete patch.hasBotApiKey;
   if (patch.runtimeBinding === undefined) return undefined;
-  patch.runtimeBinding = validateBotRuntimeBinding(patch.runtimeBinding);
-  return botPoolBindingError(vault, botId, patch.runtimeBinding as BotRuntimeBinding);
+  const r = checkBotBinding(crane, bot, patch.runtimeBinding);
+  if ("error" in r) return r.error;
+  patch.runtimeBinding = r.binding;
+  return undefined;
+}
+
+/**
+ * POST /api/bots/:id/compute/login-cli: the login always lands in the Bot's isolated directory, which is (or becomes) its
+ * Bot-only CLI account. Asking for "inherit" (the machine's default login, Code's) is refused with the reason.
+ */
+export function botCliLoginRoute(crane: BotBindingOwner & Pick<Crane, "bots" | "audit">, botId: string, body: any, by: string): { status: number; body: unknown } {
+  const bot = crane.bots.get(botId);
+  if (!bot) return { status: 404, body: { error: "no such bot" } };
+  const agent = typeof body?.agent === "string" && body.agent.trim() ? body.agent.trim() : bot.runtimeBinding?.subscriptionAgent;
+  if (!agent || !(BOT_SUBSCRIPTION_AGENTS as readonly string[]).includes(agent)) return { status: 400, body: { error: `agent must be one of ${BOT_SUBSCRIPTION_AGENTS.join(", ")}` } };
+  if (body?.cliProfileMode === "inherit") return { status: 400, body: { error: BOT_CLI_INHERIT_RETIRED, code: "bot_cli_inherit_retired" } };
+  const inst = ensureBotCliInstance(crane.providerInstances, crane.home, bot, agent as BotSubscriptionAgent);
+  const result = startBotSubscriptionLogin(crane.home, botId, agent as BotSubscriptionAgent, typeof body?.launch === "boolean" ? body.launch : undefined);
+  crane.audit.append("bot_cli_login_started", { botId, agent, cliProfileMode: "isolated", instanceId: inst.id, by });
+  return { status: 200, body: { ok: true, ...result, instanceId: inst.id } };
 }
 
 /** LV-R09: usage rows name who used them (a role or Bot by its name, the local gateway), not only the protocol. */
@@ -44,7 +79,7 @@ export function usageRowNames<R extends { role: string }>(crane: Pick<Crane, "ag
 
 export function botPoolOptions(vault: ProviderVault, botId: string) {
   const open = botOptions(vault, botId);
-  const closed = vault.list().filter((p) => !p.owner && p.enabled && !open.some((o) => o.id === p.id) && !vault.isRetiredGateway(p))
+  const closed = vault.list().filter((p) => !p.owner && purposeOf(p) === "bot" && p.enabled && !open.some((o) => o.id === p.id) && !vault.isRetiredGateway(p))
     .map((p) => ({ id: p.id, name: p.name }));
   return { providers: open, closed };
 }
@@ -95,6 +130,7 @@ function allowBot(vault: ProviderVault, id: string, botId: string, allow: boolea
   if (typeof allow !== "boolean") throw badInput("allow must be a boolean");
   return vault.editProvider(id, (p) => {
     if (p.owner && allow) throw badInput("这个渠道是某个角色专属的，不能对 Bot 放行");
+    if (allow && purposeOf(p) !== "bot") throw badInput("这个渠道归 Code 使用，不能对 Bot 放行；要给 Bot 用，请以「Bot」用途重新添加");
     const set = new Set(p.botAllow ?? []);
     if (allow) set.add(botId); else set.delete(botId);
     if (set.size) p.botAllow = [...set]; else delete p.botAllow;
@@ -121,13 +157,13 @@ function adoptBotKey(vault: ProviderVault, botId: string, input: { name: string;
   // the channel to this Bot hands it nothing else: it is already open to this Bot, or this key is all the channel holds.
   // Otherwise the key gets its own Bot-only channel — the user agreed to move the Bot's key, not to share the pool's other keys.
   const usableKey = (p: VaultProvider) => p.keys.find((k) => k.fp === fp && k.enabled && !k.only);
-  const existing = vault.list().find((p) => !p.owner && p.enabled && !vault.isRetiredGateway(p) && baseAddress(p.baseUrl) === base && usableKey(p)
+  const existing = vault.list().find((p) => !p.owner && purposeOf(p) === "bot" && p.enabled && !vault.isRetiredGateway(p) && baseAddress(p.baseUrl) === base && usableKey(p)
     && ((p.keys.length === 1 && !(p.accounts ?? []).length) || openToBot(vault, p, botId)));
   if (existing) {
     allowBot(vault, existing.id, botId, true);
     return { providerId: existing.id, keyId: usableKey(existing)!.id, created: false };
   }
-  const p = vault.add({ name: input.name, protocol: input.protocol, baseUrl: base, key: input.key, keyName: "Bot 迁入", noStandIn: true,
+  const p = vault.add({ name: input.name, protocol: input.protocol, baseUrl: base, key: input.key, keyName: "Bot 迁入", noStandIn: true, purpose: "bot",
     ...(input.model ? { defaultModel: input.model, models: [input.model] } : {}) });
   if (input.apiKeyAuth || input.headers) vault.editProvider(p.id, (q) => {
     if (input.apiKeyAuth) q.apiKeyAuth = input.apiKeyAuth;

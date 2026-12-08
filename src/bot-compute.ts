@@ -43,7 +43,10 @@ export interface BotRuntimeBinding {
   mode: BotRuntimeMode;
   credentialSource: BotCredentialSource;
   subscriptionAgent?: BotSubscriptionAgent;
+  /** "inherit" (the machine's default login) is Code's since the unified pool: kept on old bindings only, refused at run time. */
   cliProfileMode?: BotCliProfileMode;
+  /** 统一号池 S4: the Bot-only CLI account (ProviderInstance, purpose "bot") this Bot runs on; see bot-cli-accounts.ts. */
+  subscriptionInstanceId?: string;
   botApiProvider?: string;
   botApiModel?: string;
   botApiBaseUrl?: string;
@@ -126,6 +129,7 @@ const BOT_ID_RE = /^[a-zA-Z0-9][\w.-]{0,127}$/;
 const POOL_CREDENTIAL_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const MODEL_ID_RE = /^[\w.:/@+-]{1,128}$/;
 const PROVIDER_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+const INSTANCE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i; // provider-instances.ts ID_RE
 
 function badRequest(message: string): Error & { status: number } {
   return Object.assign(new Error(message), { status: 400 });
@@ -244,17 +248,17 @@ export function validateBotRuntimeBinding(raw: unknown): BotRuntimeBinding {
     }
     out.subscriptionAgent = obj.subscriptionAgent as BotSubscriptionAgent;
   }
-  if (credentialSource === "subscription-cli" && !out.subscriptionAgent) {
-    throw badRequest("runtimeBinding.subscriptionAgent is required when credentialSource is subscription-cli");
+  if (credentialSource === "subscription-cli" && !out.subscriptionAgent) throw badRequest("runtimeBinding.subscriptionAgent is required when credentialSource is subscription-cli");
+  if (obj.subscriptionInstanceId !== undefined && obj.subscriptionInstanceId !== null && obj.subscriptionInstanceId !== "") {
+    if (typeof obj.subscriptionInstanceId !== "string" || !INSTANCE_ID_RE.test(obj.subscriptionInstanceId)) throw badRequest("runtimeBinding.subscriptionInstanceId is invalid");
+    out.subscriptionInstanceId = obj.subscriptionInstanceId;
   }
 
   if (obj.cliProfileMode !== undefined && obj.cliProfileMode !== null && obj.cliProfileMode !== "") {
-    if (obj.cliProfileMode !== "inherit" && obj.cliProfileMode !== "isolated") {
-      throw badRequest('runtimeBinding.cliProfileMode must be "inherit" or "isolated"');
-    }
+    if (obj.cliProfileMode !== "inherit" && obj.cliProfileMode !== "isolated") throw badRequest('runtimeBinding.cliProfileMode must be "inherit" or "isolated"');
     out.cliProfileMode = obj.cliProfileMode;
   } else if (credentialSource === "subscription-cli") {
-    out.cliProfileMode = "inherit";
+    out.cliProfileMode = "isolated"; // 统一号池: the default login belongs to Code
   }
 
   if (obj.botApiProvider !== undefined && obj.botApiProvider !== null && String(obj.botApiProvider).trim() !== "") {
@@ -758,26 +762,10 @@ export function createBotAgentTools(host?: BotComputeHost): ToolSpec[] {
   return [...base, hostBash];
 }
 
-/** Launch or return login instructions for a Bot's subscription CLI (inherit or isolated profile). */
-export function startBotSubscriptionLogin(
-  craneHome: string,
-  botId: string,
-  agent: BotSubscriptionAgent,
-  cliProfileMode: BotCliProfileMode = "inherit",
-  launch?: boolean,
-) {
-  let profileDir: string | undefined;
-  if (cliProfileMode === "isolated") {
-    profileDir = botProfileDir(craneHome, botId, agent);
-    mkdirSync(profileDir, { recursive: true });
-  }
+/** Launch or return login instructions for a Bot's subscription CLI, always in its isolated profile (统一号池: the default login is Code's). */
+export function startBotSubscriptionLogin(craneHome: string, botId: string, agent: BotSubscriptionAgent, launch?: boolean) {
+  const profileDir = botProfileDir(craneHome, botId, agent);
+  mkdirSync(profileDir, { recursive: true });
   const catalogId = mapSubscriptionAgentToCatalogId(agent);
-  const res = startLogin(catalogId, profileDir, launch);
-  return {
-    agent,
-    catalogId,
-    cliProfileMode,
-    ...(profileDir ? { profileDir } : {}),
-    ...res,
-  };
+  return { agent, catalogId, cliProfileMode: "isolated" as const, profileDir, ...startLogin(catalogId, profileDir, launch) };
 }

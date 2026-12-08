@@ -508,7 +508,7 @@ export class QuotaAggregator {
 
     const candidates = this.instances.list({ enabledOnly: true }).filter((inst) => {
       if (opts.accountId && inst.id !== opts.accountId) return false;
-      if (excludeIds.has(inst.id)) return false;
+      if (excludeIds.has(inst.id) || inst.purpose === "bot") return false; // 统一号池: a Bot-only CLI account never serves Code
       if (inst.profileDir && excludeDirs.has(normDir(inst.profileDir))) return false;
       if (inst.authStatus === "signed_out" || inst.authStatus === "auth_required" || inst.authStatus === "not_installed") {
         return false;

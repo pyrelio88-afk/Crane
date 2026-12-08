@@ -15,7 +15,7 @@ const LAYERS = [
       d("fs"), f("version.ts"), f("filing.ts"),
       f("http-status.ts"), f("local-date.ts"), f("store-guard.ts"),
       f("vendor-error.ts"), f("model-match.ts"), f("context-window.ts"), f("reply-timeout.ts"), f("http-io.ts"), f("token-estimate.ts"),
-      f("zhipu-quota.ts"), f("stable-tools.ts"),
+      f("zhipu-quota.ts"), f("stable-tools.ts"), f("pool-purpose.ts"),
     ],
   },
   {
@@ -28,6 +28,7 @@ const LAYERS = [
       f("auth.ts"), f("home-init.ts"), f("home-lease.ts"),
       f("pool-guard.ts"), f("pool-marks.ts"), f("pool-health.ts"),
       f("bot-turn.ts"), f("worktree-cwd-scope.ts"), f("bot-fields.ts"), f("turn-review.ts"), f("turn-review-model.ts"), f("thread-flags.ts"), f("room-migration.ts"), f("session-cache.ts"), f("room-files.ts"), f("room-cache.ts"),
+      f("bot-cli-accounts.ts"), f("pool-purpose-migration.ts"), f("provider-instance-record.ts"),
     ],
   },
   {

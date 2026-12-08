@@ -238,10 +238,16 @@ describe("Bot compute host, preset order, and memory UI", () => {
     );
 
     const profileSelect = await screen.findByLabelText("检查器 CLI 配置模式");
+    // 统一号池：老绑定上的 inherit 原样显示，但本机默认登录已归 Code，这一项不可再选，并说明原因。
     expect((profileSelect as HTMLSelectElement).value).toBe("inherit");
+    const inheritOption = (profileSelect as HTMLSelectElement).querySelector("option[value='inherit']") as HTMLOptionElement;
+    expect(inheritOption.disabled).toBe(true);
+    expect(inheritOption.title).toMatch(/归 Code/);
     fireEvent.change(profileSelect, { target: { value: "isolated" } });
     fireEvent.click(screen.getByRole("button", { name: "登录 CLI 账号" }));
     await waitFor(() => expect(screen.getByText(/请在终端完成 Codex 登录/)).toBeInTheDocument());
+    const loginCall = fetchMock.mock.calls.find(([u, i]) => u === "/api/bots/bot-cli/compute/login-cli" && i?.method === "POST");
+    expect(JSON.parse(String(loginCall?.[1]?.body))).toEqual({ agent: "codex", cliProfileMode: "isolated", launch: true });
   });
 
   it("renders BotPoolModal capability badges + 新建 Agent 角色 trigger, and mounts interactive approvals & + role card in BotStage", async () => {

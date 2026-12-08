@@ -1,6 +1,6 @@
 import { reviewerSettingsRoute, turnReviewRoute } from "./turn-review-route.ts";
 import { projectDeleteRoute } from "./project-delete.ts";
-import { allowBotRoute, botPoolBindingError, botPoolOptions, checkBotPatch, moveBotKeyToPool, usageRowNames } from "./bot-pool-routes.ts";
+import { allowBotRoute, botCliLoginRoute, botPoolOptions, checkBotBinding, checkBotPatch, moveBotKeyToPool, usageRowNames } from "./bot-pool-routes.ts";
 import { detectAgents, startLogin } from "./runtimes/external.ts";
 import { SIWC } from "./providers/chatgpt.ts";
 import { resolveProfileDir, validateExternalRuntime } from "./runtimes/catalog.ts";
@@ -32,22 +32,14 @@ import { securityStatus, hardenSecrets } from "./security/status.ts";
 import { redactText } from "./security/redact.ts";
 import { lockedCredentialStores, resetCraneLockedCredentials } from "./security/credential-reset.ts";
 import { testPoolPluginAccount } from "./pool-plugin-test.ts";
+import { creationPurpose, requirePurpose } from "./pool-purpose.ts";
 import { ChannelManager } from "./channels/manager.ts";
 import { VideoStudio } from "./video.ts";
 import { linkSharedCliConfig } from "./profiles.ts";
 import { PluginCircuitBreakerError, type PluginKind } from "./plugins/registry.ts";
 import { issueToThreadSpec } from "./forge.ts";
 import { PLATFORM_BOT_PRESETS, type BotEffectiveNetwork, type BotRecord } from "./bots.ts";
-import {
-  BOT_SUBSCRIPTION_AGENTS,
-  getBotComputeCapabilities,
-  probeComputeHost,
-  startBotSubscriptionLogin,
-  validateBotComputeHost,
-  validateBotRuntimeBinding,
-  type BotCliProfileMode,
-  type BotSubscriptionAgent,
-} from "./bot-compute.ts";
+import { getBotComputeCapabilities, probeComputeHost, validateBotComputeHost } from "./bot-compute.ts";
 import { assertCleanMemoryNote } from "./memory.ts";
 import { applyBotArkDiscovery, discoverBotArkData } from "./botark-migrator.ts";
 import { linkedBotAccounts, type BotAccount } from "./bot-accounts.ts";
@@ -786,7 +778,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const providers = crane.vault.list();
           for (const a of crane.agents.values()) {
             const bindings: string[] = (a.role as any).poolBindings ?? [];
-            for (const p of providers) if (bindings.includes(p.id) || (!p.owner && bindings.includes("*")))
+            for (const p of providers) if (bindings.includes(p.id) || (!p.owner && p.purpose !== "bot" && bindings.includes("*")))
               (users[p.id] ??= []).push(a.role.id);
             for (const s of a.pool.status() as any[]) {
               const slot = s.poolKey ?? s.poolAccount;
@@ -808,13 +800,13 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         if (m === "GET" && pid === "found-groups" && !parts[2]) return json(res, 200, { groups: crane.vault.foundModelGroups() });
         if (m === "POST" && pid === "import-uri" && !parts[2]) {
           const b = await readBody(req);
-          const p = crane.changePool((vault) => vault.importFromUri(b?.uri, typeof b?.owner === "string" ? b.owner : undefined));
+          const p = crane.changePool((vault) => vault.importFromUri(b?.uri, typeof b?.owner === "string" ? b.owner : undefined, creationPurpose(b)));
           crane.audit.append("pool_provider_imported_uri", { providerId: p.id, preset: p.preset, by: device.id });
           return json(res, 200, crane.vault.view(p));
         }
         if (m === "POST" && !pid) {
           const b = await readBody(req);
-          const p = crane.changePool((vault) => vault.add(b));
+          const p = crane.changePool((vault) => vault.add(b && typeof b === "object" && !Array.isArray(b) ? { ...b, purpose: creationPurpose(b) } : b)); // 统一号池: the side is picked at creation, then locked
           return json(res, 200, crane.vault.view(p));
         }
         if (m === "POST" && pid === "arrange") { const { id, to } = await readBody(req); crane.changePool((vault) => vault.move(id, to)); return json(res, 200, { ok: true }); }
@@ -867,7 +859,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
             }
             const probeModel = p.defaultModel || p.models?.[0];
             const k = resProbe.keyId ? p.keys.find((x) => x.id === resProbe.keyId) : p.keys.find((x) => x.enabled) ?? p.keys[0];
-            const secretKey = k ? crane.vault.secret(k.id) : undefined, px = p.proxiesRedacted?.length ? crane.vault.expand({ id: "probe", use: p.id, model: probeModel ?? "probe", ...(k ? { credentials: [k.id] } : {}) }, p.owner ?? k?.only)[0]?.proxyUrl ?? null : undefined; // same 1:1 proxy as a real turn, or no fallback
+            const secretKey = k ? crane.vault.secret(k.id) : undefined, px = p.proxiesRedacted?.length ? crane.vault.expand({ id: "probe", use: p.id, model: probeModel ?? "probe", ...(k ? { credentials: [k.id] } : {}) }, p.owner ?? k?.only, "probe")[0]?.proxyUrl ?? null : undefined; // same 1:1 proxy as a real turn, or no fallback
             if (!probeModel || (!secretKey && !p.keyOptional) || px === null) return resProbe;
             const t1 = Date.now();
             try {
@@ -1110,7 +1102,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         const iid = parts[1];
         if (!iid && m === "GET") {
           const agent = url.searchParams.get("agent") ?? undefined;
-          return json(res, 200, { instances: crane.providerInstances.list(agent ? { agent } : undefined), subagentRouting: crane.providerInstances.getSubagentRouting() });
+          const invalidPurpose = crane.providerInstances.invalidPurposeRecords(); // kept in the file, used by neither side: the UI says so
+          return json(res, 200, { instances: crane.providerInstances.list(agent ? { agent } : undefined), subagentRouting: crane.providerInstances.getSubagentRouting(), ...(invalidPurpose.length ? { invalidPurpose } : {}) });
         }
         if (iid === "import-t3" && !parts[2] && m === "POST") {
           const b = await readBody(req);
@@ -1120,7 +1113,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (!iid && m === "POST") {
           const b = await readBody(req);
-          const created = crane.providerInstances.create(b ?? {});
+          const created = crane.providerInstances.create({ ...(b ?? {}), purpose: requirePurpose(b?.purpose) }); // 统一号池: Code or Bot, picked once
           broadcastEvent("provider_instances_updated", { instanceId: created.id });
           return json(res, 201, created);
         }
@@ -2364,10 +2357,10 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const body = await readBody(req) ?? {};
           const rawApiKey = typeof body.botApiKey === "string" ? body.botApiKey.trim() : "";
           const { botApiKey: _omitApiKey, migratedFrom: _source, externalId: _external, externalAccountId: _account, botArkNotes: _notes, ...createInput } = body;
-          const created = crane.bots.create({
-            ...createInput,
-            ...(rawApiKey ? { hasBotApiKey: true } : {}),
-          });
+          const created = crane.bots.create({ ...createInput, ...(rawApiKey ? { hasBotApiKey: true } : {}) });
+          const bindingPatch: Record<string, unknown> = { runtimeBinding: created.runtimeBinding }, refusal = created.runtimeBinding ? checkBotPatch(crane, created, bindingPatch) : undefined; // 统一号池 S4: same checks as PATCH
+          if (refusal) { crane.bots.remove(created.id); return json(res, 400, { error: refusal }); }
+          if (created.runtimeBinding) Object.assign(created, crane.bots.update(created.id, { runtimeBinding: bindingPatch.runtimeBinding as any }));
           if (rawApiKey) crane.botRuntimeCredentials.setApiKey(created.id, rawApiKey);
           broadcastEvent("bots_updated", { botId: created.id });
           return json(res, 201, created);
@@ -2418,7 +2411,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (bid && !parts[2] && m === "PATCH") {
           const { externalId: _external, externalAccountId: _account, botArkNotes: _notes, webPermissions: _grants, ...patch } = await readBody(req) ?? {};
-          const refusal = checkBotPatch(crane.vault, bid, patch); // LV-R02: same pool checks as PATCH …/compute
+          const refusal = checkBotPatch(crane, crane.bots.get(bid) ?? { id: bid }, patch); // LV-R02: same checks as PATCH …/compute
           if (refusal) return json(res, 400, { error: refusal });
           const updated = crane.bots.update(bid, "name" in patch ? { ...patch, name: crane.bots.checkName(bid, patch.name) } : patch);
           broadcastEvent("bots_updated", { botId: bid });
@@ -2439,22 +2432,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           return json(res, 200, result);
         }
         if (bid && parts[2] === "compute" && parts[3] === "login-cli" && !parts[4] && m === "POST") {
-          const bot = crane.bots.get(bid);
-          if (!bot) return json(res, 404, { error: "no such bot" });
-          const body = await readBody(req).catch(() => ({})) ?? {};
-          const agent = typeof body.agent === "string" && body.agent.trim()
-            ? body.agent.trim()
-            : bot.runtimeBinding?.subscriptionAgent;
-          if (!agent || !(BOT_SUBSCRIPTION_AGENTS as readonly string[]).includes(agent)) {
-            return json(res, 400, { error: `agent must be one of ${BOT_SUBSCRIPTION_AGENTS.join(", ")}` });
-          }
-          const profileMode: BotCliProfileMode =
-            body.cliProfileMode === "isolated" || body.cliProfileMode === "inherit"
-              ? body.cliProfileMode
-              : (bot.runtimeBinding?.cliProfileMode ?? "inherit");
-          const result = startBotSubscriptionLogin(crane.home, bid, agent as BotSubscriptionAgent, profileMode, typeof body.launch === "boolean" ? body.launch : undefined);
-          crane.audit.append("bot_cli_login_started", { botId: bid, agent, cliProfileMode: profileMode, by: device.id });
-          return json(res, 200, { ok: true, ...result });
+          const r = botCliLoginRoute(crane, bid, await readBody(req).catch(() => ({})) ?? {}, device.id); // always the Bot's own isolated login (统一号池 S4)
+          return json(res, r.status, r.body);
         }
         // iter-1203 P0-3: the channels opened to this Bot, for its 号池 picker (ids, labels, models; never a key), plus the closed ones to open.
         if (bid && parts[2] === "pool-options" && !parts[3] && m === "GET") {
@@ -2472,9 +2451,9 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           if (!bot) return json(res, 404, { error: "no such bot" });
           const body = await readBody(req) ?? {};
           const computeHost = body.computeHost !== undefined ? validateBotComputeHost(body.computeHost) : undefined;
-          const runtimeBinding = body.runtimeBinding !== undefined ? validateBotRuntimeBinding(body.runtimeBinding) : undefined;
-          const poolRefusal = runtimeBinding ? botPoolBindingError(crane.vault, bid, runtimeBinding) : undefined; // iter-1203 P0-3
-          if (poolRefusal) return json(res, 400, { error: poolRefusal });
+          const checked = body.runtimeBinding !== undefined ? checkBotBinding(crane, bot, body.runtimeBinding) : undefined; // iter-1203 P0-3, 统一号池 S4
+          if (checked && "error" in checked) return json(res, 400, { error: checked.error });
+          const runtimeBinding = checked?.binding;
           if (body.botApiKey === null || body.botApiKey === "") {
             crane.botRuntimeCredentials.clearApiKey(bid);
           } else if (typeof body.botApiKey === "string" && body.botApiKey.trim()) {

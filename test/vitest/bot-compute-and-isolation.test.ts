@@ -380,7 +380,17 @@ describe("Bot compute, preset order, and zero-pool isolation", () => {
     const decision = await approvalPromise;
     expect(decision.allow).toBe(true);
 
-    // POST /api/bots/:id/compute/login-cli respects inherit vs isolated cliProfileMode
+    // POST /api/bots/:id/compute/login-cli — 统一号池：本机默认登录（inherit）归 Code，Bot 只能登录到自己的隔离目录。
+    const inheritRes = await fetch(`${app.baseUrl}/api/bots/${encodeURIComponent(gwBot.id)}/compute/login-cli`, {
+      method: "POST",
+      headers: app.headers,
+      body: JSON.stringify({ agent: "codex", cliProfileMode: "inherit", launch: false }),
+    });
+    expect(inheritRes.status).toBe(400);
+    const inheritJson = await inheritRes.json() as any;
+    expect(inheritJson.code).toBe("bot_cli_inherit_retired");
+    expect(inheritJson.error).toMatch(/归 Code/);
+    expect(crane.providerInstances.list().filter((i) => i.purpose === "bot")).toHaveLength(0); // refused before anything is created
     const loginRes = await fetch(`${app.baseUrl}/api/bots/${encodeURIComponent(gwBot.id)}/compute/login-cli`, {
       method: "POST",
       headers: app.headers,
@@ -391,6 +401,20 @@ describe("Bot compute, preset order, and zero-pool isolation", () => {
     expect(loginJson.cliProfileMode).toBe("isolated");
     expect(loginJson.launched).toBe(false);
     expect(String(loginJson.profileDir).replace(/\\/g, "/")).toContain(`/bot-profiles/${gwBot.id}/codex`);
+    // the isolated directory is this Bot's Bot-only CLI account (never a Code account)
+    const botInst = crane.providerInstances.get(loginJson.instanceId)!;
+    expect(botInst.purpose).toBe("bot");
+    expect(botInst.agent).toBe("codex");
+    expect(String(botInst.profileDir).replace(/\\/g, "/")).toBe(String(loginJson.profileDir).replace(/\\/g, "/"));
+    // no cliProfileMode: isolated, the same account again
+    const loginAgain = await fetch(`${app.baseUrl}/api/bots/${encodeURIComponent(gwBot.id)}/compute/login-cli`, {
+      method: "POST",
+      headers: app.headers,
+      body: JSON.stringify({ agent: "codex", launch: false }),
+    });
+    expect(loginAgain.status).toBe(200);
+    const againJson = await loginAgain.json() as any;
+    expect([againJson.cliProfileMode, againJson.instanceId]).toEqual(["isolated", loginJson.instanceId]);
 
     // GET /api/gateway/snippet?agent=opencode
     const snipRes = await fetch(`${app.baseUrl}/api/gateway/snippet?agent=opencode`, { headers: app.headers });

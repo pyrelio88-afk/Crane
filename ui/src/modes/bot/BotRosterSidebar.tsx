@@ -151,7 +151,7 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
   const [runtimeMode, setRuntimeMode] = useState<BotRuntimeMode>("chat");
   const [credentialSource, setCredentialSource] = useState<BotCredentialSource>("none");
   const [subscriptionAgent, setSubscriptionAgent] = useState<BotSubscriptionAgent>("claude-code");
-  const [cliProfileMode, setCliProfileMode] = useState<BotCliProfileMode>("inherit");
+  const [cliProfileMode, setCliProfileMode] = useState<BotCliProfileMode>("isolated");
   const [botApiProvider, setBotApiProvider] = useState("openai");
   const [botApiModel, setBotApiModel] = useState("");
   const [botApiBaseUrl, setBotApiBaseUrl] = useState("");
@@ -987,14 +987,14 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                         <span className="crane-form-field-label">CLI 配置模式</span>
                         <div className="crane-option-row crane-option-row-2" role="radiogroup" aria-label="CLI 配置模式">
                           {([
-                            ["inherit", "复用本机已登录 CLI"],
+                            ["inherit", "复用本机已登录 CLI（已归 Code）"],
                             ["isolated", "Bot 独立隔离登录"],
                           ] as const).map(([modeVal, modeLabel]) => (
                             <button
                               key={modeVal}
                               type="button"
                               role="radio"
-                              aria-checked={cliProfileMode === modeVal}
+                              aria-checked={cliProfileMode === modeVal} disabled={modeVal === "inherit"} title={modeVal === "inherit" ? "本机默认的 CLI 登录现在归 Code 使用，Bot 只能用「Bot 独立隔离登录」" : undefined}
                               onClick={() => setCliProfileMode(modeVal)}
                               className="crane-option"
                             >

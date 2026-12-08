@@ -9,6 +9,7 @@ import { LOCKED_CREDENTIALS, SecretStoreError, readSecrets, writeSecrets } from 
 import { registerPoolSecrets } from "./security/redact.ts";
 import { probeErrorText } from "./vendor-error.ts";
 import { CONTEXT_WINDOW_RULE, isContextWindow } from "./context-window.ts";
+import { assertNoPurposeInPatch, crossPurposeError, optionalPurpose, purposeFieldsValid, purposeLockedError, purposeOf, purposeStamp, type PoolConsumer, type PoolPurpose, type PurposeNote } from "./pool-purpose.ts";
 import { getPreset, PRESETS } from "./providers/presets.ts";
 import {
   AFFINITY_MODES, effectiveRateAt, parseBatchCredentials, parseProviderImportUri,
@@ -105,11 +106,10 @@ export interface VaultProvider {
   proxyBindings?: Record<string, string>;
   tags?: string[];
   keyChecks?: Record<string, { at: number; ok: boolean; ms?: number; error?: string }>;
-  /**
-   * iter-1203 P0-3: Bots this channel is opened to, one by one. Unset/empty = no Bot can use it (Bots stay isolated from
-   * the Code pool by default; a Bot's "号池" source only lists and runs channels that name it here).
-   */
+  /** iter-1203 P0-3: Bots this channel is opened to, one by one (a channel whose purpose is "bot" only). Unset/empty = no Bot can use it. */
   botAllow?: string[];
+  /** 统一号池：Code 或 Bot 专用（pool-purpose.ts），创建或迁移时写一次后锁定；未设置 = Code（启动迁移会补上）。 */
+  purpose?: PoolPurpose; purposeSince?: number; purposeNote?: Exclude<PurposeNote, "migrated-bot-profile">;
 }
 
 interface VaultFile { version: 1; providers: VaultProvider[] }
@@ -317,7 +317,7 @@ export class ProviderVault {
           || (p.proxyBindings !== undefined && (!p.proxyBindings || typeof p.proxyBindings !== "object" || Array.isArray(p.proxyBindings)))
           || (p.tags !== undefined && (!Array.isArray(p.tags) || p.tags.length > 16 || p.tags.some((x: any) => typeof x !== "string")))
           || (p.affinity !== undefined && !AFFINITY_MODES.includes(p.affinity))
-          || (p.botAllow !== undefined && (!Array.isArray(p.botAllow) || p.botAllow.length > 256 || p.botAllow.some((x: any) => typeof x !== "string" || !BOT_ALLOW_RE.test(x))))) throw new Error();
+          || (p.botAllow !== undefined && (!Array.isArray(p.botAllow) || p.botAllow.length > 256 || p.botAllow.some((x: any) => typeof x !== "string" || !BOT_ALLOW_RE.test(x)))) || !purposeFieldsValid(p) || p.purposeNote === "migrated-bot-profile") throw new Error();
         baseAddress(p.baseUrl);
         ids.add(p.id);
         if (p.accounts !== undefined && (!Array.isArray(p.accounts) || p.accounts.some((a: any) =>
@@ -466,10 +466,10 @@ export class ProviderVault {
     id?: string; owner?: string; preset?: string; name?: string; baseUrl?: string; protocol?: "openai" | "anthropic" | "openai-responses";
     key?: string; keyName?: string; mode?: PickMode; defaultModel?: string; models?: string[]; keyOptional?: boolean;
     useFirst?: boolean; noStandIn?: boolean; maxImages?: number; autoDisableAfter?: number; contextWindow?: number;
-    modelMap?: Record<string, string>; rateWindows?: RateWindow[]; proxies?: string[]; tags?: string[];
+    modelMap?: Record<string, string>; rateWindows?: RateWindow[]; proxies?: string[]; tags?: string[]; purpose?: PoolPurpose;
   }): VaultProvider {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw badInput("provider must be an object");
-    const allowed = ["id", "owner", "preset", "name", "baseUrl", "protocol", "key", "keyName", "mode", "defaultModel", "models", "keyOptional", "useFirst", "noStandIn", "maxImages", "autoDisableAfter", "modelMap", "rateWindows", "proxies", "tags", "contextWindow"];
+    const allowed = ["id", "owner", "preset", "name", "baseUrl", "protocol", "key", "keyName", "mode", "defaultModel", "models", "keyOptional", "useFirst", "noStandIn", "maxImages", "autoDisableAfter", "modelMap", "rateWindows", "proxies", "tags", "contextWindow", "purpose"];
     if (Object.keys(input).some((k) => !allowed.includes(k))) throw badInput("unsupported provider field");
     for (const field of ["id", "owner", "preset", "name", "baseUrl", "defaultModel", "key", "keyName"] as const)
       if (input[field] !== undefined && typeof input[field] !== "string") throw badInput(`${field} must be a string`);
@@ -485,7 +485,7 @@ export class ProviderVault {
     if (input.autoDisableAfter !== undefined && !(Number.isInteger(input.autoDisableAfter) && input.autoDisableAfter >= 2 && input.autoDisableAfter <= 20)) throw badInput("autoDisableAfter must be an integer in [2, 20]");
     const mapErr = validateModelMap(input.modelMap); if (mapErr.length) throw badInput(mapErr[0]);
     const rwErr = validateRateWindows(input.rateWindows); if (rwErr.length) throw badInput(rwErr[0]);
-    const pxErr = validateProxyList(input.proxies); if (pxErr.length) throw badInput(pxErr[0]);
+    const pxErr = validateProxyList(input.proxies); if (pxErr.length) throw badInput(pxErr[0]); const purpose = optionalPurpose(input.purpose); if (input.owner && purpose === "bot") throw badInput("角色专属渠道只能是 Code 用途");
     const initialKey = input.key ? makeKey(input.key, input.keyName, 0) : undefined;
     const pr = input.preset ? getPreset(input.preset) : undefined;
     if (input.preset && !pr) throw Object.assign(new Error(`unknown preset ${input.preset}`), { status: 400 });
@@ -500,7 +500,7 @@ export class ProviderVault {
       id, name: (input.name ?? pr?.label ?? new URL(baseUrl).hostname).slice(0, 60), preset: pr?.id, protocol, baseUrl,
       region: pr?.region, enabled: true, mode: input.mode ?? "rotate", keys: [],
       models: Array.isArray(input.models) ? input.models.filter((m) => typeof m === "string").slice(0, 500) : [],
-      defaultModel: input.defaultModel?.trim() || undefined, keyOptional: input.keyOptional ?? pr?.keyOptional, apiKeyAuth: pr?.apiKeyAuth, headers: pr?.headers, added: Date.now(),
+      defaultModel: input.defaultModel?.trim() || undefined, keyOptional: input.keyOptional ?? pr?.keyOptional, apiKeyAuth: pr?.apiKeyAuth, headers: pr?.headers, added: Date.now(), ...purposeStamp(purpose),
       ...(typeof input.owner === "string" && input.owner ? { owner: input.owner } : {}),
       ...(input.useFirst ? { useFirst: true } : {}),
       ...(input.noStandIn ? { noStandIn: true } : {}),
@@ -533,7 +533,7 @@ export class ProviderVault {
     const p = d.providers.find((x) => x.id === id);
     if (!p) throw Object.assign(new Error("no such provider"), { status: 404 });
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw badInput("provider patch must be an object");
-    const allowed = ["name", "baseUrl", "enabled", "mode", "defaultModel", "models", "autoCooldown", "affinity", "useFirst", "noStandIn", "maxImages", "autoDisableAfter", "modelMap", "rateWindows", "proxies", "tags", "vision", "contextWindow"];
+    assertNoPurposeInPatch(patch); const allowed = ["name", "baseUrl", "enabled", "mode", "defaultModel", "models", "autoCooldown", "affinity", "useFirst", "noStandIn", "maxImages", "autoDisableAfter", "modelMap", "rateWindows", "proxies", "tags", "vision", "contextWindow"];
     if (Object.keys(patch).some((k) => !allowed.includes(k))) throw badInput("unsupported provider field");
     if (patch.affinity !== undefined && patch.affinity !== null && !AFFINITY_MODES.includes(patch.affinity)) throw badInput("unsupported affinity");
     if (patch.autoCooldown !== undefined && typeof patch.autoCooldown !== "boolean") throw badInput("autoCooldown must be a boolean");
@@ -716,16 +716,16 @@ export class ProviderVault {
     const d = this.read();
     const p = d.providers.find((x) => x.id === id);
     if (!p) throw Object.assign(new Error("no such provider"), { status: 404 });
-    const out = change(p);
+    const was = p.purpose, out = change(p); if (was !== undefined && p.purpose !== was) throw purposeLockedError(); // purpose: written once (migration fills an unset one)
     this.write(d);
     return out;
   }
 
   /** One-click import from `crane://import-provider?...`. */
-  importFromUri(uri: string, owner?: string): VaultProvider {
+  importFromUri(uri: string, owner?: string, purpose?: PoolPurpose): VaultProvider {
     const parsed = parseProviderImportUri(uri);
     return this.add({
-      ...(owner ? { owner } : {}),
+      ...(owner ? { owner } : {}), ...(purpose ? { purpose } : {}),
       ...(parsed.preset ? { preset: parsed.preset } : {}),
       ...(parsed.name ? { name: parsed.name } : {}),
       ...(parsed.baseUrl ? { baseUrl: parsed.baseUrl } : {}),
@@ -747,7 +747,7 @@ export class ProviderVault {
   foundModelGroups(): Record<string, { name: string; members: string[]; providers: string[] }> {
     const byModel = new Map<string, Set<string>>();
     for (const p of this.list()) {
-      if (p.owner || !p.enabled || this.isRetiredGateway(p)) continue;
+      if (p.owner || !p.enabled || this.isRetiredGateway(p) || purposeOf(p) === "bot") continue;
       const list = new Set<string>([...(p.models ?? []), ...(p.defaultModel ? [p.defaultModel] : []), ...Object.keys(p.modelMap ?? {}).filter((k) => !k.includes("*"))]);
       for (const m of list) {
         const clean = m.trim();
@@ -817,11 +817,11 @@ export class ProviderVault {
    */
   linkChatGPT(profile: { id: string; label: string }, models: string[] = [], apiBase = "https://api.openai.com/v1"): VaultProvider {
     const d = this.read();
-    let p = d.providers.find((x) => x.preset === "chatgpt" && !x.owner);
+    let p = d.providers.find((x) => x.preset === "chatgpt" && !x.owner && purposeOf(x) === "code");
     if (!p) {
       let id = "chatgpt", n = 2;
       while (d.providers.some((x) => x.id === id)) id = `chatgpt-${n++}`;
-      p = { id, name: "ChatGPT", preset: "chatgpt", protocol: "openai-responses", baseUrl: baseAddress(apiBase), enabled: true, mode: "order", keys: [], models: [], added: Date.now() };
+      p = { id, name: "ChatGPT", preset: "chatgpt", protocol: "openai-responses", baseUrl: baseAddress(apiBase), enabled: true, mode: "order", keys: [], models: [], added: Date.now(), ...purposeStamp("code") };
       d.providers.push(p);
     }
     const accounts = (p.accounts ??= []);
@@ -852,7 +852,7 @@ export class ProviderVault {
   }): VaultProvider {
     const d = this.read();
     const cleanId = slug(input.id);
-    let p = d.providers.find((x) => x.id === cleanId && (x.owner ?? undefined) === input.owner);
+    let p = d.providers.find((x) => x.id === cleanId && (x.owner ?? undefined) === input.owner && purposeOf(x) === "code");
     if (!p) {
       let id = cleanId, n = 2;
       while (d.providers.some((x) => x.id === id)) id = `${cleanId}-${n++}`;
@@ -868,7 +868,7 @@ export class ProviderVault {
         accounts: [],
         models: [],
         ...(input.owner ? { owner: input.owner } : {}),
-        added: Date.now(),
+        added: Date.now(), ...purposeStamp("code"),
       };
       d.providers.push(p);
     }
@@ -936,7 +936,7 @@ export class ProviderVault {
       headers["anthropic-version"] = "2023-06-01";
     } else if (key && p.apiKeyAuth === "api-key") headers["api-key"] = key;
     else if (key) headers.authorization = `Bearer ${key}`;
-    const t0 = Date.now(), slot = p.proxiesRedacted?.length ? this.expand({ id: "probe", use: p.id, model: "probe", ...(k ? { credentials: [k.id] } : {}) }, p.owner ?? k?.only)[0] : undefined;
+    const t0 = Date.now(), slot = p.proxiesRedacted?.length ? this.expand({ id: "probe", use: p.id, model: "probe", ...(k ? { credentials: [k.id] } : {}) }, p.owner ?? k?.only, "probe")[0] : undefined;
     const probeFetch: typeof fetch = !p.proxiesRedacted?.length ? fetchImpl : async (u, i) => slot?.proxyUrl && proxied // proxied: net/proxied-fetch.ts, injected (L1 may not import net)
       ? proxied(String(u), { method: "GET", headers: i?.headers as Record<string, string>, ...(i?.signal ? { signal: i.signal } : {}) }, slot.proxyUrl) : Promise.reject(new ModelProbeError("专属代理不可用（未取得该渠道的代理通道），已拒绝直连"));
     let out: { ok: boolean; ms: number; models: string[]; error?: string };
@@ -957,18 +957,18 @@ export class ProviderVault {
    *  use: "<id>"     → one provider (shared, or this role's own)
    * Each enabled key becomes one account in the role's pool.
    */
-  expand(a: any, roleId?: string): any[] {
+  expand(a: any, roleId?: string, consumer: PoolConsumer = "code"): any[] {
     // iter-1203 P0-1: "prov#cred" pins one credential, the same as { use: "prov", credentials: ["cred"] }.
     if (typeof a.use === "string" && a.use.includes("#")) a = { ...a, ...splitPinnedUse(a) };
     if (a.use === "*") {
       const prio = a.priority ?? 0;
-      const shared = this.list().filter((p) => !p.owner && p.enabled && !p.noStandIn);
+      const shared = this.list().filter((p) => !p.owner && p.enabled && !p.noStandIn && purposeOf(p) === "code"); // "*" is Code's pool; a Bot never widens to it
       const ordered = [...shared.filter((p) => p.useFirst), ...shared.filter((p) => !p.useFirst)];
-      return ordered.flatMap((p, i) => this.expand({ ...a, id: `${a.id}.${p.id}`, use: p.id, priority: prio + i }, roleId));
+      return ordered.flatMap((p, i) => this.expand({ ...a, id: `${a.id}.${p.id}`, use: p.id, priority: prio + i }, roleId, consumer));
     }
     const p = this.get(a.use);
     if (p?.owner && roleId && p.owner !== roleId) throw new Error(`account ${a.id}: provider "${a.use}" belongs to another role`);
-    if (!p) throw new Error(`account ${a.id}: provider "${a.use}" is not in the key pool`);
+    if (!p) throw new Error(`account ${a.id}: provider "${a.use}" is not in the key pool`); if (consumer !== "probe" && purposeOf(p) !== consumer) throw crossPurposeError("channel", p.name, purposeOf(p)); // 统一号池：两边绝不串用
     if (!p.enabled || this.isRetiredGateway(p)) return [];
     const { use, credentials, ...rest } = a;
     // Pinned credentials: only these keys/accounts. An id that is gone stays in the list and matches nothing —

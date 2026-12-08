@@ -63,9 +63,9 @@ export function runOnce(cmd: string, args: string[], env: Record<string, string>
 
 /** The environment an external agent runs with: allowlist + profile home, every known secret removed by value. */
 export function agentEnv(role: RoleConfig, def: AgentDef, cfg: ExternalRuntimeConfig, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const set = profileEnv(def, cfg.profileDir);
+  if (cfg.consumer && (cfg.consumer !== (cfg.purpose ?? "code") || (cfg.consumer === "bot" && !cfg.profileDir))) throw Object.assign(new Error("CLI 账号的用途与调用方不一致（Code / Bot 专用），已拒绝启动"), { status: 403, code: "purpose_mismatch" }); // 统一号池: last gate; a Bot never runs on the default login
   if (cfg.profileDir) try { mkdirSync(cfg.profileDir, { recursive: true }); } catch { /* the CLI reports it */ }
-  return scrubbedEnv(source, { passthrough: role.envPassthrough, set, forbidValues: knownSecretValues() });
+  return scrubbedEnv(source, { passthrough: role.envPassthrough, set: profileEnv(def, cfg.profileDir), forbidValues: knownSecretValues() });
 }
 
 /** Newline-delimited JSON over a child's stdout. Malformed lines are counted, never fatal on their own. */

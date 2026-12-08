@@ -24,6 +24,8 @@ import { scrubbedEnv } from "./security/env.ts";
 import { knownSecretValues, redactText } from "./security/redact.ts";
 import type { SubagentRoutingConfig } from "./types.ts";
 import { CRANE_VERSION } from "./version.ts";
+import { assertNoPurposeInPatch, optionalPurpose, purposeFieldsValid, purposeLockedError, purposeStamp, type PoolPurpose, type PurposeNote } from "./pool-purpose.ts";
+import { ID_RE, normalizeModels, normalizeTags, readInstanceRecord } from "./provider-instance-record.ts";
 
 export type AuthStatus = "unknown" | "signed_in" | "signed_out" | "auth_required" | "not_installed";
 
@@ -51,6 +53,8 @@ export interface ProviderInstance {
   lastUsedAt?: number;
   lastError?: string;
   importedFrom?: { source: "t3" | "manual"; sourceId?: string; importedAt: number };
+  /** 统一号池：Code 或 Bot 专用，创建或迁移时写一次后锁定（pool-purpose.ts）；未设置 = Code。 */
+  purpose?: PoolPurpose; purposeSince?: number; purposeNote?: PurposeNote;
   createdAt: number;
   updatedAt: number;
 }
@@ -75,6 +79,7 @@ export interface CreateProviderInstanceInput {
   plan?: string;
   quotaWindows?: QuotaWindow[];
   importedFrom?: { source: "t3" | "manual"; sourceId?: string; importedAt: number };
+  purpose?: PoolPurpose; purposeNote?: PurposeNote;
 }
 
 export interface UpdateProviderInstanceInput {
@@ -133,10 +138,10 @@ export interface ImportT3Result {
 interface StoreFile {
   version: 1;
   subagentRouting?: SubagentRoutingConfig;
-  instances: Omit<ProviderInstance, "activeLeases">[];
+  /** Loaded records, then any held back (unknown purpose) exactly as they were read. */
+  instances: Array<Omit<ProviderInstance, "activeLeases"> | Record<string, unknown>>;
 }
 
-const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const WIN_UNSAFE = /["%^&|<>!\r\n]/;
 const ARG_RE = /^[^\0\r\n]{0,4096}$/;
 const UNSAFE_PROFILE_RE = /[\0\r\n"'`$%]/;
@@ -151,28 +156,6 @@ function badInput(message: string, status = 400): never {
 function slugId(raw: string): string {
   const s = raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
   return s || `inst-${Date.now().toString(36)}`;
-}
-
-function normalizeTags(tags: unknown): string[] {
-  if (!Array.isArray(tags)) return [];
-  const out: string[] = [];
-  for (const t of tags) {
-    if (typeof t !== "string") continue;
-    const s = t.trim().slice(0, 64);
-    if (s && !out.includes(s)) out.push(s);
-  }
-  return out;
-}
-
-function normalizeModels(models: unknown): string[] {
-  if (!Array.isArray(models)) return [];
-  const out: string[] = [];
-  for (const m of models) {
-    if (typeof m !== "string") continue;
-    const s = m.trim().slice(0, 128);
-    if (s && !out.includes(s)) out.push(s);
-  }
-  return out.slice(0, 200);
 }
 
 function whichBinary(cmd: string, env: Record<string, string | undefined> = process.env): string | undefined {
@@ -370,6 +353,8 @@ export class ProviderInstanceStore {
   file: string;
   private instances = new Map<string, Omit<ProviderInstance, "activeLeases">>();
   private liveLeases = new Map<string, number>();
+  /** Records whose purpose fields are not valid: never loaded into either side, but written back exactly as read. */
+  private heldBack: Array<Record<string, unknown> & { id: string }> = [];
   private subagentRouting: SubagentRoutingConfig = { mode: "role", excludeParentAccount: true };
 
   constructor(home: string, opts: { userHome?: string } = {}) {
@@ -381,6 +366,7 @@ export class ProviderInstanceStore {
 
   private load() {
     this.instances.clear();
+    this.heldBack = [];
     if (!existsSync(this.file)) return;
     try {
       const raw = JSON.parse(readFileSync(this.file, "utf8"));
@@ -389,35 +375,9 @@ export class ProviderInstanceStore {
         this.subagentRouting = { ...raw.subagentRouting };
       }
       for (const item of raw.instances) {
-        if (!item || typeof item !== "object" || typeof item.id !== "string" || !ID_RE.test(item.id)) continue;
-        if (typeof item.agent !== "string" || !item.agent.trim()) continue;
-        const clean: Omit<ProviderInstance, "activeLeases"> = {
-          id: item.id,
-          agent: item.agent.trim(),
-          displayName: typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim().slice(0, 80) : item.id,
-          enabled: item.enabled !== false,
-          concurrencyLimit: Number.isInteger(item.concurrencyLimit) && item.concurrencyLimit >= 1 ? item.concurrencyLimit : 1,
-          poolTags: normalizeTags(item.poolTags),
-          ...(typeof item.binaryPath === "string" && item.binaryPath.trim() ? { binaryPath: item.binaryPath.trim() } : {}),
-          ...(Array.isArray(item.args) ? { args: item.args.filter((a: any) => typeof a === "string") } : {}),
-          ...(typeof item.profileDir === "string" && item.profileDir.trim() ? { profileDir: item.profileDir.trim() } : {}),
-          ...(typeof item.sharedFromPrimary === "boolean" ? { sharedFromPrimary: item.sharedFromPrimary } : {}),
-          ...(item.backend === "acp" || item.backend === "stream-json" ? { backend: item.backend } : {}),
-          ...(typeof item.defaultModel === "string" && item.defaultModel.trim() ? { defaultModel: item.defaultModel.trim() } : {}),
-          discoveredModels: normalizeModels(item.discoveredModels),
-          authStatus: ["unknown", "signed_in", "signed_out", "auth_required", "not_installed"].includes(item.authStatus) ? item.authStatus : "unknown",
-          ...(typeof item.plan === "string" && item.plan.trim() ? { plan: item.plan.trim().slice(0, 60) } : {}),
-          ...(Array.isArray(item.quotaWindows) ? { quotaWindows: item.quotaWindows } : {}),
-          ...(typeof item.cooldownUntil === "number" && Number.isFinite(item.cooldownUntil) ? { cooldownUntil: item.cooldownUntil } : {}),
-          ...(typeof item.cooldownReason === "string" && item.cooldownReason ? { cooldownReason: item.cooldownReason.slice(0, 200) } : {}),
-          ...(typeof item.lastProbedAt === "number" ? { lastProbedAt: item.lastProbedAt } : {}),
-          ...(typeof item.lastUsedAt === "number" ? { lastUsedAt: item.lastUsedAt } : {}),
-          ...(typeof item.lastError === "string" && item.lastError ? { lastError: item.lastError.slice(0, 400) } : {}),
-          ...(item.importedFrom && typeof item.importedFrom === "object" ? { importedFrom: item.importedFrom } : {}),
-          createdAt: typeof item.createdAt === "number" ? item.createdAt : Date.now(),
-          updatedAt: typeof item.updatedAt === "number" ? item.updatedAt : Date.now(),
-        };
-        this.instances.set(clean.id, clean);
+        const rec = readInstanceRecord(item);
+        if (rec === "held") this.heldBack.push(item); // a wrong purpose is never guessed into one side, nor dropped on save
+        else if (rec) this.instances.set(rec.id, rec);
       }
     } catch {
       // Corrupt store is treated as empty so Crane never fails to boot.
@@ -429,7 +389,7 @@ export class ProviderInstanceStore {
     const data: StoreFile = {
       version: 1,
       ...(this.subagentRouting ? { subagentRouting: this.subagentRouting } : {}),
-      instances: [...this.instances.values()],
+      instances: [...this.instances.values(), ...this.heldBack.filter((h) => !this.instances.has(h.id))],
     };
     writeJsonAtomic(this.file, data, 0o600);
   }
@@ -456,6 +416,18 @@ export class ProviderInstanceStore {
     return out;
   }
 
+  /** Every record that owns a config dir, held-back ones included (their login stays theirs until the user decides). */
+  private dirOwners(): Array<{ id: string; profileDir?: string }> {
+    return [...this.instances.values(), ...this.heldBack.map((h) => ({ id: h.id, ...(typeof h.profileDir === "string" && h.profileDir.trim() ? { profileDir: h.profileDir.trim() } : {}) }))];
+  }
+
+  private idTaken(id: string): boolean { return this.instances.has(id) || this.heldBack.some((h) => h.id === id); }
+
+  /** CLI accounts left out because their purpose is not "code" or "bot" (kept in the file untouched; the user fixes or deletes them). */
+  invalidPurposeRecords(): Array<{ id: string; displayName: string; purpose: unknown }> {
+    return this.heldBack.map((h) => ({ id: h.id, displayName: typeof h.displayName === "string" && h.displayName ? h.displayName.slice(0, 80) : h.id, purpose: h.purpose }));
+  }
+
   get(id: string): ProviderInstance | undefined {
     const rec = this.instances.get(id);
     return rec ? this.materialize(rec) : undefined;
@@ -467,9 +439,7 @@ export class ProviderInstanceStore {
 
   setSubagentRouting(policy: SubagentRoutingConfig): SubagentRoutingConfig {
     if (!policy || typeof policy !== "object" || Array.isArray(policy)) badInput("subagentRouting must be an object");
-    if (policy.mode !== undefined && policy.mode !== "role" && policy.mode !== "idle-first") {
-      badInput('subagentRouting.mode must be "role" or "idle-first"');
-    }
+    if (policy.mode !== undefined && policy.mode !== "role" && policy.mode !== "idle-first") badInput('subagentRouting.mode must be "role" or "idle-first"');
     this.subagentRouting = {
       ...policy,
       ...(policy.poolTags ? { poolTags: normalizeTags(policy.poolTags) } : {}),
@@ -483,18 +453,17 @@ export class ProviderInstanceStore {
     if (typeof input.agent !== "string" || !input.agent.trim()) badInput("agent is required");
     const canonical = normalizeCliKind(input.agent) ?? input.agent.trim();
     const def = agentDef(canonical);
-    if (!def) {
-      badInput(`unsupported provider instance agent "${input.agent}"`);
-    }
+    if (!def) badInput(`unsupported provider instance agent "${input.agent}"`);
+    const purpose = optionalPurpose(input.purpose);
 
     let id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : "";
     if (id) {
       if (!ID_RE.test(id)) badInput("instance id must be 1-64 alphanumeric/-/_ characters");
-      if (this.instances.has(id)) badInput(`provider instance "${id}" already exists`, 409);
+      if (this.idTaken(id)) badInput(`provider instance "${id}" already exists`, 409);
     } else {
       const base = slugId(canonical);
       id = base;
-      for (let i = 2; this.instances.has(id); i++) id = `${base}-${i}`;
+      for (let i = 2; this.idTaken(id); i++) id = `${base}-${i}`;
     }
 
     const concurrencyLimit = input.concurrencyLimit === undefined
@@ -503,12 +472,8 @@ export class ProviderInstanceStore {
         ? input.concurrencyLimit
         : badInput("concurrencyLimit must be an integer between 1 and 128");
 
-    if (input.backend !== undefined && !BACKENDS.includes(input.backend)) {
-      badInput('backend must be "stream-json" or "acp"');
-    }
-    if (input.authStatus !== undefined && !AUTH_STATUSES.includes(input.authStatus)) {
-      badInput(`authStatus must be one of ${AUTH_STATUSES.join(", ")}`);
-    }
+    if (input.backend !== undefined && !BACKENDS.includes(input.backend)) badInput('backend must be "stream-json" or "acp"');
+    if (input.authStatus !== undefined && !AUTH_STATUSES.includes(input.authStatus)) badInput(`authStatus must be one of ${AUTH_STATUSES.join(", ")}`);
     if (input.binaryPath !== undefined && (typeof input.binaryPath !== "string" || !input.binaryPath.trim() || !ARG_RE.test(input.binaryPath))) {
       badInput("binaryPath must be a non-empty string without control characters");
     }
@@ -524,7 +489,7 @@ export class ProviderInstanceStore {
       : undefined;
     let provisioned: ProvisionCliProfileResult | undefined;
     const cliKind = normalizeCliKind(canonical);
-    assertProfileDirFree(plannedProfileDir({ home: this.home, cliKind: input.provision !== false ? cliKind : undefined, instanceId: id, profileDir: input.profileDir, userHome: this.userHome }), this.instances.values(), id, this.userHome);
+    assertProfileDirFree(plannedProfileDir({ home: this.home, cliKind: input.provision !== false ? cliKind : undefined, instanceId: id, profileDir: input.profileDir, userHome: this.userHome }), this.dirOwners(), id, this.userHome);
     if (cliKind && input.provision !== false) {
       provisioned = provisionCliProfile({
         home: this.home,
@@ -559,6 +524,7 @@ export class ProviderInstanceStore {
       ...(typeof input.plan === "string" && input.plan.trim() ? { plan: input.plan.trim().slice(0, 60) } : {}),
       ...(Array.isArray(input.quotaWindows) ? { quotaWindows: input.quotaWindows } : {}),
       ...(input.importedFrom ? { importedFrom: input.importedFrom } : {}),
+      ...purposeStamp(purpose, now), ...(input.purposeNote && purposeFieldsValid({ purposeNote: input.purposeNote }) ? { purposeNote: input.purposeNote } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -572,6 +538,7 @@ export class ProviderInstanceStore {
     const cur = this.instances.get(id);
     if (!cur) badInput(`no such provider instance: ${id}`, 404);
     if (!patch || typeof patch !== "object") badInput("patch must be an object");
+    assertNoPurposeInPatch(patch);
 
     const next: Omit<ProviderInstance, "activeLeases"> = { ...cur, updatedAt: Date.now() };
     if (patch.displayName !== undefined) {
@@ -583,9 +550,7 @@ export class ProviderInstanceStore {
       next.enabled = patch.enabled;
     }
     if (patch.concurrencyLimit !== undefined) {
-      if (!Number.isInteger(patch.concurrencyLimit) || patch.concurrencyLimit < 1 || patch.concurrencyLimit > 128) {
-        badInput("concurrencyLimit must be an integer between 1 and 128");
-      }
+      if (!Number.isInteger(patch.concurrencyLimit) || patch.concurrencyLimit < 1 || patch.concurrencyLimit > 128) badInput("concurrencyLimit must be an integer between 1 and 128");
       next.concurrencyLimit = patch.concurrencyLimit;
     }
     if (patch.poolTags !== undefined) next.poolTags = normalizeTags(patch.poolTags);
@@ -598,22 +563,18 @@ export class ProviderInstanceStore {
     }
     if (patch.args === null) delete next.args;
     else if (patch.args !== undefined) {
-      if (!Array.isArray(patch.args) || patch.args.length > 64 || patch.args.some((a) => typeof a !== "string" || !ARG_RE.test(a))) {
-        badInput("args must be an array of at most 64 strings");
-      }
+      if (!Array.isArray(patch.args) || patch.args.length > 64 || patch.args.some((a) => typeof a !== "string" || !ARG_RE.test(a))) badInput("args must be an array of at most 64 strings");
       if (patch.args.length) next.args = [...patch.args];
       else delete next.args;
     }
     if (patch.profileDir === null) delete next.profileDir;
     else if (patch.profileDir !== undefined) {
-      if (typeof patch.profileDir !== "string" || UNSAFE_PROFILE_RE.test(patch.profileDir)) {
-        badInput("profileDir must be a valid path without quotes, $, %, or control characters");
-      }
+      if (typeof patch.profileDir !== "string" || UNSAFE_PROFILE_RE.test(patch.profileDir)) badInput("profileDir must be a valid path without quotes, $, %, or control characters");
       const trimmed = patch.profileDir.trim();
       if (trimmed) next.profileDir = resolve(expandHomePath(trimmed, this.userHome));
       else delete next.profileDir;
     }
-    if (patch.profileDir) assertProfileDirFree(next.profileDir, this.instances.values(), id, this.userHome); // A9: one config dir per account
+    if (patch.profileDir) assertProfileDirFree(next.profileDir, this.dirOwners(), id, this.userHome); // A9: one config dir per account
     if (patch.sharedFromPrimary !== undefined) next.sharedFromPrimary = patch.sharedFromPrimary;
     if (patch.backend === null) delete next.backend;
     else if (patch.backend !== undefined) {
@@ -632,9 +593,7 @@ export class ProviderInstanceStore {
     if (patch.quotaWindows !== undefined) next.quotaWindows = patch.quotaWindows;
     if (patch.cooldownUntil === null) delete next.cooldownUntil;
     else if (patch.cooldownUntil !== undefined) {
-      if (typeof patch.cooldownUntil !== "number" || !Number.isFinite(patch.cooldownUntil) || patch.cooldownUntil < 0) {
-        badInput("cooldownUntil must be a finite non-negative timestamp");
-      }
+      if (typeof patch.cooldownUntil !== "number" || !Number.isFinite(patch.cooldownUntil) || patch.cooldownUntil < 0) badInput("cooldownUntil must be a finite non-negative timestamp");
       next.cooldownUntil = patch.cooldownUntil;
     }
     if (patch.cooldownReason === null) delete next.cooldownReason;
@@ -645,9 +604,22 @@ export class ProviderInstanceStore {
     return this.materialize(next);
   }
 
+  /** Startup migration only: give an instance written before purposes existed its side, once (a set purpose is never changed). */
+  stampPurpose(id: string, purpose: PoolPurpose, purposeNote: PurposeNote): void {
+    const cur = this.instances.get(id);
+    if (!cur || cur.purpose === purpose) return;
+    if (cur.purpose !== undefined) throw purposeLockedError();
+    Object.assign(cur, { purpose, purposeSince: Date.now(), purposeNote, updatedAt: Date.now() });
+    this.save();
+  }
+
   remove(id: string, opts: { deleteProfileDir?: boolean } = {}): boolean {
     const cur = this.instances.get(id);
-    if (!cur) return false;
+    if (!cur) { // a held-back record (unknown purpose) can still be deleted; its config dir is left alone
+      const n = this.heldBack.length; this.heldBack = this.heldBack.filter((h) => h.id !== id);
+      if (this.heldBack.length === n) return false;
+      this.save(); return true;
+    }
     this.instances.delete(id);
     this.liveLeases.delete(id);
     this.save();
@@ -903,9 +875,9 @@ export class ProviderInstanceStore {
       }
 
       let id = ID_RE.test(src.id) ? src.id : slugId(src.id);
-      if (this.instances.has(id)) {
+      if (this.idTaken(id)) {
         const base = id;
-        for (let i = 2; this.instances.has(id); i++) id = `${base}-${i}`;
+        for (let i = 2; this.idTaken(id); i++) id = `${base}-${i}`;
       }
 
       const defaultTags = src.id === "antigravity" ? ["main"] : [...secondaryTags];

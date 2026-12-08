@@ -28,6 +28,8 @@ export interface BotRuntimeBinding {
   credentialSource: BotCredentialSource;
   subscriptionAgent?: BotSubscriptionAgent;
   cliProfileMode?: BotCliProfileMode;
+  /** 统一号池: the Bot-only CLI account this Bot runs on (set by the server). */
+  subscriptionInstanceId?: string;
   botApiProvider?: string;
   botApiModel?: string;
   botApiBaseUrl?: string;

@@ -466,7 +466,7 @@ export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged:
   const [mode, setMode] = useState<BotRuntimeMode>(bot.runtimeBinding?.mode ?? "chat");
   const [credSource, setCredSource] = useState<BotCredentialSource>(bot.runtimeBinding?.credentialSource ?? "none");
   const [subAgent, setSubAgent] = useState<BotSubscriptionAgent>(bot.runtimeBinding?.subscriptionAgent ?? "claude-code");
-  const [cliProfileMode, setCliProfileMode] = useState<"inherit" | "isolated">(bot.runtimeBinding?.cliProfileMode ?? "inherit");
+  const [cliProfileMode, setCliProfileMode] = useState<"inherit" | "isolated">(bot.runtimeBinding?.cliProfileMode ?? "isolated");
   const [apiProvider, setApiProvider] = useState(bot.runtimeBinding?.botApiProvider ?? "openai");
   const [apiModel, setApiModel] = useState(bot.runtimeBinding?.botApiModel ?? "");
   const [apiBaseUrl, setApiBaseUrl] = useState(bot.runtimeBinding?.botApiBaseUrl ?? "");
@@ -492,7 +492,7 @@ export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged:
     setMode(bot.runtimeBinding?.mode ?? "chat");
     setCredSource(bot.runtimeBinding?.credentialSource ?? "none");
     setSubAgent(bot.runtimeBinding?.subscriptionAgent ?? "claude-code");
-    setCliProfileMode(bot.runtimeBinding?.cliProfileMode ?? "inherit");
+    setCliProfileMode(bot.runtimeBinding?.cliProfileMode ?? "isolated");
     setApiProvider(bot.runtimeBinding?.botApiProvider ?? "openai");
     setApiModel(bot.runtimeBinding?.botApiModel ?? "");
     setApiBaseUrl(bot.runtimeBinding?.botApiBaseUrl ?? "");
@@ -633,7 +633,7 @@ export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged:
           <div className="flex flex-wrap items-center gap-1.5">
             <select className="crane-select flex-1" aria-label="检查器 CLI 配置模式" value={cliProfileMode}
               onChange={(e) => setCliProfileMode(e.target.value as "inherit" | "isolated")}>
-              <option value="inherit">复用本机已登录 CLI (inherit)</option>
+              <option value="inherit" disabled title={"本机默认的 CLI 登录现在归 Code 使用，Bot 只能用「Bot 独立隔离登录」"}>复用本机已登录 CLI（已归 Code，不可选）</option>
               <option value="isolated">Bot 独立隔离登录 (isolated)</option>
             </select>
             <button type="button" className="crane-secondary crane-btn-sm shrink-0" disabled={loggingInCli} onClick={() => void loginCliAccount()}>

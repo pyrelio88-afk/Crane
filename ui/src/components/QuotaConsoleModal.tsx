@@ -36,6 +36,7 @@ import { Button } from "./ui/Button.tsx";
 import { keyNeedsReauth, providerNeedsReauth, providerProxyLost, PROXY_LOST_LABEL, PROXY_LOST_TITLE, REAUTH_LABEL, REAUTH_TITLE } from "../lib/pool-credential.ts";
 import { LockedCredentialsReset } from "./LockedCredentialsReset.tsx";
 import { AutoPickMemberList, KeyRoleOnlySelect, LoginAccountsSection, useRoleList } from "./compute/PoolChannelBits.tsx";
+import { formPurpose, PurposePicker, PurposeTag } from "./compute/PurposePicker.tsx";
 
 const QUICK_VAULT_BRANDS = [
   { id: "openrouter", label: "OpenRouter" },
@@ -751,7 +752,7 @@ export function QuotaConsoleModal({
     }
   };
 
-  const handleCreateInstance = async (e: React.FormEvent) => {
+  const handleCreateInstance = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -760,7 +761,7 @@ export function QuotaConsoleModal({
       await apiFetch("/api/provider-instances", {
         method: "POST",
         body: JSON.stringify({
-          agent: newAgent,
+          agent: newAgent, purpose: formPurpose(e),
           displayName: newName.trim() || `${newAgent} #${instances.length + 1}`,
           poolTags: tags,
           provision: true,
@@ -835,7 +836,7 @@ export function QuotaConsoleModal({
   const vaultUrlRef = useRef<HTMLInputElement>(null);
   const [vaultUrlError, setVaultUrlError] = useState("");
 
-  const addVaultProvider = async (e: React.FormEvent) => {
+  const addVaultProvider = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (vaultBaseUrl.trim() && !isValidHttpUrl(vaultBaseUrl)) {
       setVaultUrlError("自定义 Base URL 需以 http:// 或 https:// 开头");
@@ -849,7 +850,7 @@ export function QuotaConsoleModal({
       await apiFetch("/api/pool", {
         method: "POST",
         body: JSON.stringify({
-          preset: vaultPreset,
+          preset: vaultPreset, purpose: formPurpose(e),
           name: vaultName.trim() || undefined,
           key: vaultKey.trim() || undefined,
           baseUrl: vaultBaseUrl.trim() || undefined,
@@ -964,7 +965,7 @@ export function QuotaConsoleModal({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[var(--fg)]">
                             <span>{prov.name}</span>
-                            <span className="font-mono text-[11px] font-normal text-[var(--fg-3)]">({prov.protocol})</span>
+                            <span className="font-mono text-[11px] font-normal text-[var(--fg-3)]">({prov.protocol})</span> <PurposeTag purpose={prov.purpose} />
                             {prov.retired && <span title={prov.retiredReason} className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--err)]">已停用</span>}
                             {prov.useFirst && <span className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--fg)]">UseFirst</span>}
                             {providerNeedsReauth(prov) && <span title={REAUTH_TITLE} className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--err)]">{REAUTH_LABEL}</span>}
@@ -1229,11 +1230,7 @@ export function QuotaConsoleModal({
                 onChange={(e) => setNewAgent(e.target.value)}
                 className="crane-select"
               >
-                {CLI_AGENT_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
+                {CLI_AGENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
               <input
                 type="text"
@@ -1253,6 +1250,7 @@ export function QuotaConsoleModal({
                 <Plus />
                 <span>新建隔离账号</span>
               </Button>
+              <PurposePicker className="sm:col-span-2 lg:col-span-4" />
             </form>
 
             <div className="space-y-3">
@@ -1266,9 +1264,7 @@ export function QuotaConsoleModal({
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-[var(--fg)]">{inst.displayName}</span>
-                        <span className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">
-                          {inst.agent}
-                        </span>
+                        <span className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">{inst.agent}</span> <PurposeTag purpose={inst.purpose} />
                         <span
                           className={`rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[11px] font-medium ${
                             inst.authStatus === "signed_in"
@@ -1380,9 +1376,7 @@ export function QuotaConsoleModal({
                 className="crane-select"
               >
                 {(poolData.presets.length ? poolData.presets : [{ id: "openai", name: "OpenAI" }, { id: "anthropic", name: "Anthropic" }, { id: "gemini", name: "Gemini" }, { id: "deepseek", name: "DeepSeek" }, { id: "custom", name: "Custom OpenAI-Compat" }]).map((p: any) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name || p.id}
-                  </option>
+                  <option key={p.id} value={p.id}>{p.name || p.id}</option>
                 ))}
               </select>
               <input
@@ -1403,6 +1397,7 @@ export function QuotaConsoleModal({
                 <Plus />
                 <span>添加 API 渠道</span>
               </Button>
+              <PurposePicker className="sm:col-span-4" />
               {(showCustomUrl || vaultPreset === "custom" || vaultPreset === "ollama" || vaultBaseUrl.trim().length > 0) ? (
                 <div className="crane-pop-in space-y-1 sm:col-span-4">
                   <div className="flex items-center gap-2">

@@ -3,20 +3,22 @@
  * 的渠道才会列出、才能运行；钉住的 Key 已删除时什么都不匹配（不会放开到渠道里其他 Key）。放行与迁入在 vault.ts（要写文件）。
  */
 import type { ProviderVault, VaultProvider } from "./vault.ts";
+import { crossPurposeError, purposeOf } from "./pool-purpose.ts";
 
-/** Is this channel opened to this Bot (and usable by one at all)? */
+/** Is this channel opened to this Bot (and usable by one at all: Bot-only purpose, never a role's own)? */
 export function openToBot(vault: ProviderVault, p: VaultProvider | undefined, botId: string): p is VaultProvider {
-  return !!p && !p.owner && !vault.isRetiredGateway(p) && (p.botAllow ?? []).includes(botId);
+  return !!p && !p.owner && purposeOf(p) === "bot" && !vault.isRetiredGateway(p) && (p.botAllow ?? []).includes(botId);
 }
 
 /** The slots a Bot's "号池" source runs on: the opened channel, narrowed to the pinned credential when there is one. */
 export function expandForBot(vault: ProviderVault, botId: string, ref: { providerId: string; credentialId?: string; model?: string }): any[] {
   const p = vault.get(ref.providerId);
   const label = p?.name ?? ref.providerId;
+  if (p && purposeOf(p) !== "bot") throw crossPurposeError("channel", label, "code"); // 统一号池: e.g. a channel that migrated to Code
   if (!openToBot(vault, p, botId)) throw Object.assign(new Error(`渠道「${label}」没有对这个 Bot 放行。请在号池里逐个放行后再用。`), { status: 403, code: "bot_pool_not_allowed" });
   // BX-C01: a Bot is not a role. Expanding with no role id hides every key/account limited to one role (`only`), the same
   // rule as botOptions (`!k.only`) — a role whose id happens to be "bot-<botId>" must not hand its keys to that Bot.
-  return vault.expand({ id: `bot-${botId}`, use: p.id, ...(ref.model ? { model: ref.model } : {}), ...(ref.credentialId ? { credentials: [ref.credentialId] } : {}) }, undefined);
+  return vault.expand({ id: `bot-${botId}`, use: p.id, ...(ref.model ? { model: ref.model } : {}), ...(ref.credentialId ? { credentials: [ref.credentialId] } : {}) }, undefined, "bot");
 }
 
 /** Channels opened to a Bot, for its picker: keys and accounts by id/label/state only — never a key value. */

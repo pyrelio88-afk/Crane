@@ -73,7 +73,7 @@ export function ModelExchangeModal({
         await apiFetch("/api/pool", {
           method: "POST",
           body: JSON.stringify({
-            preset: item.preset || "custom",
+            preset: item.preset || "custom", purpose: item.purpose === "bot" ? "bot" : "code", // 统一号池: imported presets are Code's unless the file says bot
             name: item.name,
             baseUrl: item.baseUrl,
             protocol: item.protocol,
