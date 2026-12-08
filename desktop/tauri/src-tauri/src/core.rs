@@ -135,15 +135,29 @@ fn random_secret() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Windows verbatim paths (`\\?\D:\...`, `\\?\UNC\host\share\...`) as plain ones. Node cannot start
+/// an entry point given as a verbatim path (it fails with `EISDIR: lstat 'D:'`), and the resource
+/// directory can come back in that form.
+fn plain_path(p: PathBuf) -> PathBuf {
+    let text = p.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 /// The Core tree: bundled resources in an installed app, the repository in `cargo run`.
 fn core_root(app: &AppHandle) -> PathBuf {
     if let Ok(res) = app.path().resource_dir() {
-        let bundled = res.join("core");
+        let bundled = plain_path(res).join("core");
         if bundled.join("core-dist").join("cli.mjs").exists() {
             return bundled;
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    plain_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
 }
 
 /// The Node runtime shipped as `externalBin` (placed beside the app executable), else `node` on PATH.
@@ -357,4 +371,17 @@ pub fn url_encode(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verbatim_windows_paths_become_plain() {
+        assert_eq!(plain_path(PathBuf::from(r"\\?\D:\a\Crane\core")), PathBuf::from(r"D:\a\Crane\core"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\srv\share\core")), PathBuf::from(r"\\srv\share\core"));
+        assert_eq!(plain_path(PathBuf::from("/opt/crane/core")), PathBuf::from("/opt/crane/core"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\Volume{x}\core")), PathBuf::from(r"\\?\Volume{x}\core"));
+    }
 }
