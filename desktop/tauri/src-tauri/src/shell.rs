@@ -170,18 +170,29 @@ fn show_startup_error(app: &AppHandle, message: &str) {
 pub fn boot(app: &AppHandle) {
     let phone = app.state::<ShellState>().phone_access();
     match app.state::<Core>().start(app, phone) {
-        Ok(url) => navigate_main(app, &url),
+        Ok(url) => {
+            navigate_main(app, &url);
+            if crate::smoke::enabled() {
+                crate::smoke::run(app.clone());
+            }
+        }
         Err(e) => {
             core::log_line(&format!("startup failed: {e}"));
+            if crate::smoke::enabled() {
+                crate::smoke::fail(app, &format!("core: {e}"));
+                return;
+            }
             show_startup_error(app, &crate::redact::redact_log_text(&e));
         }
     }
     refresh_tray(app);
 }
 
-fn navigate_main(app: &AppHandle, url: &str) {
+pub fn navigate_main(app: &AppHandle, url: &str) {
     if let (Some(w), Ok(parsed)) = (main_window(app), Url::parse(url)) {
-        let _ = w.navigate(parsed);
+        if w.navigate(parsed).is_ok() {
+            app.state::<crate::watchdog::Watchdog>().arm();
+        }
     }
 }
 
@@ -259,6 +270,7 @@ fn apply_phone_access(app: &AppHandle, next: bool) -> Result<Value, String> {
     }
     save_preferences(app, next);
     app.state::<Bots>().dispose_all(app);
+    app.state::<crate::watchdog::Watchdog>().disarm();
     let core = app.state::<Core>();
     core.stop();
     match core.start(app, next) {

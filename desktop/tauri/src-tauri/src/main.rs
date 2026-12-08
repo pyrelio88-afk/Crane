@@ -5,20 +5,39 @@
 mod bots;
 mod cookies;
 mod core;
+mod job;
+mod popup;
 mod redact;
 mod shell;
+mod smoke;
+mod watchdog;
 
 use std::time::Duration;
 
 use tauri::{Manager, RunEvent};
 
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // macOS reports a dead web content process: reload the main page, or show the crash state on a Bot view.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        let app = webview.app_handle().clone();
+        let label = webview.label().to_string();
+        std::thread::spawn(move || {
+            if label == shell::MAIN {
+                watchdog::recover_main(&app, "web content process ended");
+            } else {
+                app.state::<bots::Bots>().view_crashed(&app, &label);
+            }
+        });
+    });
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| shell::show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .manage(core::Core::default())
         .manage(shell::ShellState::default())
         .manage(bots::Bots::default())
+        .manage(watchdog::Watchdog::default())
         .invoke_handler(tauri::generate_handler![
             shell::crane_get_phone_access,
             shell::crane_set_phone_access,
@@ -49,6 +68,8 @@ fn main() {
             bots::crane_bot_view_import_session,
             bots::crane_bot_account_import_session,
             bots::crane_bot_account_login,
+            watchdog::crane_heartbeat,
+            smoke::crane_smoke_report,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -57,6 +78,7 @@ fn main() {
             shell::create_tray(&handle);
             let boot = handle.clone();
             std::thread::spawn(move || shell::boot(&boot));
+            watchdog::run(handle.clone());
             let sweeper = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));

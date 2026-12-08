@@ -28,6 +28,8 @@ const COMMANDS: &[&str] = &[
     "crane_bot_view_import_session",
     "crane_bot_account_import_session",
     "crane_bot_account_login",
+    "crane_heartbeat",
+    "crane_smoke_report",
 ];
 
 fn main() {

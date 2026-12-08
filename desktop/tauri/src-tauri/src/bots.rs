@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Webview, WebviewBuilder};
+use tauri::webview::{DownloadEvent, PageLoadEvent, PermissionKind, PermissionResponse, Webview, WebviewBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
@@ -23,6 +23,8 @@ use crate::shell::{ShellState, MAIN};
 const ISOLATION_FAILURE: &str = "无法为这个 Bot 建立独立的网页会话，已停止加载（不会改用共享会话）。";
 const PROXY_UNSUPPORTED: &str = "此 Bot 使用专用代理。Tauri 桌面版暂时无法为内嵌网页应答代理认证，已停止加载（不会改用系统代理或本机网络）。请使用 Electron 版打开这个 Bot。";
 const GOOGLE_HANDOFF: &str = "已打开系统默认浏览器。完成 Google 登录后，可将平台会话导入这个账号。";
+#[cfg(target_os = "macos")]
+const RENDERER_GONE: &str = "平台网页意外中断。重新打开后可继续使用。";
 const HIDDEN_TTL: Duration = Duration::from_secs(90);
 const MAX_WARM: usize = 4;
 
@@ -109,11 +111,11 @@ fn bot_partition_allowed(bot_id: &str, partition: &str, account_id: Option<&str>
     account_id.is_some_and(|a| account_partition_allowed(a, partition))
 }
 
-fn top_level_url_allowed(url: &Url) -> bool {
+pub(crate) fn top_level_url_allowed(url: &Url) -> bool {
     url.as_str() == "about:blank" || ((url.scheme() == "https" || url.scheme() == "http") && url.username().is_empty() && url.password().is_none())
 }
 
-fn is_google_oauth(url: &Url) -> bool {
+pub(crate) fn is_google_oauth(url: &Url) -> bool {
     let host = url.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
     top_level_url_allowed(url) && (host == "accounts.google.com" || host.ends_with(".accounts.google.com") && host.matches('.').count() == 3)
 }
@@ -336,6 +338,40 @@ impl Bots {
         let _ = view.show();
     }
 
+    /// Hide the shown Bot view without closing it (main page reloading after a crash).
+    pub fn hide_active(&self, app: &AppHandle) {
+        let label = self.inner.lock().ok().and_then(|mut g| {
+            let active = g.active.take()?;
+            g.views.get(&active).map(|r| r.label.clone())
+        });
+        if let Some(v) = label.and_then(|l| app.get_webview(&l)) {
+            let _ = v.hide();
+        }
+    }
+
+    /// macOS: a Bot view's web content process ended. Same as Electron's `render-process-gone`: deny its
+    /// pending permission prompts and show the crash state; the page's reload button opens it again.
+    #[cfg(target_os = "macos")]
+    pub fn view_crashed(&self, app: &AppHandle, label: &str) {
+        let bot = self.inner.lock().ok().and_then(|mut g| {
+            let id = g.views.iter().find(|(_, r)| r.label == label).map(|(id, _)| id.clone())?;
+            g.pending.retain(|_, p| p.bot_id != id);
+            Some(id)
+        });
+        let Some(bot) = bot else { return };
+        crate::core::log_line(&format!("bot view {label}: web content process ended"));
+        self.set_state(app, &bot, "error", Some(RENDERER_GONE), None);
+    }
+
+    /// Smoke test: finished page loads of a Bot's view, and its current URL.
+    pub fn smoke_loads(&self, bot_id: &str) -> Option<u32> {
+        self.inner.lock().ok()?.views.get(bot_id).map(|r| r.loads)
+    }
+
+    pub fn smoke_view_url(&self, app: &AppHandle, bot_id: &str) -> Option<String> {
+        self.webview(app, bot_id)?.url().ok().map(|u| u.to_string())
+    }
+
     pub fn dispose_all(&self, app: &AppHandle) {
         let labels: Vec<String> = match self.inner.lock() {
             Ok(mut g) => {
@@ -383,6 +419,7 @@ impl Bots {
         };
         let url = Url::parse(&s.url).map_err(|e| e.to_string())?;
         let (nav_app, popup_app, load_app, dl_app, perm_app) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
+        let popup_label = label.clone();
         let (nav_bot, load_bot, dl_bot, perm_bot) = (bot_id.to_string(), bot_id.to_string(), bot_id.to_string(), bot_id.to_string());
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
             .on_navigation(move |next| {
@@ -394,13 +431,8 @@ impl Bots {
                 }
                 top_level_url_allowed(next)
             })
-            .on_new_window(move |next, _features| {
-                // Popups leave the embedded page for the system browser (no shared session is ever created).
-                if top_level_url_allowed(&next) && next.as_str() != "about:blank" {
-                    let _ = popup_app.opener().open_url(next.as_str(), None::<&str>);
-                }
-                NewWindowResponse::Deny
-            })
+            // OAuth / same-site popups open on this Bot's own profile; see popup.rs.
+            .on_new_window(move |next, features| crate::popup::respond(&popup_app, &popup_label, next, features))
             .on_page_load(move |_view, payload| {
                 let status = if matches!(payload.event(), PageLoadEvent::Finished) { "ready" } else { "loading" };
                 load_app.state::<Bots>().set_state(&load_app, &load_bot, status, None, None);
@@ -870,7 +902,7 @@ pub async fn crane_bot_account_login(app: AppHandle, account_id: String, title: 
     };
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
     let google_tx = tx.clone();
-    let (nav_app, popup_app, close_label) = (app.clone(), app.clone(), label.clone());
+    let (nav_app, popup_app, close_label, popup_label) = (app.clone(), app.clone(), label.clone(), label.clone());
     let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.clone()))
         .title(if title.is_empty() { "登录平台账号".to_string() } else { title.chars().take(80).collect() })
         .inner_size(1060.0, 740.0)
@@ -886,12 +918,7 @@ pub async fn crane_bot_account_login(app: AppHandle, account_id: String, title: 
             }
             top_level_url_allowed(next)
         })
-        .on_new_window(move |next, _| {
-            if top_level_url_allowed(&next) && next.as_str() != "about:blank" {
-                let _ = popup_app.opener().open_url(next.as_str(), None::<&str>);
-            }
-            NewWindowResponse::Deny
-        })
+        .on_new_window(move |next, features| crate::popup::respond(&popup_app, &popup_label, next, features))
         // The sign-in window is not a download surface; Bot views own per-Bot download folders.
         .on_download(|_, _| false);
     let result = match isolate_window(&app, &s.partition, &s.network, builder) {

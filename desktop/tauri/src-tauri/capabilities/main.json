@@ -41,6 +41,8 @@
     "allow-crane-bot-view-open-signin-external",
     "allow-crane-bot-view-import-session",
     "allow-crane-bot-account-import-session",
-    "allow-crane-bot-account-login"
+    "allow-crane-bot-account-login",
+    "allow-crane-heartbeat",
+    "allow-crane-smoke-report"
   ]
 }

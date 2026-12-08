@@ -256,6 +256,10 @@ impl Core {
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         let mut child = cmd.spawn().map_err(|e| format!("Could not start Crane Core: {e}"))?;
+        if let Err(e) = crate::job::bind_to_shell(&child) {
+            // Not fatal: graceful quit still stops Core; only a killed shell could leave it running.
+            log_line(&format!("core job object: {e}"));
+        }
         if let Some(out) = child.stdout.take() {
             pipe_to_log(out, "core: ");
         }
@@ -297,16 +301,27 @@ impl Core {
 
         let boot = http(port, "POST", "/api/desktop/bootstrap", None, Some(&json!({ "secret": secret })))?;
         let token = boot.get("token").and_then(Value::as_str).filter(|t| t.starts_with("crd_")).ok_or("Crane Core returned an invalid desktop token")?.to_string();
-        let pairing = http(port, "POST", "/api/devices/pair", Some(&token), Some(&json!({ "local": true })))?;
-        let code = pairing.get("code").and_then(Value::as_str).ok_or("Crane Core did not create a local window pairing code")?.to_string();
         {
             let mut g = self.inner.lock().map_err(|_| "core lock")?;
             g.port = port;
             g.token = Some(token);
         }
+        let url = self.pair_url()?;
         CORE_PORT.store(port, Ordering::SeqCst);
         log_line(&format!("ready on http://127.0.0.1:{port}/ (lan={phone_access}, shell=tauri)"));
-        Ok(format!("http://127.0.0.1:{port}/#pair={}", url_encode(&code)))
+        Ok(url)
+    }
+
+    /// A fresh window URL with a new one-time pairing code (first load, and reloading a crashed page).
+    pub fn pair_url(&self) -> Result<String, String> {
+        let pairing = self.request("POST", "/api/devices/pair", Some(&json!({ "local": true })))?;
+        let code = pairing.get("code").and_then(Value::as_str).ok_or("Crane Core did not create a local window pairing code")?;
+        Ok(format!("http://127.0.0.1:{}/#pair={}", self.port(), url_encode(code)))
+    }
+
+    /// Process id of the running Core child, if any.
+    pub fn pid(&self) -> Option<u32> {
+        self.inner.lock().ok()?.child.as_ref().map(Child::id)
     }
 
     /// Graceful POST /api/shutdown, then kill after 5 s. Always leaves no Core child behind.

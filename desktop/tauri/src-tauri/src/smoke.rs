@@ -1,0 +1,139 @@
+//! `CRANE_DESKTOP_SMOKE_TEST=1`: start for real, check the result, quit (Electron's smoke flag).
+//! Checks: Core handshake (desktop token, pid, port), the main window on the Core page with the
+//! unified shell drawn, `window.CraneDesktop` present, the page reaching Core over loopback, and,
+//! when `CRANE_DESKTOP_SMOKE_BOT_URL` is set, a Bot web page mounted as an isolated child webview
+//! through `CraneDesktop.botView.mount` until it finished loading. The result goes to
+//! `$CRANE_HOME/state/desktop-smoke.json` (a Windows GUI app has no stdout) and stdout, then the app
+//! quits the normal way, so Core is stopped by the same path as a user quit. Used by
+//! desktop/tauri/e2e/smoke.mjs in CI.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager};
+
+use crate::bots::Bots;
+use crate::core::{self, Core};
+use crate::shell::{self, MAIN};
+
+static REPORTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+pub fn enabled() -> bool {
+    std::env::var("CRANE_DESKTOP_SMOKE_TEST").is_ok_and(|v| v == "1")
+}
+
+/// The page reports each step here. Ignored unless the app was started in smoke mode.
+#[tauri::command]
+pub fn crane_smoke_report(step: String, data: Value) {
+    if enabled() {
+        if let Ok(mut r) = REPORTS.lock() {
+            r.push((step, data));
+        }
+    }
+}
+
+fn take(step: &str) -> Option<Value> {
+    let mut r = REPORTS.lock().ok()?;
+    let i = r.iter().position(|(s, _)| s == step)?;
+    Some(r.remove(i).1)
+}
+
+fn wait_for(app: &AppHandle, step: &str, script: &str, timeout: Duration) -> Option<Value> {
+    let deadline = Instant::now() + timeout;
+    let mut last_eval = Instant::now() - Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Some(v) = take(step) {
+            return Some(v);
+        }
+        // Re-send while the page may still be loading: the script installs itself once per page.
+        if last_eval.elapsed() > Duration::from_secs(2) {
+            if let Some(w) = app.get_webview_window(MAIN) {
+                let _ = w.eval(script);
+            }
+            last_eval = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    None
+}
+
+const PAGE_PROBE: &str = r#"(()=>{const i=window.__TAURI_INTERNALS__;if(!i||!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)||window.__craneSmokePage)return;window.__craneSmokePage=1;
+const until=(f,ms)=>new Promise(r=>{const t=Date.now();const k=()=>{if(f())return r(true);if(Date.now()-t>ms)return r(false);setTimeout(k,200)};k()});
+(async()=>{const shellUi=await until(()=>document.querySelector('[data-shell="unified"]'),60000);let ping=0;try{ping=(await fetch('/api/ping',{cache:'no-store'})).status}catch(e){ping=String(e)}
+const d=window.CraneDesktop;let env=null;try{env=await d.getWindowEnv()}catch(e){env=String(e)}
+i.invoke('crane_smoke_report',{step:'page',data:{origin:location.origin,shellUi,ping,craneDesktop:typeof d,isDesktopApp:!!(d&&d.isDesktopApp),shell:d&&d.shell,frozen:!!d&&Object.isFrozen(d),botView:!!(d&&d.botView&&typeof d.botView.mount==='function'),windowEnvShell:env&&env.shell}})})()})()"#;
+
+fn bot_probe(bot_id: &str) -> String {
+    format!(
+        r#"(()=>{{const i=window.__TAURI_INTERNALS__,d=window.CraneDesktop;if(!i||!d||window.__craneSmokeBot)return;window.__craneSmokeBot=1;
+(async()=>{{let mount;try{{mount=await d.botView.mount({{botId:{id},bounds:{{x:0,y:0,width:480,height:320}}}})}}catch(e){{mount={{error:String(e)}}}}
+i.invoke('crane_smoke_report',{{step:'bot',data:{{mount}}}})}})()}})()"#,
+        id = json!(bot_id)
+    )
+}
+
+pub fn run(app: AppHandle) {
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let mut checks = serde_json::Map::new();
+        let core = app.state::<Core>();
+        checks.insert("core".into(), json!({ "ready": core.ready(), "pid": core.pid(), "port": core.port() }));
+        let page = wait_for(&app, "page", PAGE_PROBE, Duration::from_secs(120));
+        checks.insert("page".into(), page.clone().unwrap_or(Value::Null));
+        let mut ok = core.ready()
+            && page.as_ref().is_some_and(|p| p["shellUi"] == json!(true) && p["ping"] == json!(200) && p["craneDesktop"] == json!("object") && p["isDesktopApp"] == json!(true) && p["shell"] == json!("tauri") && p["botView"] == json!(true));
+        if let Ok(url) = std::env::var("CRANE_DESKTOP_SMOKE_BOT_URL") {
+            let bot = smoke_bot(&app, &url);
+            ok = ok && bot["ok"] == json!(true);
+            checks.insert("bot".into(), bot);
+        }
+        checks.insert("elapsedMs".into(), json!(started.elapsed().as_millis() as u64));
+        checks.insert("ok".into(), json!(ok));
+        finish(&app, Value::Object(checks));
+    });
+}
+
+/// Create a webview Bot for the test page, mount it from the page, and wait until it has loaded.
+fn smoke_bot(app: &AppHandle, url: &str) -> Value {
+    let core = app.state::<Core>();
+    let created = core.request("POST", "/api/bots", Some(&json!({ "name": "Tauri 冒烟测试", "url": url, "transport": "webview" })));
+    let Some(bot_id) = created.as_ref().ok().and_then(|b| b.get("id").and_then(Value::as_str)).map(str::to_string) else {
+        return json!({ "ok": false, "error": format!("create bot: {:?}", created.err()) });
+    };
+    let mount = wait_for(app, "bot", &bot_probe(&bot_id), Duration::from_secs(60));
+    let mounted = mount.as_ref().is_some_and(|m| m["mount"]["ok"] == json!(true));
+    let bots = app.state::<Bots>();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut loads = 0;
+    while mounted && Instant::now() < deadline {
+        loads = bots.smoke_loads(&bot_id).unwrap_or(0);
+        if loads > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let view_url = bots.smoke_view_url(app, &bot_id);
+    let same_page = view_url.as_deref().is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
+    json!({
+        "ok": mounted && loads > 0 && same_page,
+        "botId": bot_id, "mount": mount, "loads": loads, "viewUrl": view_url,
+        "partition": mount.as_ref().and_then(|m| m["mount"]["partition"].as_str().map(str::to_string)),
+    })
+}
+
+pub fn fail(app: &AppHandle, why: &str) {
+    finish(app, json!({ "ok": false, "error": why }));
+}
+
+fn finish(app: &AppHandle, result: Value) {
+    let ok = result["ok"] == json!(true);
+    let path = core::crane_home().join("state").join("desktop-smoke.json");
+    let _ = std::fs::write(&path, serde_json::to_string_pretty(&result).unwrap_or_default());
+    let line = if ok { "DESKTOP_SMOKE_OK shell=tauri".to_string() } else { format!("DESKTOP_SMOKE_FAIL {result}") };
+    println!("{line}");
+    core::log_line(&line);
+    // The normal quit path (RunEvent::Exit stops Core), with a failing exit code when a check failed.
+    app.state::<shell::ShellState>().set_quitting();
+    app.exit(if ok { 0 } else { 1 });
+}
