@@ -53,6 +53,7 @@ import { validateDiscardPath } from "./worktrees.ts";
 import { readJsonBody, sseHead } from "./http-io.ts";
 import { installShutdownSignals } from "./shutdown-signals.ts";
 import { localConfigRoute } from "./local-config-import.ts";
+import { poolIndexRoute } from "./pool-index-route.ts";
 
 const UI_DIST_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".png": "image/png", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".map": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".txt": "text/plain; charset=utf-8" };
@@ -756,7 +757,6 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         return json(res, 200, crane.ego.resume(key) ?? null);
       }
 
-
       // ---- search: one palette over every conversation (Ctrl K) ----
       if (m === "GET" && parts[0] === "search") return json(res, 200, crane.search(String(url.searchParams.get("q") ?? "").slice(0, 200)));
 
@@ -792,6 +792,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         };
         const views = () => { const u = usageByKey(); const { st, users } = live(); const cred = crane.pluginHost.credentialStates(); return crane.vault.list().map((p) => { const v: any = crane.vault.view(p); v.roles = users[p.id] ?? []; v.gatewayEligible = crane.gateway.supportsProvider(p); v.keys = v.keys.map((k: any) => ({ ...k, live: st[k.id] ?? null, usage: u[k.fp] ?? null })); if (v.accounts) v.accounts = v.accounts.map((a: any) => ({ ...a, live: st[a.id] ?? null, ...(a.plugin ? { credential: cred(a.plugin.id, a.plugin.handle) } : {}) })); return v; }); };
         const pid = parts[1];
+        { const r = poolIndexRoute(crane, m, parts, device.id); if (r) return json(res, r.status, r.body); } // 统一号池 S5: unified index + migration notices
         if (m === "GET" && !pid) return json(res, 200, { providers: views(), presets: presetList(), lockedCredentialStores: lockedCredentialStores(crane.home) });
         // Explicit user confirmation only: locked stores move to secrets/locked-backup-<time>/ (security/credential-reset.ts).
         if (m === "POST" && pid === "reset-locked-credentials" && !parts[2])
@@ -1102,8 +1103,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         const iid = parts[1];
         if (!iid && m === "GET") {
           const agent = url.searchParams.get("agent") ?? undefined;
-          const invalidPurpose = crane.providerInstances.invalidPurposeRecords(); // kept in the file, used by neither side: the UI says so
-          return json(res, 200, { instances: crane.providerInstances.list(agent ? { agent } : undefined), subagentRouting: crane.providerInstances.getSubagentRouting(), ...(invalidPurpose.length ? { invalidPurpose } : {}) });
+          return json(res, 200, { instances: crane.providerInstances.list(agent ? { agent } : undefined), subagentRouting: crane.providerInstances.getSubagentRouting() }); // unusable purposes: a migration notice (GET /api/pool/entries)
         }
         if (iid === "import-t3" && !parts[2] && m === "POST") {
           const b = await readBody(req);

@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Added
+- **统一号池（S1–S5）**：渠道与 CLI 账号创建时二选一「Code / Bot」并锁定（`POST /api/pool`、`/api/pool/import-uri`、`/api/provider-instances` 缺 `purpose` 返回 400，改用途 409）；老数据按原归属迁移、迁移前备份；运行时两边不串用。`GET /api/pool/entries` 一次列出 API 渠道、CLI 账号、本机默认登录、Bot 网页登录与 Bot 专用 Key（只给用途、状态、Key 数量、有无代理与被谁使用，不含 Key、代理、Base URL 与登录身份），并带上还没确认的迁移提示；`POST /api/pool/notices/<key>/ack` 确认后不再出现。
+
 ### Removed
 - **移除 Electron 桌面版**：删除 `desktop/electron/`（主进程、preload、Bot 原生网页、GPU 策略、node-pty 宿主、electron-builder 打包配置与依赖）、CI 的 Electron 体积对比作业、`scripts/desktop-startup-benchmark.mjs` 和只为 Electron 写的测试。**Tauri v2 版（`desktop/tauri/`）是唯一的正式桌面版**；Windows 便携版（`desktop/build.mjs`）不变。
 - **升级**：配置、vault、状态都在 `~/.crane`，Tauri 版直接读取，无需迁移；Electron 版的桌面偏好（手机连接开关）在 Tauri 版首次启动时一次性读入，原文件不改不删，原来开着 HTTPS 手机连接的保持关闭。Bot 网页登录态存在 Electron 的 Chromium 分区里，无法搬到系统 WebView，需要重新登录一次（或用「导入会话」）。

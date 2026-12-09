@@ -28,7 +28,7 @@ const LAYERS = [
       f("auth.ts"), f("home-init.ts"), f("home-lease.ts"),
       f("pool-guard.ts"), f("pool-marks.ts"), f("pool-health.ts"),
       f("bot-turn.ts"), f("worktree-cwd-scope.ts"), f("bot-fields.ts"), f("turn-review.ts"), f("turn-review-model.ts"), f("thread-flags.ts"), f("room-migration.ts"), f("session-cache.ts"), f("room-files.ts"), f("room-cache.ts"),
-      f("bot-cli-accounts.ts"), f("pool-purpose-migration.ts"), f("provider-instance-record.ts"),
+      f("bot-cli-accounts.ts"), f("pool-purpose-migration.ts"), f("provider-instance-record.ts"), f("pool-registry.ts"),
     ],
   },
   {
@@ -52,7 +52,7 @@ const LAYERS = [
   {
     id: "L4",
     name: "接口：HTTP/SSE、本地网关、IM 频道、CLI",
-    paths: [f("server.ts"), f("bot-pool-routes.ts"), f("turn-review-route.ts"), f("local-config-import.ts"), f("project-delete.ts"), d("gateway"), d("channels"), f("cli.ts"), f("rooms-cli.ts"), f("crash-guard.ts"), f("shutdown-signals.ts")],
+    paths: [f("server.ts"), f("bot-pool-routes.ts"), f("turn-review-route.ts"), f("local-config-import.ts"), f("pool-index-route.ts"), f("project-delete.ts"), d("gateway"), d("channels"), f("cli.ts"), f("rooms-cli.ts"), f("crash-guard.ts"), f("shutdown-signals.ts")],
   },
 ];
 

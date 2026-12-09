@@ -13,6 +13,7 @@ import type { BotRuntimeBinding, BotSubscriptionAgent } from "./bot-compute.ts";
 import { ensureBotCliInstance } from "./bot-cli-accounts.ts";
 import type { BotRegistry } from "./bots.ts";
 import { writeJsonAtomic } from "./fs/atomic.ts";
+import { redactText } from "./security/redact.ts";
 import type { PoolPurpose } from "./pool-purpose.ts";
 import type { ProviderInstanceStore } from "./provider-instances.ts";
 import type { ProviderVault, VaultProvider } from "./vault.ts";
@@ -109,15 +110,40 @@ function readRoleFiles(rolesDir: string): Array<Record<string, any>> {
 /** Notices the user has not seen yet live in state/pool-purpose-notices.json; a key that is already there (seen or not) is never added again. */
 export function purposeNoticesFile(home: string) { return join(home, "state", "pool-purpose-notices.json"); }
 
+type StoredNotice = PurposeNotice & { at: number; ackedAt?: number };
+
+function readNotices(home: string): StoredNotice[] {
+  try { const raw = JSON.parse(readFileSync(purposeNoticesFile(home), "utf8")); return Array.isArray(raw?.notices) ? raw.notices.filter((n: any) => n && typeof n.key === "string") : []; }
+  catch { return []; /* none yet */ }
+}
+
+function writeNotices(home: string, notices: StoredNotice[]) {
+  mkdirSync(dirname(purposeNoticesFile(home)), { recursive: true });
+  writeJsonAtomic(purposeNoticesFile(home), { version: 1, notices }, 0o600);
+}
+
 function recordNotices(home: string, notices: PurposeNotice[]) {
   if (!notices.length) return;
-  const file = purposeNoticesFile(home);
-  let cur: { version: 1; notices: Array<PurposeNotice & { at: number; ackedAt?: number }> } = { version: 1, notices: [] };
-  try { const raw = JSON.parse(readFileSync(file, "utf8")); if (Array.isArray(raw?.notices)) cur = { version: 1, notices: raw.notices }; } catch { /* first run */ }
-  const fresh = notices.filter((n) => !cur.notices.some((x) => x.key === n.key));
-  if (!fresh.length) return;
-  mkdirSync(dirname(file), { recursive: true });
-  writeJsonAtomic(file, { version: 1, notices: [...cur.notices, ...fresh.map((n) => ({ ...n, at: Date.now() }))] }, 0o600);
+  const cur = readNotices(home);
+  const fresh = notices.filter((n) => !cur.some((x) => x.key === n.key));
+  if (fresh.length) writeNotices(home, [...cur, ...fresh.map((n) => ({ ...n, at: Date.now() }))]);
+}
+
+/** S5: the migration notices the user has not confirmed yet, oldest first (text passed through redactText: a stored error message may hold a secret). */
+export function pendingPurposeNotices(home: string) {
+  return readNotices(home).filter((n) => !n.ackedAt).map((n) => ({
+    key: n.key, kind: n.kind, text: redactText(String(n.text ?? "")), botIds: Array.isArray(n.botIds) ? n.botIds : [], at: n.at,
+    ...(n.providerId ? { providerId: n.providerId } : {}),
+  }));
+}
+
+/** S5 「知道了」: marks one notice seen (it is kept, so the migration never raises it again). False when there is no such notice. */
+export function ackPurposeNotice(home: string, key: string): boolean {
+  const cur = readNotices(home);
+  const hit = cur.find((n) => n.key === key);
+  if (!hit) return false;
+  if (!hit.ackedAt) { hit.ackedAt = Date.now(); writeNotices(home, cur); }
+  return true;
 }
 
 interface MigrateDeps {
