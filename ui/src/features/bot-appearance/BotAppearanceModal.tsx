@@ -1,5 +1,5 @@
 // Bot 形象编辑弹窗（R1-12 从 components/BotMotionAvatar.tsx 迁入 features/；渲染与交互不变）。
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { Check } from "../../components/Icons.tsx";
 import { Dialog } from "../../components/ui/Dialog.tsx";
 import { InlineBanner } from "../../components/InlineFeedback.tsx";
@@ -14,6 +14,13 @@ import {
 } from "../../lib/bot-appearance.ts";
 import { cropAvatarFileToDataUrl } from "./avatar-image.ts";
 import { AvatarColorPicker } from "./AvatarColorPicker.tsx";
+
+/**
+ * The ~40 still thumbnails (shapes, expressions, accessories) only depend on their own props, which stay the same for
+ * most clicks (a shape click leaves the shape grid's colour and expression alone, a saving flag or a parent re-render
+ * touches none of them). Memoised, so a click re-renders only the thumbnails whose look actually changed.
+ */
+const AvatarThumb = memo(CraneBotAvatar);
 
 /** A stored colour that is a real custom hex (not a palette id or alias), normalised to #rrggbb. */
 function storedCustomHex(color?: string | null): string | null {
@@ -274,7 +281,7 @@ export function BotAppearanceModal({
                   return <button key={option} type="button" title={label} data-shape-choice={option}
                     aria-label={`选择造型 ${label}`} aria-pressed={selected} disabled={savingStyle}
                     className="crane-avatar-option" onClick={() => void handleSelectShape(option)}>
-                    <CraneBotAvatar seed={seed} shape={option} color={fillColor} size={30} avatarExpression={expression} still />
+                    <AvatarThumb seed={seed} shape={option} color={fillColor} size={30} avatarExpression={expression} still />
                     {selected && <Check aria-hidden className="crane-avatar-option-check" />}
                   </button>;
                 })}
@@ -288,7 +295,7 @@ export function BotAppearanceModal({
                   return <button key={option} type="button" aria-pressed={expression === option}
                     disabled={savingStyle || Boolean(uploadedDataUrl)} className="crane-avatar-option"
                     onClick={() => void handleSelectStyle(option, accessories)}>
-                    <CraneBotAvatar seed={seed} shape={shape} color={fillColor} size={26} avatarExpression={option} still />
+                    <AvatarThumb seed={seed} shape={shape} color={fillColor} size={26} avatarExpression={option} still />
                     {label}
                     {expression === option && <Check aria-hidden className="crane-avatar-option-check" />}
                   </button>;
@@ -304,7 +311,7 @@ export function BotAppearanceModal({
                   return <button key={option ?? "none"} type="button" aria-pressed={selected}
                     disabled={savingStyle || Boolean(uploadedDataUrl)} className="crane-avatar-option"
                     onClick={() => toggleAccessory(option)}>
-                    <CraneBotAvatar seed={seed} shape={shape} color={fillColor} size={26} avatarExpression={expression}
+                    <AvatarThumb seed={seed} shape={shape} color={fillColor} size={26} avatarExpression={expression}
                       avatarAccessory={option ?? undefined} still />
                     {label}
                     {selected && <Check aria-hidden className="crane-avatar-option-check" />}

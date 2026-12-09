@@ -574,25 +574,25 @@ export function CraneBotAvatar({
                 <stop offset=".86" stopColor={toneOf(tone, -0.16)} />
                 <stop offset="1" stopColor={toneOf(tone, -0.26)} />
               </radialGradient>
-              <clipPath id={`${uid}-body`}>{shapeEls()}</clipPath>
-              <radialGradient id={`${uid}-occl`} gradientUnits="userSpaceOnUse" cx="46" cy="40" r="58">
-                <stop offset=".42" stopColor="#000" stopOpacity="0" />
-                <stop offset=".78" stopColor="#000" stopOpacity={isDark ? ".14" : ".12"} />
-                <stop offset="1" stopColor="#000" stopOpacity={isDark ? ".36" : ".34"} />
-              </radialGradient>
+              {!bitmapOk && <><clipPath id={`${uid}-body`}>{shapeEls()}</clipPath>{/* clip + occlusion: the vector fallback only */}
+                <radialGradient id={`${uid}-occl`} gradientUnits="userSpaceOnUse" cx="46" cy="40" r="58">
+                  <stop offset=".42" stopColor="#000" stopOpacity="0" />
+                  <stop offset=".78" stopColor="#000" stopOpacity={isDark ? ".14" : ".12"} />
+                  <stop offset="1" stopColor="#000" stopOpacity={isDark ? ".36" : ".34"} />
+                </radialGradient></>}
               <radialGradient id={`${uid}-shadow`}>
                 <stop offset="0" stopColor="#000" stopOpacity={isDark ? ".5" : ".2"} />
                 <stop offset="1" stopColor="#000" stopOpacity="0" />
               </radialGradient>
-              <radialGradient id={`${uid}-wing-tone`} gradientUnits="userSpaceOnUse" cx="10" cy="-12" r="26">
+              {(shown.includes("feather") || (inky && shown.includes("crest"))) && <radialGradient id={`${uid}-wing-tone`} gradientUnits="userSpaceOnUse" cx="10" cy="-12" r="26">
                 <stop offset="0" stopColor="#ffffff" /><stop offset=".6" stopColor="#f6f1e8" /><stop offset="1" stopColor="#ddd4c6" />
-              </radialGradient>
-              <linearGradient id={`${uid}-plume-tone`} x1="0" y1="0" x2="0" y2="1">
+              </radialGradient>}
+              {!inky && shown.includes("crest") && <linearGradient id={`${uid}-plume-tone`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0" stopColor="#8a8290" /><stop offset="1" stopColor="#4f4957" />
-              </linearGradient>
-              <linearGradient id={`${uid}-deep-tone`} x1="0" y1="0" x2="0" y2="1">
+              </linearGradient>}
+              {(shown.includes("cap") || shown.includes("bow")) /* accessory paints: only those drawn */ && <linearGradient id={`${uid}-deep-tone`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0" stopColor="#4a4560" /><stop offset="1" stopColor="#24222e" />
-              </linearGradient>
+              </linearGradient>}
             </defs>
             <g className="crane-avatar-body" transform={fitTransform}>
               <g data-avatar-plush={tier} data-avatar-material={bitmapOk ? "plush" : "vector"}>
