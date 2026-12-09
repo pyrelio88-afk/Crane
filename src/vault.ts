@@ -1,7 +1,7 @@
 import { BOT_ALLOW_RE, ROLE_ONLY_RE, splitPinnedUse } from "./vault-pins.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { mergeVisionFlags, visionGuess } from "./vision.ts";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { writeJsonAtomic } from "./fs/atomic.ts";
 import { keyFingerprint } from "./accounts.ts";
@@ -285,8 +285,30 @@ export class ProviderVault {
 
   private draft?: { data: VaultFile; dirty: boolean; secrets?: Record<string, string>; secretsDirty: boolean };
 
-  private read(): VaultFile {
-    if (this.draft) return structuredClone(this.draft.data);
+  /**
+   * Parsed providers.json / decrypted keys.json, reused while the file is byte-for-byte the same one (inode, size, mtime and
+   * ctime in ns; every write here is an atomic rename). Without it a "*" role or /api/pool re-read and re-decrypted the whole
+   * store once per channel: O(N²) in the number of channels (300 channels: cold start 0.25 s → 2.9 s).
+   */
+  private memo?: { sig: string; data: VaultFile };
+  private secretsMemo?: { sig: string; secrets: Record<string, string> };
+  private static sig(...files: string[]): string {
+    return files.map((f) => { try { const st = statSync(f, { bigint: true }); return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`; } catch { return "-"; } }).join("|");
+  }
+
+  /** The current store, shared and never to be modified: the draft, the memo, or a fresh read that becomes the memo. */
+  private peek(): VaultFile {
+    if (this.draft) return this.draft.data;
+    const sig = ProviderVault.sig(this.file);
+    if (this.memo?.sig === sig) return this.memo.data;
+    const d = this.readFresh();
+    if (sig !== "-") this.memo = { sig, data: d };
+    return d;
+  }
+  /** A private copy the caller may change. */
+  private read(): VaultFile { return structuredClone(this.peek()); }
+
+  private readFresh(): VaultFile {
     let text: string;
     try { text = readFileSync(this.file, "utf8"); }
     catch (e: any) {
@@ -350,15 +372,18 @@ export class ProviderVault {
   }
   private write(d: VaultFile) {
     if (this.draft) { this.draft.data = JSON.parse(JSON.stringify(d)); this.draft.dirty = true; return; }
-    mkdirSync(join(this.file, ".."), { recursive: true }); writeJsonAtomic(this.file, d);
+    this.memo = undefined; mkdirSync(join(this.file, ".."), { recursive: true }); writeJsonAtomic(this.file, d);
   }
-  private secrets(): Record<string, string> {
-    const s = this.draft ? { ...(this.draft.secrets ??= readSecrets(this.secretsFile)) } : readSecrets(this.secretsFile);
-    registerPoolSecrets(s);
-    return s;
+  /** The decrypted keys, shared and never to be modified (read paths); mutableSecrets() for a copy to change and write back. */
+  private secrets(): Readonly<Record<string, string>> {
+    if (this.draft) { const s = (this.draft.secrets ??= readSecrets(this.secretsFile)); registerPoolSecrets(s); return s; }
+    const sig = ProviderVault.sig(this.secretsFile, join(dirname(this.secretsFile), "master.key"));
+    if (this.secretsMemo?.sig !== sig) { const s = readSecrets(this.secretsFile); registerPoolSecrets(s); this.secretsMemo = { sig, secrets: s }; }
+    return this.secretsMemo.secrets;
   }
+  private mutableSecrets(): Record<string, string> { return { ...this.secrets() }; }
   /** Read paths keep working when the store cannot be decrypted here; writes still refuse to replace it. */
-  private readableSecrets(): { secrets: Record<string, string>; locked: boolean } {
+  private readableSecrets(): { secrets: Readonly<Record<string, string>>; locked: boolean } {
     try { return { secrets: this.secrets(), locked: false }; }
     catch (e) {
       if (e instanceof SecretStoreError) return { secrets: {}, locked: true };
@@ -368,7 +393,7 @@ export class ProviderVault {
   private writeSecrets(s: Record<string, string>) {
     registerPoolSecrets(s); // a new or changed key is redacted from the moment it is saved (BC-22)
     if (this.draft) { this.draft.secrets = { ...s }; this.draft.secretsDirty = true; return; }
-    writeSecrets(this.secretsFile, s);
+    this.secretsMemo = undefined; writeSecrets(this.secretsFile, s);
   }
 
   /** Synchronous, memory-only candidate. Validate roles and busy guards before commit. */
@@ -396,7 +421,7 @@ export class ProviderVault {
           writeFileSync(entry.temp, JSON.stringify(raw, null, 2) + "\n", { flag: "wx", mode: 0o600 });
         }
         if (draft.secretsDirty) {
-          oldSecrets = this.secrets();
+          oldSecrets = this.mutableSecrets();
           this.writeSecrets(draft.secrets!); // deletion remains fail-closed: credentials first
           secretsWritten = true;
         }
@@ -428,10 +453,10 @@ export class ProviderVault {
   }
 
   list(): VaultProvider[] { return this.read().providers; }
-  get(id: string): VaultProvider | undefined { return this.list().find((p) => p.id === id); }
+  get(id: string): VaultProvider | undefined { const p = this.peek().providers.find((x) => x.id === id); return p && structuredClone(p); } // copy one channel, not the whole store (per-channel callers)
   secret(keyId: string): string | undefined { return this.secrets()[keyId]; }
 
-  private readProxies(id: string, s = this.secrets()): string[] {
+  private readProxies(id: string, s: Readonly<Record<string, string>> = this.secrets()): string[] {
     const raw = s[proxySecretKey(id)];
     if (!raw) return [];
     try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : []; }
@@ -511,7 +536,7 @@ export class ProviderVault {
       ...(input.rateWindows?.length ? { rateWindows: input.rateWindows } : {}),
       ...(Array.isArray(input.tags) && input.tags.length ? { tags: input.tags.filter((x) => typeof x === "string").slice(0, 16) } : {}),
     };
-    const s = this.secrets();
+    const s = this.mutableSecrets();
     let secretsTouched = false;
     if (initialKey) {
       p.keys.push(initialKey.key);
@@ -583,7 +608,7 @@ export class ProviderVault {
     if (typeof patch.defaultModel === "string") p.defaultModel = patch.defaultModel.trim() || undefined;
     if (Array.isArray(patch.models)) p.models = patch.models.filter((m) => typeof m === "string").slice(0, 500);
     if (patch.proxies !== undefined) {
-      const s = this.secrets();
+      const s = this.mutableSecrets();
       this.syncProxies(p, s, patch.proxies ?? []);
       this.writeSecrets(s);
     }
@@ -607,7 +632,7 @@ export class ProviderVault {
     const p = d.providers.find((x) => x.id === id);
     if (!p) return false;
     // Prefer dangling metadata over usable orphan credentials if the metadata write fails.
-    const s = this.secrets();
+    const s = this.mutableSecrets();
     for (const k of p.keys) delete s[k.id];
     delete s[proxySecretKey(id)];
     this.writeSecrets(s);
@@ -623,7 +648,7 @@ export class ProviderVault {
     const { key: k, value: v } = makeKey(value, name, p.keys.length, extra);
     if (p.keys.some((key) => key.fp === k.fp)) throw Object.assign(new Error("this key is already in the pool"), { status: 409 });
     p.keys.push(k);
-    const s = this.secrets();
+    const s = this.mutableSecrets();
     s[k.id] = v;
     if (this.readProxies(p.id, s).length) this.syncProxies(p, s);
     this.writeSecrets(s);
@@ -642,7 +667,7 @@ export class ProviderVault {
     const added: VaultKey[] = [];
     let skippedDuplicates = 0;
     let invalidLines = parsed.invalidLines;
-    const s = this.secrets();
+    const s = this.mutableSecrets();
     for (const item of parsed.items) {
       let created: { key: VaultKey; value: string };
       try {
@@ -688,7 +713,7 @@ export class ProviderVault {
     if (patch.expiresAt !== undefined) { if (patch.expiresAt === null || !patch.expiresAt) delete k.expiresAt; else k.expiresAt = new Date(Date.parse(patch.expiresAt)).toISOString(); }
     if (patch.note !== undefined) { if (patch.note === null || !patch.note.trim()) delete k.note; else k.note = patch.note.trim().slice(0, 120); }
     if (patch.only !== undefined) { if (!patch.only) delete k.only; else k.only = patch.only; }
-    const s = this.secrets();
+    const s = this.mutableSecrets();
     if (patch.enabled !== undefined && this.readProxies(p.id, s).length) {
       this.syncProxies(p, s);
       this.writeSecrets(s);
@@ -702,7 +727,7 @@ export class ProviderVault {
     const p = d.providers.find((x) => x.id === id);
     if (!p || !p.keys.some((k) => k.id === keyId)) return false;
     // Keep metadata intact until the encrypted credential removal succeeds.
-    const s = this.secrets();
+    const s = this.mutableSecrets();
     delete s[keyId];
     p.keys = p.keys.filter((k) => k.id !== keyId);
     if (this.readProxies(p.id, s).length) this.syncProxies(p, s);

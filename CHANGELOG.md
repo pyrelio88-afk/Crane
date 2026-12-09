@@ -15,6 +15,7 @@
 - **桌面版（Tauri）：macOS / Linux 上壳被强杀后 Core 残留**，下次启动报「同一主目录已有 Core 在运行」、只能手动结束进程。现在壳握着 Core 的 stdin 管道，壳以任何方式结束管道都会关闭，Core 随即正常关机；另每秒检查是否被过继、壳 pid 是否还在作兜底（三平台，Windows 仍保留作业对象）。万一仍有残留（例如旧版本留下的），启动时只在确认它是桌面 Core 且它的壳已不在时才清理（先等、再 SIGTERM、最后强杀），否则照旧拒绝。Core 的关机改为可重入：第二个关机请求（信号、管道关闭）等第一个完成，不再提前退出。e2e 三平台验证强杀与残留清理。
 - **一个角色文件写坏不再让 Core 起不来**：`roles.d` 里 JSON 截断、不是对象或缺合法 `id` 的文件，按文件名记进角色加载错误（审计 `role_load_failed` 与 Core 日志）并跳过，原样留在磁盘上，其他角色照常启动；一个角色都加载不了时仍像以前一样报错。
 - **`providers.json` 损坏时的报错写明文件路径**（仍拒绝启动、不改数据）。
+- **渠道多时 Core 冷启动和 /api/pool 变慢**：`ProviderVault` 每次取渠道都重读、校验、解密整份 `providers.json` / `keys.json`，角色 `"*"` 展开和 /api/pool 按渠道数各读一遍（O(N²)）。改为按文件 inode/大小/mtime/ctime 复用解析结果，别的进程写入后立即重读。
 
 ### Security
 - **Bot 工作区 Vault 不再交出登录凭据**：`@file:` / `@folder:` 与 Vault 文件接口一律拒读、不列出本机 CLI 的登录文件夹和文件（`.claude/`、`.claude.json`、`.codex/`、`.gemini/`、`.cc-switch/`、`.config/gh`、`.docker/`、`.npmrc`、`.netrc`、`.git-credentials` 等）和 Crane 自己的数据目录（不论叫什么、放在哪）；Crane 数据目录不能挂成 Vault。
