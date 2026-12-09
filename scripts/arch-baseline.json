@@ -36,7 +36,7 @@
     "ui/src/components/CraneBotAvatar.tsx": 654,
     "ui/src/components/FlowDownKit.tsx": 1036,
     "ui/src/components/PluginStoreModal.tsx": 566,
-    "ui/src/components/QuotaConsoleModal.tsx": 1943,
+    "ui/src/components/QuotaConsoleModal.tsx": 1905,
     "ui/src/lib/use-voice-caret.ts": 571,
     "ui/src/modes/agent/AgentModeWorkspace.tsx": 667,
     "ui/src/modes/agent/AgentWorkbench.tsx": 965,
