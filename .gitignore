@@ -41,3 +41,7 @@ scripts/frozen/**/*.png
 
 # 端到端测试产物（截图、性能指标）
 e2e/.out/
+apple/perf/.out/
+apple/App/Crane.xcodeproj/
+apple/App/Mac/Info.plist
+apple/App/iOS/Info.plist

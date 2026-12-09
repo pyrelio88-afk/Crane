@@ -1,0 +1,293 @@
+import CraneKit
+import UIKit
+
+/// The conversation area on iPhone / iPad: UITableView with per-row estimated heights (UIKit then asks for the exact
+/// height only of rows coming on screen), TextKit 2 cells, streaming coalesced to one update per display refresh.
+@MainActor
+final class ConversationViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    let model: ChatModel
+    private(set) var state: SessionState?
+    private(set) var items: [TimelineItem] = []
+    private var caches: [String: RowLayoutCache] = [:]
+    private var cache: RowLayoutCache
+    private let measurer = TextMeasurer()
+
+    let tableView = UITableView(frame: .zero, style: .plain)
+    let composer = UITextView()
+    private let sendButton = UIButton(type: .system)
+    private let bar = UIView()
+    private let statusLabel = UILabel()
+    let clock = FrameClock()
+    var keepClockRunning = false
+
+    private var following = true
+    private var structuralPending = false
+    private var livePending = false
+    private var updatedIds = Set<String>()
+    private var flushQueued = false
+    private var openToken = 0
+
+    init(model: ChatModel) {
+        self.model = model
+        self.cache = RowLayoutCache(measurer: measurer)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.separatorStyle = .none
+        tableView.allowsSelection = false
+        tableView.keyboardDismissMode = .interactive
+        tableView.register(MessageCell.self, forCellReuseIdentifier: MessageCell.reuseId)
+        tableView.accessibilityIdentifier = "conversation"
+        tableView.contentInsetAdjustmentBehavior = .automatic
+
+        bar.backgroundColor = .secondarySystemBackground
+        composer.font = .systemFont(ofSize: Theme.bodySize)
+        composer.layer.cornerRadius = 8
+        composer.backgroundColor = .systemBackground
+        composer.accessibilityIdentifier = "composer"
+        sendButton.setTitle("发送", for: .normal)
+        sendButton.accessibilityIdentifier = "send"
+        sendButton.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
+        statusLabel.font = .systemFont(ofSize: 12)
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.accessibilityIdentifier = "conversation-status"
+
+        for v in [tableView, bar, statusLabel] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [composer, sendButton] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; bar.addSubview(v) }
+        NSLayoutConstraint.activate([
+            statusLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
+            statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            composer.topAnchor.constraint(equalTo: bar.topAnchor, constant: 8),
+            composer.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
+            composer.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -8),
+            composer.heightAnchor.constraint(equalToConstant: 40),
+            sendButton.leadingAnchor.constraint(equalTo: composer.trailingAnchor, constant: 8),
+            sendButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
+            sendButton.centerYAnchor.constraint(equalTo: composer.centerYAnchor),
+            sendButton.widthAnchor.constraint(equalToConstant: 52),
+        ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if cache.setWidth(rowWidth), !items.isEmpty {
+            tableView.reloadData()
+            if following { scrollToBottom() }
+        }
+    }
+
+    private var rowWidth: CGFloat { max(200, tableView.bounds.width) }
+
+    // MARK: opening
+
+    func open(path: String, title: String) async throws {
+        openToken += 1
+        let token = openToken
+        navigationItem.title = title
+        statusLabel.text = state?.path == path ? "" : "正在载入…"
+        let s = try await model.open(path: path)
+        guard token == openToken else { return }
+        show(s)
+        statusLabel.text = ""
+        await settle()
+    }
+
+    private func show(_ s: SessionState) {
+        state = s
+        if let c = caches[s.path] { cache = c } else { cache = RowLayoutCache(measurer: measurer); caches[s.path] = cache }
+        view.layoutIfNeeded()
+        cache.setWidth(rowWidth)
+        items = s.items
+        structuralPending = false
+        livePending = false
+        updatedIds.removeAll()
+        premeasureBottom()
+        tableView.reloadData()
+        scrollToBottom()
+    }
+
+    private func premeasureBottom() {
+        var acc: CGFloat = 0
+        var r = items.count - 1
+        let target = tableView.bounds.height * 2 + 200
+        while r >= 0, acc < target {
+            acc += cache.cachedHeight(items[r]) ?? cache.measure(items[r])
+            r -= 1
+        }
+    }
+
+    func jumpToEarliest() {
+        guard !items.isEmpty else { return }
+        following = false
+        var acc: CGFloat = 0
+        var r = 0
+        let target = tableView.bounds.height * 2 + 200
+        while r < items.count, acc < target {
+            acc += cache.cachedHeight(items[r]) ?? cache.measure(items[r])
+            r += 1
+        }
+        tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+        tableView.layoutIfNeeded()
+        tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+    }
+
+    func scrollToBottom() {
+        following = true
+        guard !items.isEmpty else { return }
+        let last = IndexPath(row: items.count - 1, section: 0)
+        tableView.scrollToRow(at: last, at: .bottom, animated: false)
+        tableView.layoutIfNeeded()
+        tableView.scrollToRow(at: last, at: .bottom, animated: false)
+    }
+
+    // MARK: sending
+
+    @objc private func sendTapped() { Task { await sendCurrent() } }
+
+    func sendCurrent() async {
+        guard let s = state else { return }
+        let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !s.sending else { return }
+        composer.text = ""
+        following = true
+        sendButton.isEnabled = false
+        do {
+            try await model.send(path: s.path, text: text)
+        } catch {
+            statusLabel.text = "发送失败：\(error.localizedDescription)"
+        }
+        flush()
+        sendButton.isEnabled = true
+    }
+
+    // MARK: live updates
+
+    func timelineChanged(_ s: SessionState, _ change: TimelineChange) {
+        guard s === state else { return }
+        let n = s.items.count
+        guard n > 0 else { structuralPending = true; return }
+        let liveOnly = change.inserted.isEmpty && change.removed.isEmpty && !change.reset
+            && change.updated == IndexSet(integer: n - 1) && s.items.last?.id == "live"
+            && items.count == n && items.last?.id == "live"
+        if liveOnly && !structuralPending {
+            livePending = true
+        } else {
+            structuralPending = true
+            for i in change.updated where i < n { updatedIds.insert(s.items[i].id) }
+        }
+        if !clock.isRunning { clock.start() }
+        clock.onFrame = { [weak self] in self?.flushFromClock() }
+    }
+
+    private func flushFromClock() {
+        flush()
+        if !keepClockRunning, !(state?.running ?? false), !structuralPending, !livePending { clock.stop() }
+    }
+
+    func flush() {
+        guard let s = state else { return }
+        if structuralPending {
+            structuralPending = false
+            livePending = false
+            applyStructural(s.items)
+        } else if livePending {
+            livePending = false
+            applyLive(s.items)
+        }
+    }
+
+    private func applyStructural(_ newItems: [TimelineItem]) {
+        let old = items
+        var prefix = 0
+        let m = min(old.count, newItems.count)
+        while prefix < m, old[prefix].id == newItems[prefix].id { prefix += 1 }
+        items = newItems
+        let updated = updatedIds
+        updatedIds.removeAll()
+        for r in prefix..<newItems.count where cache.cachedHeight(newItems[r]) == nil { cache.measure(newItems[r]) }
+        var reload: [IndexPath] = []
+        if !updated.isEmpty {
+            for r in 0..<prefix where updated.contains(newItems[r].id) { cache.measure(newItems[r]); reload.append(IndexPath(row: r, section: 0)) }
+        }
+        UIView.performWithoutAnimation {
+            tableView.performBatchUpdates {
+                if old.count > prefix { tableView.deleteRows(at: (prefix..<old.count).map { IndexPath(row: $0, section: 0) }, with: .none) }
+                if newItems.count > prefix { tableView.insertRows(at: (prefix..<newItems.count).map { IndexPath(row: $0, section: 0) }, with: .none) }
+                if !reload.isEmpty { tableView.reloadRows(at: reload, with: .none) }
+            }
+        }
+        if following { scrollToBottom() }
+    }
+
+    private func applyLive(_ newItems: [TimelineItem]) {
+        items = newItems
+        let row = items.count - 1
+        guard row >= 0 else { return }
+        let item = items[row]
+        let ip = IndexPath(row: row, section: 0)
+        if let cell = tableView.cellForRow(at: ip) as? MessageCell, cell.appendLive(fullText: item.text) {
+            let h = Theme.rowHeight(textHeight: cell.laidOutTextHeight(), kind: item.kind)
+            let old = cache.cachedHeight(item) ?? tableView.rectForRow(at: ip).height
+            cache.setHeight(h, for: item)
+            if abs(h - old) > 0.5 || abs(h - tableView.rectForRow(at: ip).height) > 0.5 {
+                UIView.performWithoutAnimation {
+                    tableView.beginUpdates()
+                    tableView.endUpdates()
+                }
+            }
+        } else {
+            cache.setHeight(cache.heightOrEstimate(item), for: item)
+        }
+        if following { tableView.scrollToRow(at: ip, at: .bottom, animated: false) }
+    }
+
+    // MARK: table
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < items.count else { return 44 }
+        return cache.heightOrEstimate(items[indexPath.row])
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < items.count else { return 44 }
+        let item = items[indexPath.row]
+        return cache.cachedHeight(item) ?? cache.measure(item)
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: MessageCell.reuseId, for: indexPath) as! MessageCell
+        let item = items[indexPath.row]
+        cell.configure(item, content: cache.content(item))
+        return cell
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating else { return }
+        let bottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
+        following = bottom >= scrollView.contentSize.height - 24
+    }
+
+    func settle() async {
+        view.layoutIfNeeded()
+        await clock.nextFrame()
+        await clock.nextFrame()
+    }
+
+    var lastRowText: String { items.last?.text ?? "" }
+}

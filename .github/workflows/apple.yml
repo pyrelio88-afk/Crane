@@ -1,6 +1,7 @@
 name: apple
-# Native Apple clients (apple/). Skeleton stage: CraneKit (the UI-independent Core connection layer) only.
-# The UI framework is not chosen yet, so no app target is built here.
+# Native Apple clients (apple/): CraneKit (UI-independent Core connection layer), the AppKit macOS app and the UIKit
+# iOS app (apple/App, generated with XcodeGen), the conversation-area performance gate (native vs the web UI on the
+# same runner, apple/perf) and XCUITest UI tests. Synthetic placeholder keys only; no network beyond the runner.
 on:
   push:
     paths:
@@ -8,6 +9,7 @@ on:
       - "src/**"
       - "e2e/fake-model.mjs"
       - "scripts/bundle-core.mjs"
+      - "ui/**"
       - ".github/workflows/apple.yml"
   pull_request:
     paths:
@@ -15,6 +17,7 @@ on:
       - "src/**"
       - "e2e/fake-model.mjs"
       - "scripts/bundle-core.mjs"
+      - "ui/**"
       - ".github/workflows/apple.yml"
   workflow_dispatch:
 
@@ -93,3 +96,181 @@ jobs:
           set -o pipefail
           swift test 2>&1 | tee ../../swift-test.log
           grep -h "CRANE-METRIC" ../../swift-test.log || true
+
+  app-macos:
+    name: macOS app (AppKit) — perf gate + XCUITest
+    runs-on: macos-15
+    timeout-minutes: 100
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      PERF_OUT: ${{ github.workspace }}/apple/perf/.out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Core bundle, web UI build, Playwright (web baseline on this runner)
+        run: |
+          npm ci
+          npm --prefix ui ci
+          npm run build:ui
+          node scripts/bundle-core.mjs
+          npx playwright install chromium webkit
+      - name: Toolchain + XcodeGen
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          cd apple/App && xcodegen generate
+      - name: Build Crane.app (Release)
+        working-directory: apple/App
+        run: |
+          set -o pipefail
+          xcodebuild build -project Crane.xcodeproj -scheme CraneMac -configuration Release -derivedDataPath ../../dd-mac \
+            CODE_SIGN_IDENTITY=- 2>&1 | tee ../../build-mac.log | grep -E "error:|warning: .*(Mac|Shared)/|\*\* BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" ../../build-mac.log
+      - name: Perf gate — native macOS
+        timeout-minutes: 25
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture native-macos
+          APP=dd-mac/Build/Products/Release/Crane.app
+          CRANE_PERF_CONTROL="$CONTROL" "$APP/Contents/MacOS/Crane" > "$OUT/app-macos.log" 2>&1 &
+          APP_PID=$!
+          ok=0; wait_done native-macos 1200 || ok=1
+          kill $APP_PID 2>/dev/null || true
+          stop_fixture
+          cat "$OUT/log-native-macos.txt" || true
+          tail -30 "$OUT/app-macos.log" || true
+          exit $ok
+      - name: Perf gate — web UI, Chromium (headed)
+        if: always()
+        timeout-minutes: 40
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture web-chromium
+          node apple/perf/web-bench.mjs --control "$CONTROL" --engine chromium --headed || true
+          stop_fixture
+      - name: Perf gate — web UI, WebKit (headed; the engine the Tauri desktop shell uses on macOS)
+        if: always()
+        timeout-minutes: 40
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture web-webkit
+          node apple/perf/web-bench.mjs --control "$CONTROL" --engine webkit --headed || true
+          stop_fixture
+      - name: Perf summary
+        if: always()
+        run: |
+          node apple/perf/summarize.mjs "$PERF_OUT"
+          rm -f "$PERF_OUT/fixture.json"   # holds the throwaway local-session token of this run's Core
+      - name: XCUITest (macOS)
+        if: always()
+        timeout-minutes: 25
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture uitest-macos CRANE_PERF_EVENTS=600
+          cd apple/App
+          set -o pipefail
+          ok=0
+          TEST_RUNNER_CRANE_CONTROL="$CONTROL" xcodebuild test -project Crane.xcodeproj -scheme CraneMac -derivedDataPath ../../dd-mac-test \
+            -destination "platform=macOS" CODE_SIGN_IDENTITY=- 2>&1 | tee ../../uitest-mac.log | grep -E "Test Case|error:|\*\* TEST|Executed" || ok=1
+          grep -q "\*\* TEST SUCCEEDED \*\*" ../../uitest-mac.log || ok=1
+          stop_fixture
+          exit $ok
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-macos-perf
+          path: |
+            apple/perf/.out/
+            build-mac.log
+            uitest-mac.log
+          if-no-files-found: ignore
+
+  app-ios:
+    name: iOS app (UIKit) — perf gate + XCUITest
+    runs-on: macos-15
+    timeout-minutes: 100
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      PERF_OUT: ${{ github.workspace }}/apple/perf/.out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Core bundle, web UI build, Playwright (web baseline on this runner)
+        run: |
+          npm ci
+          npm --prefix ui ci
+          npm run build:ui
+          node scripts/bundle-core.mjs
+          npx playwright install chromium
+      - name: Toolchain + XcodeGen + simulator
+        id: sim
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          cd apple/App && xcodegen generate
+          UDID=$(../ci/ios-sim.sh)
+          test -n "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep "$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Build Crane for the simulator (Release)
+        working-directory: apple/App
+        run: |
+          set -o pipefail
+          xcodebuild build -project Crane.xcodeproj -scheme CraneMobile -configuration Release -derivedDataPath ../../dd-ios \
+            -destination "id=${{ steps.sim.outputs.udid }}" 2>&1 | tee ../../build-ios.log | grep -E "error:|warning: .*(iOS|Shared)/|\*\* BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" ../../build-ios.log
+      - name: Perf gate — native iOS (simulator)
+        timeout-minutes: 25
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture native-ios
+          UDID=${{ steps.sim.outputs.udid }}
+          xcrun simctl install "$UDID" dd-ios/Build/Products/Release-iphonesimulator/Crane.app
+          SIMCTL_CHILD_CRANE_PERF_CONTROL="$CONTROL" xcrun simctl launch "$UDID" ai.crane.mobile
+          ok=0; wait_done native-ios 1200 || ok=1
+          xcrun simctl terminate "$UDID" ai.crane.mobile || true
+          stop_fixture
+          cat "$OUT/log-native-ios.txt" || true
+          exit $ok
+      - name: Perf gate — web UI, Chromium (headed, same runner)
+        if: always()
+        timeout-minutes: 40
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture web-chromium
+          node apple/perf/web-bench.mjs --control "$CONTROL" --engine chromium --headed || true
+          stop_fixture
+      - name: Perf summary
+        if: always()
+        run: |
+          node apple/perf/summarize.mjs "$PERF_OUT"
+          rm -f "$PERF_OUT/fixture.json"   # holds the throwaway local-session token of this run's Core
+      - name: XCUITest (iOS simulator)
+        if: always()
+        timeout-minutes: 30
+        run: |
+          source apple/ci/perf-lib.sh
+          start_fixture uitest-ios CRANE_PERF_EVENTS=600
+          cd apple/App
+          set -o pipefail
+          ok=0
+          TEST_RUNNER_CRANE_CONTROL="$CONTROL" xcodebuild test -project Crane.xcodeproj -scheme CraneMobile -derivedDataPath ../../dd-ios-test \
+            -destination "id=${{ steps.sim.outputs.udid }}" 2>&1 | tee ../../uitest-ios.log | grep -E "Test Case|error:|\*\* TEST|Executed" || ok=1
+          grep -q "\*\* TEST SUCCEEDED \*\*" ../../uitest-ios.log || ok=1
+          stop_fixture
+          exit $ok
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-ios-perf
+          path: |
+            apple/perf/.out/
+            build-ios.log
+            uitest-ios.log
+          if-no-files-found: ignore

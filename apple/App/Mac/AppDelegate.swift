@@ -1,0 +1,221 @@
+import AppKit
+import CraneKit
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var window: NSWindow!
+    private var core: CoreProcess?
+    private var coordinator: MainCoordinator?
+    private var status: StatusViewController!
+
+    /// Created from main.swift before the run loop starts.
+    nonisolated override init() { super.init() }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        status = StatusViewController()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.animationBehavior = .none          // the open animation adds ~100 ms before first paint
+        window.title = "Crane"
+        window.contentViewController = status
+        window.setContentSize(NSSize(width: 1400, height: 900))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        status.message = "正在连接 Crane Core…"
+        Task { await connect() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.model.stopEvents()
+        core?.stop()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    private func connect() async {
+        do {
+            let endpoint: CoreEndpoint
+            var perf: (PerfReporter, PerfFixture)?
+            switch LaunchMode.fromEnvironment() {
+            case .perf(let control):
+                let r = PerfReporter(control: control, client: "native-macos")
+                let f = try await r.fixture()
+                perf = (r, f)
+                endpoint = f.endpoint
+            case .direct(let ep):
+                endpoint = ep
+            case .desktop:
+                let launch = try CoreLaunch.resolve()
+                let p = CoreProcess(launch: launch)
+                core = p
+                endpoint = try await p.start()
+            }
+            let model = ChatModel(client: CoreClient(endpoint: endpoint))
+            try await model.refreshThreads()
+            try? await model.loadRoles()
+            let c = MainCoordinator(model: model)
+            coordinator = c
+            window.contentViewController = c.split
+            window.setContentSize(NSSize(width: 1400, height: 900))
+            window.center()
+            c.sidebar.reload()
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let firstScreen = Date()
+            if let perf {
+                let (reporter, fixture) = perf
+                c.conversation.keepClockRunning = true
+                c.conversation.clock.start(on: c.conversation.view)
+                await PerfScenario.run(driver: c, reporter: reporter, fixture: fixture, platform: "macOS",
+                                       coldStart: ProcessMetrics.coldStart(firstScreen: firstScreen))
+                NSApp.terminate(nil)
+                return
+            }
+            model.startEvents()
+            c.openFirst()
+        } catch {
+            status.message = "无法连接 Crane Core：\(error.localizedDescription)"
+        }
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于 Crane", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 Crane", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "退出 Crane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+
+        let fileItem = NSMenuItem()
+        main.addItem(fileItem)
+        let file = NSMenu(title: "文件")
+        file.addItem(withTitle: "新会话", action: #selector(newSession(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = file
+
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let edit = NSMenu(title: "编辑")
+        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+
+        let windowItem = NSMenuItem()
+        main.addItem(windowItem)
+        let win = NSMenu(title: "窗口")
+        win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = win
+        NSApp.windowsMenu = win
+        NSApp.mainMenu = main
+    }
+
+    @objc private func newSession(_ sender: Any?) { coordinator?.newSession() }
+}
+
+/// Owns the split view: sidebar on the left, the conversation on the right.
+@MainActor
+final class MainCoordinator: PerfDriver {
+    let model: ChatModel
+    let split = NSSplitViewController()
+    let sidebar: SidebarViewController
+    let conversation: ConversationViewController
+
+    init(model: ChatModel) {
+        self.model = model
+        sidebar = SidebarViewController(model: model)
+        conversation = ConversationViewController(model: model)
+        let side = NSSplitViewItem(sidebarWithViewController: sidebar)
+        side.minimumThickness = 220
+        side.maximumThickness = 380
+        split.addSplitViewItem(side)
+        split.addSplitViewItem(NSSplitViewItem(viewController: conversation))
+        model.onThreadsChanged = { [weak self] in self?.sidebar.reload() }
+        model.onTimelineChanged = { [weak self] s, c in self?.conversation.timelineChanged(s, c) }
+        sidebar.onSelect = { [weak self] t in self?.open(t) }
+        sidebar.onNewSession = { [weak self] in self?.newSession() }
+    }
+
+    func open(_ t: ThreadRow) {
+        guard let path = t.sessionPath else { return }
+        Task { try? await conversation.open(path: path, title: t.displayTitle) }
+    }
+
+    func openFirst() {
+        guard let t = sidebar.rows.first(where: { $0.sessionPath != nil }), let p = t.sessionPath else { return }
+        sidebar.select(path: p)
+        open(t)
+    }
+
+    func newSession() {
+        Task {
+            let role = model.roles.first?.id ?? "coder"
+            guard let path = try? await model.newSession(role: role) else { return }
+            sidebar.reload()
+            if let t = sidebar.select(path: path) { open(t) }
+        }
+    }
+
+    // MARK: PerfDriver
+
+    func perfOpen(path: String, title: String) async throws {
+        sidebar.select(path: path)
+        try await conversation.open(path: path, title: title)
+    }
+
+    func perfJumpToEarliest() async {
+        conversation.jumpToEarliest()
+        await conversation.settle()
+    }
+
+    func perfScrollToBottom() async {
+        conversation.scrollToBottom()
+        await conversation.settle()
+    }
+
+    func perfSendFromComposer(_ text: String) async throws {
+        conversation.composer.string = text
+        await conversation.sendCurrent()
+        await conversation.settle()
+    }
+
+    var perfRowCount: Int { conversation.items.count }
+    var perfLastRowText: String { conversation.lastRowText }
+    func perfFramesStart() { conversation.clock.beginRecording() }
+    func perfFramesStop() -> FrameStats { conversation.clock.endRecording() }
+    func perfMemory() -> JSONValue { ProcessMetrics.memory() }
+}
+
+/// Plain centered message shown while connecting or when Core is unreachable.
+final class StatusViewController: NSViewController {
+    private let label = NSTextField(wrappingLabelWithString: "")
+    var message: String {
+        get { label.stringValue }
+        set { label.stringValue = newValue }
+    }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        label.setAccessibilityIdentifier("status-message")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+        ])
+        view = root
+    }
+}
