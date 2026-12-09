@@ -61,15 +61,13 @@ declare global {
       platform?: string;
       /** "tauri" for the desktop shell (the retired Electron shell left it unset). */
       shell?: string;
-      /** False when the shell keeps the system title bar (Tauri on Windows / Linux): no room is reserved for overlay buttons. */
-      titleBarOverlay?: boolean;
       getPhoneAccess?: () => Promise<any>;
       setPhoneAccess?: (prefs: any) => Promise<any>;
       setTheme?: (payload: any) => Promise<any>;
       getWindowEnv?: () => Promise<any>;
       zoom?: (action: string) => Promise<any>;
       quitApp?: () => Promise<any>;
-      setOverlayCount?: (count: number) => Promise<{ occluded?: boolean; botId?: string | null; snapshotDataUrl?: string | null }> | void;
+      setOverlayCount?: (count: number) => Promise<unknown> | void;
       botView?: DesktopBotView;
       /** The desktop shell derives partition / URL / network from Core by account id; the other fields are ignored. */
       botAccountLogin?: (payload: { accountId: string; url?: string; partition?: string; proxyConfigured?: boolean; title?: string }) => Promise<{ ok: boolean; signedIn?: boolean; windowClosed?: boolean; blocked?: boolean; reason?: string; signInRejected?: boolean; provider?: string }>;
@@ -161,22 +159,10 @@ export function App() {
     };
   }, [setPaired]);
 
-  // Sync Desktop overlay occlusion counter (capturePage snapshot guard) & theme
-  const setOcclusionSnapshot = useAppStore((s) => s.setOcclusionSnapshot);
+  // Tell the desktop shell how many floating layers are open: it hides the native Bot view while any is (BotStage covers the hole).
   useEffect(() => {
-    let current = true;
-    const res = window.CraneDesktop?.setOverlayCount?.(openOverlayCount);
-    if (res && typeof res.then === "function") {
-      void res.then((info) => {
-        if (!current) return;
-        setOcclusionSnapshot(info?.occluded && info?.botId && info?.snapshotDataUrl
-          ? { botId: info.botId, url: info.snapshotDataUrl } : null);
-      }).catch(() => {});
-    } else if (openOverlayCount === 0) {
-      setOcclusionSnapshot(null);
-    }
-    return () => { current = false; };
-  }, [openOverlayCount, setOcclusionSnapshot]);
+    void Promise.resolve(window.CraneDesktop?.setOverlayCount?.(openOverlayCount)).catch(() => {});
+  }, [openOverlayCount]);
 
   useEffect(() => {
     // Desktop shell reports whether materials can blur cheaply; otherwise every glass layer falls back to solid.

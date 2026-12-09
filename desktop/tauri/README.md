@@ -88,7 +88,7 @@ Most of the size is the bundled Node runtime; the AppImage carries WebKitGTK its
 | 单实例、托盘、打开/退出 | 已对齐 | `tauri-plugin-single-instance`；托盘菜单同 Electron（无 macOS 应用菜单里的手机开关，托盘里有） |
 | 手机连接（LAN） | 已对齐 | 重启 Core 加 `--lan`，失败回滚；开启时关窗隐藏到托盘 |
 | 手机连接加密（HTTPS TLS） | **未对齐** | 系统 WebView 不能只信任 Crane 自签证书，主窗口无法加载 `https://127.0.0.1`；`setPhoneAccess({phoneTls:true})` 返回错误，不降低证书校验 |
-| 主题、窗口背景、缩放快捷键、F11、`getWindowEnv` | 已对齐 | Windows / Linux 保留系统标题栏（`titleBarOverlay: false`，顶栏不再留出覆盖按钮的位置）；macOS 用覆盖式标题栏，`.crane-drag` 区域可拖动窗口 |
+| 主题、窗口背景、缩放快捷键、F11、`getWindowEnv` | 已对齐 | Windows / Linux 保留系统标题栏（顶栏不为覆盖式窗口按钮留位置，Electron 时代的 WCO 预留已删除）；macOS 用覆盖式标题栏，`.crane-drag` 区域可拖动窗口 |
 | 主窗口渲染进程崩溃 / 无响应自动恢复 | 已对齐（换实现） | macOS：WebKit 的 web content 进程终止事件，立即用新配对码重载主窗口。Windows / Linux：Tauri 不提供崩溃事件，壳每 5 秒用 `eval` 探一次页面（不受页面计时器节流影响），页面经 IPC 应答；已加载页面连续约 30 秒、刚加载的页面约 90 秒未应答即重载；窗口隐藏或最小化时不计数。10 分钟内最多自动重载 3 次（Electron 是 30 秒内第二次改为弹窗询问）。重载前先隐藏当前 Bot 网页 |
 | Bot 网页渲染进程崩溃 | 部分 | macOS：与 Electron 相同，显示「平台网页意外中断」并拒绝其待定权限请求，用户点刷新重开。Windows / Linux：Bot 网页没有 IPC，无法探活，崩溃后是空白页，需用户点刷新 |
 | GPU 策略、玻璃材质检测 | **未对齐** | 系统 WebView 不提供 GPU 状态；`glass` 固定为 true |

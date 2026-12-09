@@ -984,8 +984,6 @@
   @media (max-width: 760px) {
     .crane-topbar {
       --topbar-start: 8px;
-    }
-    .crane-topbar:not(.crane-topbar-wco) {
       padding-right: 8px;
     }
     .crane-left-resize {

@@ -18,7 +18,7 @@ import { QuotaConsoleModal } from "../components/QuotaConsoleModal.tsx";
 
 describe("Bot workbench", () => {
   beforeEach(() => {
-    useAppStore.setState({ openOverlayCount: 0, occlusionSnapshot: null });
+    useAppStore.setState({ openOverlayCount: 0 });
   });
 
   it("archives a selected Bot out of the roster and restores it through the separate archive list", async () => {
@@ -93,17 +93,14 @@ describe("Bot workbench", () => {
     expect(screen.getByRole("radiogroup", { name: "Bot 平台" }).querySelectorAll('[role="radio"]')).toHaveLength(8);
   });
 
-  it("mounts Electron WebContentsView and shows capturePage occlusion snapshot when modal overlay is open", async () => {
+  it("mounts the native Bot view and covers it with a plain guard while a modal overlay is open", async () => {
     const mountSpy = vi.fn().mockResolvedValue({ ok: true });
     (window as any).CraneDesktop = {
       isDesktopApp: true,
       botView: { mount: mountSpy, setBounds: vi.fn(), hide: vi.fn(), reload: vi.fn(), hibernate: vi.fn() },
     };
 
-    useAppStore.setState({
-      openOverlayCount: 1,
-      occlusionSnapshot: { botId: "muse-1", url: "data:image/png;base64,iVBORw0KGgo=" },
-    });
+    useAppStore.setState({ openOverlayCount: 1 });
 
     render(
       <BotStage
@@ -115,11 +112,12 @@ describe("Bot workbench", () => {
     );
 
     await waitFor(() => expect(mountSpy).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId("webview-occlusion-guard")).toBeInTheDocument();
-    expect(screen.getByTestId("webview-occlusion-snapshot")).toHaveAttribute("src", "data:image/png;base64,iVBORw0KGgo=");
-    expect(screen.getByTestId("webview-occlusion-snapshot")).toHaveAttribute("alt", "");
-    act(() => useAppStore.setState({ occlusionSnapshot: { botId: "other-bot", url: "data:image/png;base64,old-account" } }));
-    expect(screen.queryByTestId("webview-occlusion-snapshot")).toBeNull();
+    const guard = screen.getByTestId("webview-occlusion-guard");
+    expect(guard).toHaveAttribute("aria-hidden", "true");
+    // The shell hides the native view itself (setOverlayCount); the guard is only a plain cover, never a page snapshot.
+    expect(guard.querySelector("img")).toBeNull();
+    act(() => useAppStore.setState({ openOverlayCount: 0 }));
+    expect(screen.queryByTestId("webview-occlusion-guard")).toBeNull();
   });
 
   it("shows the room's finalized content and export actions alongside mention completion", async () => {

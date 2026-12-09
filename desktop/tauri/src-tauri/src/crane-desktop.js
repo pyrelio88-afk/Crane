@@ -27,8 +27,6 @@
     isDesktopApp: true,
     shell: "tauri",
     platform,
-    // Windows and Linux keep the system title bar, so the top bar reserves no room for overlay buttons.
-    titleBarOverlay: platform === "darwin",
     getPhoneAccess: () => call("crane_get_phone_access"),
     setPhoneAccess: (prefs) => call("crane_set_phone_access", { phoneAccess: !!prefs?.phoneAccess, phoneTls: !!prefs?.phoneTls }),
     setTheme: (payload) => call("crane_set_theme", { payload: payload || {} }),

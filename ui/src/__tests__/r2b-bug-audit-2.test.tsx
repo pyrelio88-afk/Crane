@@ -16,7 +16,7 @@ function jsonRes(body: unknown, status = 200) {
 
 beforeEach(() => {
   localStorage.clear();
-  useAppStore.setState({ openOverlayCount: 0, occlusionSnapshot: null, pendingDeletes: [], settingsOpen: false });
+  useAppStore.setState({ openOverlayCount: 0, pendingDeletes: [], settingsOpen: false });
   vi.stubGlobal("fetch", vi.fn(async () => jsonRes({})));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.querySelectorAll("[data-testid=bot-actions-slot]").forEach((el) => el.remove()); });

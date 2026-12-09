@@ -656,8 +656,8 @@ pub async fn crane_set_overlay_count(app: AppHandle, count: f64) -> Result<Value
         if g.overlay > 0 { g.active.clone() } else { None }
     };
     bots.place_active(&app);
-    // No page snapshot in the Tauri shell: the native view is hidden while a dialog covers it.
-    Ok(json!({ "occluded": active.is_some(), "botId": active, "snapshotDataUrl": Value::Null }))
+    // The native view is hidden while a dialog covers it; the UI draws a plain cover in its place (no page snapshot).
+    Ok(json!({ "occluded": active.is_some(), "botId": active }))
 }
 
 #[tauri::command]

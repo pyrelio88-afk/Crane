@@ -19,7 +19,7 @@ function jsonRes(body: unknown, status = 200) {
 
 describe("Bot compute host, preset order, and memory UI", () => {
   beforeEach(() => {
-    useAppStore.setState({ openOverlayCount: 0, occlusionSnapshot: null, pendingDeletes: [] });
+    useAppStore.setState({ openOverlayCount: 0, pendingDeletes: [] });
   });
 
   afterEach(() => {

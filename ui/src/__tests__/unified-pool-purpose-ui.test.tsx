@@ -30,7 +30,7 @@ function stub() {
 }
 
 describe("统一号池：用途在创建时选定并锁定", () => {
-  beforeEach(() => { useAppStore.setState({ openOverlayCount: 0, occlusionSnapshot: null, pendingDeletes: [], mode: "code", quotaOpen: true }); });
+  beforeEach(() => { useAppStore.setState({ openOverlayCount: 0, pendingDeletes: [], mode: "code", quotaOpen: true }); });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); useAppStore.setState({ quotaOpen: false }); });
 
   it("adding an API channel sends the picked purpose (Code by default, Bot when picked) and shows a lock tag on each channel", async () => {

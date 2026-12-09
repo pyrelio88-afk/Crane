@@ -130,7 +130,6 @@ interface AppState {
   evalOpen: boolean;
   soundEnabled: boolean;
   openOverlayCount: number;
-  occlusionSnapshot: { botId: string; url: string } | null;
 
   // Shared live state
   sseStatus: "connecting" | "open" | "closed";
@@ -166,7 +165,6 @@ interface AppState {
   setBotPoolSummary: (v: AppState["botPoolSummary"]) => void;
   /** One account button, two pools: Code mode opens the Code pool, Bot mode the Bot pool. */
   openAccountPool: () => void;
-  setOcclusionSnapshot: (snapshot: AppState["occlusionSnapshot"]) => void;
   setApprovals: (list: PendingApprovalItem[]) => void;
   setInstances: (list: ProviderInstanceSummary[]) => void;
   setQuotas: (q: UnifiedQuotaData) => void;
@@ -237,7 +235,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   evalOpen: false,
   soundEnabled: false,
   openOverlayCount: 0,
-  occlusionSnapshot: null,
   sseStatus: "closed",
   approvals: [],
   instances: [],
@@ -354,7 +351,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSoundEnabled: (soundEnabled) => set({ soundEnabled }),
   setBotPoolSummary: (botPoolSummary) => set({ botPoolSummary }),
   openAccountPool: () => get().setModal(get().mode === "bot" ? "botPoolOpen" : "quotaOpen", true),
-  setOcclusionSnapshot: (occlusionSnapshot) => set({ occlusionSnapshot }),
   setApprovals: (approvals) => set({ approvals }),
   setInstances: (instances) => set({ instances }),
   setQuotas: (quotas) => set({ quotas }),

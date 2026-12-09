@@ -295,16 +295,6 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 .crane-execution-picker .crane-ui-icon-button svg[data-icon="ChevronDown"] { opacity: .72; }
 :is(.crane-topbar, .crane-thread-toolbar, .crane-composer-card) svg[data-icon] { shape-rendering: geometricPrecision; }
 
-/* ------------------------------------------------------------------ iter-1203: window-controls overlay (win32 + linux desktop)
-   A desktop shell with titleBarOverlay paints its min/max/close buttons over the right end of the bar (≈138 DIP). This rule must be
-   UNLAYERED and carry the same :root:not(#\#) weight as the padding-inline rule above, and sit after it, or that rule wins
-   and the bar keeps only 24px on the right (the old layered win32-only 140px reserve in tokens.css lost exactly so).
-   The reserve is the larger of 152px (138 + 14 breathing room) and the real overlay width the browser reports through the
-   titlebar-area env() variables (100vw − x − width), so a larger OS button strip or a zoom change still never covers a control. */
-:root:not(#\#) .crane-topbar.crane-topbar-wco {
-  padding-right: max(152px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 14px));
-}
-
 /* ------------------------------------------------------------------ iter-1203: one left edge for the column (user image 7)
    The column's content used to start 8–14px right of the top bar's icons (section heads x=32, row avatars x=32, the bottom
    设置 icon x=38, while the sidebar toggle's glyph sits at x=24): a visible empty band on the left in the dark theme.

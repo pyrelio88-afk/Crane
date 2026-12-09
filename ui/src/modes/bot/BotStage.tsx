@@ -111,7 +111,6 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
   onOpenConfiguration?: () => void;
 }) {
   const openOverlayCount = useAppStore((s) => s.openOverlayCount);
-  const occlusionSnapshot = useAppStore((s) => s.occlusionSnapshot?.botId === bot.id ? s.occlusionSnapshot.url : null);
   const host = useRef<HTMLDivElement>(null);
   const bridge = window.CraneDesktop?.botView;
   const hasNativeView = typeof bridge?.mount === "function";
@@ -519,10 +518,7 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
           }
           return result ?? { ok: false };
         } : undefined} />}
-      {openOverlayCount > 0 && <div className="absolute inset-0 overflow-hidden" aria-hidden="true" data-testid="webview-occlusion-guard">
-        {occlusionSnapshot ? <img src={occlusionSnapshot} alt="" data-testid="webview-occlusion-snapshot" className="h-full w-full object-cover" />
-          : <div className="h-full w-full bg-[var(--surface-2)]" />}
-      </div>}
+      {openOverlayCount > 0 && <div className="absolute inset-0 overflow-hidden bg-[var(--surface-2)]" aria-hidden="true" data-testid="webview-occlusion-guard" />}
     </div> : <NativePageFeedback bot={bot} platformLabel={platformLabel} state={webCapable ? "browser" : "empty"} externalLink={externalLink}
       onConversation={() => selectView("chat")} onSettings={() => useAppStore.getState().toggleWorkbench(true)} />)
     : bot.presetId === "hermes" && !sessionIdOverride && !archive && !hermes?.configuration ? (
