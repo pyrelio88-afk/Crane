@@ -36,6 +36,7 @@ import { Button } from "./ui/Button.tsx";
 import { keyNeedsReauth, providerNeedsReauth, providerProxyLost, PROXY_LOST_LABEL, PROXY_LOST_TITLE, REAUTH_LABEL, REAUTH_TITLE } from "../lib/pool-credential.ts";
 import { LockedCredentialsReset } from "./LockedCredentialsReset.tsx";
 import { AutoPickMemberList, KeyRoleOnlySelect, LoginAccountsSection, useRoleList } from "./compute/PoolChannelBits.tsx";
+import { VirtualList } from "./compute/VirtualList.tsx";
 import { PURPOSE_REQUIRED, PurposePicker, PurposeTag, type PoolPurpose } from "./compute/PurposePicker.tsx";
 import { AUTH_STATUS_LABELS, CLI_AGENT_OPTIONS, GROUP_STRATEGIES, PICK_MODES, QUICK_VAULT_BRANDS } from "./compute/quota-options.ts";
 
@@ -914,6 +915,9 @@ export function QuotaConsoleModal({
   const apiProviders = poolData.providers.filter((p) => !isLoginChannel(p));
   const loginProviders = poolData.providers.filter(isLoginChannel);
   /** One channel card (API 渠道 and 登录账号 blocks share it). */
+  const instanceKey = useCallback((inst: ProviderInstanceSummary) => inst.id, []);
+  const barKey = useCallback((bar: { id: string }) => bar.id, []);
+  const providerKey = useCallback((prov: any) => String(prov.id), []);
   const providerCard = (prov: any) => {
                 const expanded = expandedProvIds.includes(prov.id);
                 return (
@@ -1148,7 +1152,7 @@ export function QuotaConsoleModal({
         <div className="space-y-4">
           <div className="space-y-3">
             {quotas?.bars?.length ? (
-              quotas.bars.map((bar) => (
+              <VirtualList items={quotas.bars} itemKey={barKey} label="额度" estimate={120} renderItem={(bar) => (
                 <SegmentedBarCard
                   key={bar.id}
                   bar={bar}
@@ -1161,7 +1165,7 @@ export function QuotaConsoleModal({
                       : undefined
                   }
                 />
-              ))
+              )} />
             ) : (
               <div className="py-3 text-xs">
                 <div className="font-semibold text-[var(--fg)]">快速接入本机额度与算力</div>
@@ -1215,8 +1219,7 @@ export function QuotaConsoleModal({
               <PurposePicker className="sm:col-span-2 lg:col-span-4" value={newPurpose} error={newPurposeError} onChange={(p) => { setNewPurpose(p); setNewPurposeError(""); }} />
             </form>
 
-            <div className="space-y-3">
-              {instances.map((inst) => (
+            <VirtualList items={instances} itemKey={instanceKey} label="CLI 账号" estimate={72} renderItem={(inst) => (
                 <div
                   key={inst.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--line)] bg-[var(--panel)] px-4 py-3.5 text-xs"
@@ -1293,8 +1296,7 @@ export function QuotaConsoleModal({
                     </ConfirmActionButton>
                   </div>
                 </div>
-              ))}
-            </div>
+            )} />
           </div>
         </div>
       )}
@@ -1406,13 +1408,11 @@ export function QuotaConsoleModal({
             </form>
 
             <LockedCredentialsReset stores={poolData.lockedCredentialStores} onReset={loadAll} />
-            <div className="space-y-3">
-              {apiProviders.map(providerCard)}
-            </div>
+            <VirtualList items={apiProviders} itemKey={providerKey} renderItem={providerCard} estimate={104} label="API 渠道" />
           </div>
 
           {/* iter-1203：登录账号（订阅 / OAuth 登录）与 API Key 渠道分开显示 */}
-          <LoginAccountsSection count={loginProviders.length} onOpenCli={() => setTab("quotas")}>{loginProviders.map(providerCard)}</LoginAccountsSection>
+          <LoginAccountsSection count={loginProviders.length} onOpenCli={() => setTab("quotas")}><VirtualList items={loginProviders} itemKey={providerKey} renderItem={providerCard} estimate={104} label="登录账号" /></LoginAccountsSection>
         </div>
       )}
 
