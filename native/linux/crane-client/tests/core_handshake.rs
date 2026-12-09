@@ -15,7 +15,7 @@ use crane_client::sync::Cursor;
 use crane_client::timeline::Timeline;
 use serde_json::{json, Value};
 
-const SYNTHETIC_KEY: &str = "sk-native-linux-synthetic-placeholder-0000";
+const SYNTHETIC_KEY: &str = "sk-linux-synthetic-placeholder";
 
 #[test]
 fn real_core_handshake_and_session() {

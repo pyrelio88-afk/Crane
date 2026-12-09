@@ -15,7 +15,7 @@ const [home, entry, modelPort] = process.argv.slice(2);
 if (!home || !entry || !modelPort) { console.error("usage: seed.mjs <home> <core entry> <model port>"); process.exit(2); }
 const TARGET = Number(process.env.BENCH_EVENTS ?? 12500);
 const B_TURNS = Number(process.env.BENCH_B_TURNS ?? 210);
-const SYNTHETIC_KEY = "sk-bench-synthetic-placeholder-0000";
+const SYNTHETIC_KEY = "sk-bench-synthetic-placeholder";
 
 mkdirSync(home, { recursive: true });
 const userHome = join(home, "user-home");
