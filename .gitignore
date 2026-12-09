@@ -31,6 +31,10 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+apple/**/.build/
+apple/**/.swiftpm/
+apple/**/*.xcodeproj/
+apple/**/DerivedData/
 
 # 冻结资产截图只写到仓库外（scripts/frozen/run.mjs 拒绝仓库内输出目录）；以防万一
 scripts/frozen/**/*.png

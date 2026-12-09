@@ -1,0 +1,95 @@
+name: apple
+# Native Apple clients (apple/). Skeleton stage: CraneKit (the UI-independent Core connection layer) only.
+# The UI framework is not chosen yet, so no app target is built here.
+on:
+  push:
+    paths:
+      - "apple/**"
+      - "src/**"
+      - "e2e/fake-model.mjs"
+      - "scripts/bundle-core.mjs"
+      - ".github/workflows/apple.yml"
+  pull_request:
+    paths:
+      - "apple/**"
+      - "src/**"
+      - "e2e/fake-model.mjs"
+      - "scripts/bundle-core.mjs"
+      - ".github/workflows/apple.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cranekit-macos:
+    name: CraneKit (macOS, real Core)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bundle Core (core-dist/cli.mjs, as the app will ship it)
+        run: |
+          npm --prefix ui ci
+          node scripts/bundle-core.mjs
+          test -f core-dist/cli.mjs
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: swift test (unit + integration against the bundled Core)
+        working-directory: apple/CraneKit
+        env:
+          CRANE_CORE_ROOT: ${{ github.workspace }}
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee ../../swift-test.log
+      - name: Metrics
+        if: always()
+        run: grep -h "CRANE-METRIC\|measured \[Time" swift-test.log || true
+
+  cranekit-ios:
+    name: CraneKit (iOS Simulator)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick a simulator
+        id: sim
+        run: |
+          UDID=$(apple/ci/ios-sim.sh)
+          test -n "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep "$UDID"
+      - name: xcodebuild test (CraneKit package on iOS)
+        working-directory: apple/CraneKit
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme CraneKit -destination "id=${{ steps.sim.outputs.udid }}" -skipPackagePluginValidation 2>&1 | tee ../../ios-test.log | grep -E "Test Case|error:|warning: .*CraneKit|\*\* TEST|CRANE-METRIC|Executed" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" ../../ios-test.log
+
+  cranekit-linux:
+    name: CraneKit (Linux cross-check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: swift test (integration runs Core from src/cli.ts)
+        working-directory: apple/CraneKit
+        env:
+          CRANE_CORE_ROOT: ${{ github.workspace }}
+        run: |
+          swift --version
+          set -o pipefail
+          swift test 2>&1 | tee ../../swift-test.log
+          grep -h "CRANE-METRIC" ../../swift-test.log || true
