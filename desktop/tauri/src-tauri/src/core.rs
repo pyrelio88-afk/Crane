@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -29,6 +29,9 @@ pub struct Core {
 #[derive(Default)]
 struct Inner {
     child: Option<Child>,
+    /// Write end of Core's stdin, held for Core's whole life: when this process dies (even `kill -9`) the
+    /// pipe closes and Core shuts itself down (src/shutdown-signals.ts watchParent).
+    lifeline: Option<ChildStdin>,
     port: u16,
     token: Option<String>,
     home: Option<PathBuf>,
@@ -127,6 +130,102 @@ fn pid_alive(pid: u32) -> bool {
             .map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
             .unwrap_or(false)
     }
+}
+
+/// What a process is, for telling a leftover Core from an unrelated process that reuses its pid:
+/// the command line on macOS / Linux, the image name on Windows.
+fn process_identity(pid: u32) -> Option<String> {
+    #[cfg(unix)]
+    {
+        let out = Command::new("ps").args(["-o", "ppid=,command=", "-p", &pid.to_string()]).stderr(Stdio::null()).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!text.is_empty()).then_some(text)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).creation_flags(0x0800_0000).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        text.contains(&format!("\"{pid}\"")).then_some(text)
+    }
+}
+
+/// The shell that started the Core recorded in `state/desktop-shell.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShellRecord {
+    pub shell_pid: u32,
+    pub core_pid: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Previous {
+    /// Nothing (or nothing alive) from before: start.
+    None,
+    /// A Core whose shell is gone (killed outright): stop it, then start.
+    Orphan,
+    /// A Core another running shell owns, or a process we cannot identify: refuse.
+    InUse,
+}
+
+/// Decide about the Core pid found in `desktop.json`. A Core is only treated as a leftover when it is
+/// recognisably a desktop Core (`serve --desktop` on Unix, a node image on Windows) and its shell is gone:
+/// recorded shell dead, or (Unix) re-parented to init / launchd.
+pub(crate) fn classify_previous(core_pid: u32, me: u32, record: Option<ShellRecord>, alive: impl Fn(u32) -> bool, identity: Option<&str>) -> Previous {
+    if core_pid == 0 || core_pid == me || !alive(core_pid) {
+        return Previous::None;
+    }
+    let Some(id) = identity else { return Previous::InUse };
+    let is_core = if cfg!(windows) { id.to_ascii_lowercase().contains("node") } else { id.contains("serve") && id.contains("--desktop") };
+    if !is_core {
+        return Previous::InUse;
+    }
+    let shell_gone = record.is_some_and(|r| r.core_pid == core_pid && r.shell_pid != me && !alive(r.shell_pid));
+    let reparented = !cfg!(windows) && id.split_whitespace().next() == Some("1");
+    if shell_gone || reparented {
+        Previous::Orphan
+    } else {
+        Previous::InUse
+    }
+}
+
+fn read_shell_record(path: &Path) -> Option<ShellRecord> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    Some(ShellRecord { shell_pid: v.get("shellPid")?.as_u64()? as u32, core_pid: v.get("corePid")?.as_u64()? as u32 })
+}
+
+/// Stop a leftover Core: it normally stops itself within seconds of its shell dying, so wait first,
+/// then SIGTERM (its graceful path), then kill.
+fn stop_orphan(pid: u32) {
+    let wait = |secs: u64| {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < deadline {
+            if !pid_alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        !pid_alive(pid)
+    };
+    if wait(10) {
+        log_line(&format!("leftover core {pid} stopped by itself"));
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+        if wait(5) {
+            log_line(&format!("leftover core {pid} stopped (SIGTERM)"));
+            return;
+        }
+        let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).creation_flags(0x0800_0000).status();
+    }
+    wait(5);
+    log_line(&format!("leftover core {pid} killed"));
 }
 
 fn random_secret() -> String {
@@ -236,10 +335,20 @@ impl Core {
         let state_dir = home.join("state");
         fs::create_dir_all(&state_dir).map_err(|e| e.to_string())?;
         let state_file = state_dir.join("desktop.json");
+        let shell_file = state_dir.join("desktop-shell.json");
         if let Ok(text) = fs::read_to_string(&state_file) {
             if let Some(pid) = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.get("pid").and_then(Value::as_u64)) {
-                if pid > 0 && pid as u32 != std::process::id() && pid_alive(pid as u32) {
-                    return Err("Another Crane desktop Core is already running for this home. Close it before starting this app.".into());
+                let pid = pid as u32;
+                match classify_previous(pid, std::process::id(), read_shell_record(&shell_file), pid_alive, process_identity(pid).as_deref()) {
+                    Previous::None => {}
+                    Previous::Orphan => {
+                        log_line(&format!("found a Core ({pid}) left by a shell that is gone; stopping it"));
+                        stop_orphan(pid);
+                        if pid_alive(pid) {
+                            return Err("A Crane Core left over from an earlier run could not be stopped. End it in the task manager, then start Crane again.".into());
+                        }
+                    }
+                    Previous::InUse => return Err("Another Crane desktop Core is already running for this home. Close it before starting this app.".into()),
                 }
             }
         }
@@ -265,8 +374,9 @@ impl Core {
             .current_dir(&root)
             .env("CRANE_HOME", &home)
             .env("CRANE_DESKTOP_SECRET", &secret)
+            .env("CRANE_DESKTOP_PARENT_PID", std::process::id().to_string())
             .env_remove("ELECTRON_RUN_AS_NODE")
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         with_loopback_no_proxy(&mut cmd);
@@ -287,9 +397,12 @@ impl Core {
             pipe_to_log(err, "core!: ");
         }
         let pid = child.id();
+        let lifeline = child.stdin.take();
+        let _ = fs::write(&shell_file, json!({ "shellPid": std::process::id(), "corePid": pid }).to_string());
         {
             let mut g = self.inner.lock().map_err(|_| "core lock")?;
             g.child = Some(child);
+            g.lifeline = lifeline;
             g.home = Some(home.clone());
             g.token = None;
             g.port = 0;
@@ -346,9 +459,9 @@ impl Core {
 
     /// Graceful POST /api/shutdown, then kill after 5 s. Always leaves no Core child behind.
     pub fn stop(&self) {
-        let (child, port, token) = {
+        let (child, port, token, lifeline) = {
             let Ok(mut g) = self.inner.lock() else { return };
-            (g.child.take(), g.port, g.token.take())
+            (g.child.take(), g.port, g.token.take(), g.lifeline.take())
         };
         CORE_PORT.store(0, Ordering::SeqCst);
         let Some(mut child) = child else { return };
@@ -357,6 +470,7 @@ impl Core {
                 log_line(&format!("graceful shutdown: {e}"));
             }
         }
+        drop(lifeline); // closing the pipe is a shutdown request too (when the HTTP one could not be sent)
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             if let Ok(Some(_)) = child.try_wait() {
@@ -382,6 +496,25 @@ pub fn url_encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leftover_core_only_when_recognised_and_its_shell_is_gone() {
+        let core_id = if cfg!(windows) { "\"node.exe\",\"4242\"" } else { "  777 /opt/crane/node core-dist/cli.mjs serve --desktop --port 7788" };
+        let reparented = "    1 /opt/crane/node core-dist/cli.mjs serve --desktop --port 7788";
+        let rec = Some(ShellRecord { shell_pid: 777, core_pid: 4242 });
+        let alive_all = |_: u32| true;
+        let shell_dead = |p: u32| p != 777;
+        assert_eq!(classify_previous(4242, 1000, rec, shell_dead, Some(core_id)), Previous::Orphan);
+        assert_eq!(classify_previous(4242, 1000, rec, alive_all, Some(core_id)), Previous::InUse, "its shell still runs");
+        assert_eq!(classify_previous(4242, 1000, rec, |p| p != 4242, Some(core_id)), Previous::None, "already gone");
+        assert_eq!(classify_previous(4242, 4242, rec, alive_all, Some(core_id)), Previous::None);
+        assert_eq!(classify_previous(4242, 1000, rec, shell_dead, None), Previous::InUse, "cannot identify: never kill");
+        assert_eq!(classify_previous(4242, 1000, rec, shell_dead, Some(if cfg!(windows) { "\"chrome.exe\",\"4242\"" } else { "  1 /usr/bin/vim notes.txt" })), Previous::InUse, "pid reused by another program");
+        assert_eq!(classify_previous(4242, 1000, Some(ShellRecord { shell_pid: 777, core_pid: 9 }), shell_dead, Some(core_id)), Previous::InUse, "record is about another Core");
+        if !cfg!(windows) {
+            assert_eq!(classify_previous(4242, 1000, None, alive_all, Some(reparented)), Previous::Orphan, "old version, re-parented to init");
+        }
+    }
 
     #[test]
     fn verbatim_windows_paths_become_plain() {

@@ -13,10 +13,12 @@
 - **桌面版（Tauri）：主窗口里有 Bot 网页后，壳找不到主窗口**。Tauri 的 `get_webview_window` 在一个窗口挂了多个 webview 时返回空，于是打开过一个 Bot 网页后：第二个 Bot 打不开（报「main window closed」）、Bot 网页的加载状态不再推到界面、托盘「打开 Crane」、主题、缩放、全屏和主窗口看门狗都静默失效。改为分别取窗口（`get_window`）和 Core 页面（`get_webview`）。e2e 新增「Bot 状态事件到达主界面」，并在三平台真实验证带专用代理的 Bot（第二个起的 Bot 都依赖这个修复）。
 - **Windows：每次读写加密凭证都让 Core 卡住十几秒**。DPAPI 经 PowerShell 的 `Add-Type` 加载 `System.Security`，在 Crane 给它的精简环境里每次都会重新「准备模块」（CI 实测 17–28 秒/次），期间 Core 不响应：保存 Key、建带代理的 Bot 超时，退出时等不到 Core 正常关闭。改为按强名称直接加载程序集（约 0.2 秒），环境仍不放行其他变量。Windows 的 tauri 作业新增真实 DPAPI 的 secret-store 测试。
 
+- **桌面版（Tauri）：macOS / Linux 上壳被强杀后 Core 残留**，下次启动报「同一主目录已有 Core 在运行」、只能手动结束进程。现在壳握着 Core 的 stdin 管道，壳以任何方式结束管道都会关闭，Core 随即正常关机；另每秒检查是否被过继、壳 pid 是否还在作兜底（三平台，Windows 仍保留作业对象）。万一仍有残留（例如旧版本留下的），启动时只在确认它是桌面 Core 且它的壳已不在时才清理（先等、再 SIGTERM、最后强杀），否则照旧拒绝。Core 的关机改为可重入：第二个关机请求（信号、管道关闭）等第一个完成，不再提前退出。e2e 三平台验证强杀与残留清理。
+
 ### Removed
 - **移除 Electron 桌面版**：删除 `desktop/electron/`（主进程、preload、Bot 原生网页、GPU 策略、node-pty 宿主、electron-builder 打包配置与依赖）、CI 的 Electron 体积对比作业、`scripts/desktop-startup-benchmark.mjs` 和只为 Electron 写的测试。**Tauri v2 版（`desktop/tauri/`）是唯一的正式桌面版**；Windows 便携版（`desktop/build.mjs`）不变。
 - **升级**：配置、vault、状态都在 `~/.crane`，Tauri 版直接读取，无需迁移；Electron 版的桌面偏好（手机连接开关）在 Tauri 版首次启动时一次性读入，原文件不改不删，原来开着 HTTPS 手机连接的保持关闭。Bot 网页登录态存在 Electron 的 Chromium 分区里，无法搬到系统 WebView，需要重新登录一次（或用「导入会话」）。
-- **随之失去的功能**（详见 `desktop/tauri/README.md`「功能现状」）：带专用代理的 Bot 网页（已在本版恢复，见 Added）；手机连接加密（HTTPS）；macOS / Linux 外壳被强杀时 Core 会残留；Windows / Linux 上 Bot 网页崩溃不能自动发现；GPU 状态与玻璃材质检测；Bot 网页加载失败的分类提示、前进、下载进度和遮挡截图占位。
+- **随之失去的功能**（详见 `desktop/tauri/README.md`「功能现状」）：带专用代理的 Bot 网页（已在本版恢复，见 Added）；手机连接加密（HTTPS）；macOS / Linux 外壳被强杀时 Core 会残留（已在本版修复，见 Fixed）；Windows / Linux 上 Bot 网页崩溃不能自动发现；GPU 状态与玻璃材质检测；Bot 网页加载失败的分类提示、前进、下载进度和遮挡截图占位。
 - **清掉 Electron 留下的界面死代码**：顶栏为覆盖式窗口按钮（WCO / `titleBarOverlay`）预留右侧空间的逻辑、样式和测试；打开对话框时 Bot 网页的截图占位（`occlusionSnapshot` / `snapshotDataUrl`）。Tauri 仍按打开的弹层数隐藏原生 Bot 网页（`setOverlayCount`），界面在原处画纯色遮罩，行为不变。
 - **移除 Magpie 集成**：删除 Magpie 渠道与 OAuth 插件账号的发现和导入（`GET /api/pool/discover-magpie`、`POST /api/pool/import-magpie`）、`usage.jsonl` 用量导入（`POST /api/usage/import-magpie`、`crane usage import-magpie`）、`magpie://` 导入链接、按端口识别 Magpie 本机网关，以及算力舱里的 Magpie 入口、用量来源筛选与 `crane usage --source`。`crane://import-provider` 链接照常可用。
 - **老数据兼容**：已有的 preset `magpie` 渠道（含 `x-magpie-account` / agent 账号）照常加载、标「已停用」、可删除，从不发请求；`state/magpie-usage-sync.json` 原样保留不读；旧版导入的用量记录仍计入统计；旧版迁移进来的 OAuth 插件账号（`magpie-oauth-*`）继续可用。

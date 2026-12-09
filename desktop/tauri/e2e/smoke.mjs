@@ -13,11 +13,13 @@
 //    that the proxies never forward to: any request it receives went around the proxy.
 // 2. Checks that result, that the test page was really fetched by the WebView, the proxy outcomes, and that
 //    Core is gone after quit.
-// 3. Starts the app again normally, kills the shell process outright and checks whether Core went with it
-//    (required on Windows, where a job object ties Core to the shell; recorded only on macOS / Linux).
+// 3. Starts the app again normally, kills the shell process outright and checks that Core went with it (Windows:
+//    the job object; everywhere: Core watches the pipe the shell holds and the shell's pid, src/shutdown-signals.ts).
+// 4. Plants a fake leftover Core (`… serve --desktop`, whose recorded shell is gone) in desktop.json and starts
+//    the app: it must stop the leftover and start normally instead of refusing.
 // On Linux run it under xvfb-run. Prints a table and appends it to $GITHUB_STEP_SUMMARY; exits 1 on a failed check.
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { connect as netConnect, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -246,16 +248,41 @@ check("第二次启动 Core 就绪 / second launch reached Core", Boolean(state)
 if (state) {
   run2.child.kill("SIGKILL"); // TerminateProcess on Windows: no Exit event, no graceful shutdown
   await run2.exited;
-  const gone = await goneWithin(state.pid, 10_000);
-  check(isWindows ? "壳被强杀后 Core 随之结束（作业对象）/ Core ends with a killed shell" : "壳被强杀后 Core 是否随之结束（仅记录）/ Core after a killed shell (recorded)", gone, gone ? "ended" : "still running", isWindows);
+  const gone = await goneWithin(state.pid, 15_000);
+  check("壳被强杀后 Core 随之结束 / Core ends with a killed shell", gone, gone ? "ended" : "still running");
   if (!gone) { try { process.kill(state.pid, "SIGKILL"); } catch {} }
 } else {
   run2.child.kill("SIGKILL");
 }
 
+// ---------------------------------------------------------------- 3. a leftover Core from a killed shell
+const home3 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-orphan-"));
+const fake = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)", "--", "serve", "--desktop"], { stdio: "ignore", detached: !isWindows });
+fake.unref();
+await sleep(500);
+const deadShell = await new Promise((r) => { const p = spawn(process.execPath, ["-e", ""], { stdio: "ignore" }); p.on("exit", () => r(p.pid)); });
+mkdirSync(join(home3, "state"), { recursive: true });
+writeFileSync(join(home3, "state", "desktop.json"), JSON.stringify({ pid: fake.pid, port: 1, startedAt: Date.now() }));
+writeFileSync(join(home3, "state", "desktop-shell.json"), JSON.stringify({ shellPid: deadShell, corePid: fake.pid }));
+const run3 = launch(home3, {});
+let state3 = null;
+const end3 = Date.now() + 120_000;
+while (Date.now() < end3) {
+  state3 = readJson(join(home3, "state", "desktop.json"));
+  if (state3?.pid && state3.pid !== fake.pid && state3?.port && (await ping(state3.port))) break;
+  state3 = null;
+  await sleep(500);
+}
+check("残留的 Core 被清理 / leftover Core stopped", !alive(fake.pid), `fake pid=${fake.pid} ${alive(fake.pid) ? "still running" : "gone"}`);
+check("清理后正常启动 / started after the cleanup", Boolean(state3), state3 ? `core pid=${state3.pid}` : logTail(home3));
+run3.child.kill("SIGKILL");
+await run3.exited;
+if (state3?.pid) await goneWithin(state3.pid, 15_000);
+try { process.kill(fake.pid, "SIGKILL"); } catch {}
+
 pageServer.close();
 for (const srv of [canary, viaServer, httpProxy, socks]) srv.close();
-for (const dir of [home1, home2]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
+for (const dir of [home1, home2, home3]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
 
 const rows = results.map((r) => `| ${r.ok ? "✅" : r.required ? "❌" : "ℹ️"} | ${r.name} | ${r.detail.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
 const md = [`### Tauri e2e smoke (${process.platform})`, "", "| | check | detail |", "|---|---|---|", ...rows, ""].join("\n");

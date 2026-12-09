@@ -37,7 +37,7 @@ CI: `.github/workflows/tauri.yml` runs `cargo test` and `tauri build` on the thr
 
 | 脚本 / Script | 平台 / Platforms | 内容 / What it checks |
 | :--- | :--- | :--- |
-| `e2e/smoke.mjs` | Linux（xvfb）、macOS、Windows | 以 `CRANE_DESKTOP_SMOKE_TEST=1` 启动（`src-tauri/src/smoke.rs`）：Core 握手（桌面令牌、pid、端口）、主窗口进入 Core 页面并画出统一外壳、页面经回环访问 Core、`window.CraneDesktop` 存在且冻结、IPC 往返、新建 webview Bot 并经 `CraneDesktop.botView.mount` 打开本地测试页（独立分区、加载完成、测试页确由 WebView 请求、加载状态事件推到主界面）、再开四个带专用代理的 Bot（见「功能现状」Bot 专用代理一行）、正常退出后 Core 进程不残留；再启动一次后直接强杀壳进程，检查 Core 是否随之结束（Windows 必须通过，macOS / Linux 只记录） |
+| `e2e/smoke.mjs` | Linux（xvfb）、macOS、Windows | 以 `CRANE_DESKTOP_SMOKE_TEST=1` 启动（`src-tauri/src/smoke.rs`）：Core 握手（桌面令牌、pid、端口）、主窗口进入 Core 页面并画出统一外壳、页面经回环访问 Core、`window.CraneDesktop` 存在且冻结、IPC 往返、新建 webview Bot 并经 `CraneDesktop.botView.mount` 打开本地测试页（独立分区、加载完成、测试页确由 WebView 请求、加载状态事件推到主界面）、再开四个带专用代理的 Bot（见「功能现状」Bot 专用代理一行）、正常退出后 Core 进程不残留；再启动一次后直接强杀壳进程，检查 Core 随之结束（三平台必须通过）；最后放一个壳已不在的假残留 Core，检查启动时清掉它并正常启动 |
 | `test/secret-store.test.ts`（Windows 作业） | Windows | 真实 CurrentUser DPAPI 加解密、只经 stdin/stdout 传数据、不用 `Add-Type`（否则每次十几秒） |
 | `e2e/webdriver.mjs` | Linux（WebKitWebDriver）、Windows（msedgedriver） | 经 `tauri-driver` 驱动真实主窗口：进入 Core 页面、主界面已画出、`window.CraneDesktop` 存在、页面能访问 Core、Core 握手文件与进程存在、经桥调用 `quitApp()` 后 Core 进程不残留。macOS 没有 WKWebView 的 WebDriver，只跑 `smoke.mjs` |
 
@@ -85,7 +85,7 @@ Most of the size is the bundled Node runtime; the AppImage carries WebKitGTK its
 | :--- | :--- | :--- |
 | 启动 Core、握手、配对码进窗口、长期令牌不出进程 | 已对齐 | 同一 `CRANE_DESKTOP_SECRET` + `desktop.json` + bootstrap 流程；同一主目录已有 Core 在跑时拒绝启动 |
 | 退出时结束 Core | 已对齐 | 托盘退出、`quitApp`、关窗都会先 `/api/shutdown`，5 秒未退出再强制结束（e2e 验证 Core 进程不残留） |
-| 壳被强杀时 Core 一起结束 | Windows 已对齐；macOS / Linux **未对齐** | Windows：Core 放进 `KILL_ON_JOB_CLOSE` 作业对象，壳进程以任何方式结束 Core 都随之结束（e2e 强杀验证）。只有 Core 本身在作业里，它启动的进程静默脱离（`SILENT_BREAKAWAY_OK`），所以退出 Crane 不会关掉用户从 Crane 打开的登录终端。macOS / Linux 没有对应机制（Linux 的 `PR_SET_PDEATHSIG` 跟随启动线程而非进程，Core 由一个会结束的启动线程拉起，不能用），壳被 `kill -9` 时 Core 会残留，下次启动会因「同一主目录已有 Core 在运行」拒绝，需要手动结束 |
+| 壳被强杀时 Core 一起结束 | 已对齐（换实现） | 三平台：壳把 Core 的 stdin 管道写端握在手里一直不关，壳以任何方式结束（含 `kill -9`、崩溃）管道都会被系统关闭，Core 收到 EOF 即走正常关机流程（`src/shutdown-signals.ts` 的 `watchParent`）；另外每秒检查自己是否被过继（Unix）、壳的 pid（`CRANE_DESKTOP_PARENT_PID`，读后立即从环境删除）是否还在，作为兜底。Windows 另有 `KILL_ON_JOB_CLOSE` 作业对象：只有 Core 本身在作业里，它启动的进程静默脱离（`SILENT_BREAKAWAY_OK`），所以退出 Crane 不会关掉用户从 Crane 打开的登录终端。**残留清理**：壳启动 Core 后在 `state/desktop-shell.json` 记下 {壳 pid, Core pid}；下次启动若 `desktop.json` 里的 Core 还活着，只有在确认它是桌面 Core（Unix 命令行含 `serve --desktop`，Windows 映像名是 node）且它的壳已不在（记录的壳 pid 已结束，或 Unix 上已过继给 1 号进程）时才当作残留：先等它自己退出 10 秒，再 SIGTERM，最后强杀，然后正常启动；认不出来、或它的壳还在，仍拒绝启动（绝不误杀别的进程）。e2e 三平台验证：强杀壳后 Core 15 秒内结束；放一个假的残留 Core 后启动会清掉它并正常启动 |
 | 单实例、托盘、打开/退出 | 已对齐 | `tauri-plugin-single-instance`；托盘菜单同 Electron（无 macOS 应用菜单里的手机开关，托盘里有） |
 | 手机连接（LAN） | 已对齐 | 重启 Core 加 `--lan`，失败回滚；开启时关窗隐藏到托盘 |
 | 手机连接加密（HTTPS TLS） | **未对齐** | 系统 WebView 不能只信任 Crane 自签证书，主窗口无法加载 `https://127.0.0.1`；`setPhoneAccess({phoneTls:true})` 返回错误，不降低证书校验 |

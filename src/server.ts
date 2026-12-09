@@ -290,7 +290,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
   // Desktop bootstrap secret: kept only as a hash, single use, dropped after 5 wrong tries.
   let desktopSecret = opts.desktop && opts.desktopSecret && opts.desktopSecret.length >= 32 ? createHash("sha256").update(opts.desktopSecret).digest() : null;
   let desktopFails = 0;
-  let shuttingDown = false;
+  let shuttingDown: Promise<void> | undefined; // one shutdown; a second request (signal, the shell's pipe) waits for it
   const botTurns = new Map<string, AbortController>();
   const botTurnKey = (bid: string, scope?: string) => (scope ? `${bid}::${scope}` : bid);
   const isBotRunning = (bid: string, scope?: string) => botTurns.has(botTurnKey(bid, scope));
@@ -3013,9 +3013,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
     // Remove the desktop record only if it is ours (a newer instance may have replaced it).
     if (opts.desktop) try { if (JSON.parse(readFileSync(statePath, "utf8")).pid === process.pid) unlinkSync(statePath); } catch {}
   });
-  async function shutdown() {
-    if (shuttingDown) return;
-    shuttingDown = true;
+  function shutdown() { return (shuttingDown ??= stopEverything()); }
+  async function stopEverything() {
     stopScheduling();
     for (const turn of botTurns.values()) turn.abort();
     await channels.stopAll().catch(() => {});
