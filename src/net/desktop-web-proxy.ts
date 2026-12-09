@@ -11,7 +11,7 @@ import { parseProxyUrl } from "./local-proxy-bridge.ts";
  * from this computer, never from a browser context. The answer carries the proxy's own user name and
  * password, so it is never cached or logged (the password is registered with the redactor by the stores).
  */
-export interface DesktopWebProxy {
+interface DesktopWebProxy {
   scheme: "http" | "https" | "socks5";
   host: string;
   port: number;
@@ -22,7 +22,7 @@ export interface DesktopWebProxy {
 const LOOPBACK = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1|::ffff:127\.\d{1,3}\.\d{1,3}\.\d{1,3})$/;
 
 /** Whether `req` is the desktop shell itself: desktop device, loopback peer, no browser fetch metadata. */
-export function isDesktopShellRequest(req: IncomingMessage, device: { desktop?: boolean } | null | undefined): boolean {
+function isDesktopShellRequest(req: IncomingMessage, device: { desktop?: boolean } | null | undefined): boolean {
   if (!device?.desktop || !LOOPBACK.test(req.socket.remoteAddress ?? "")) return false;
   return req.headers.origin === undefined && !Object.keys(req.headers).some((h) => h.startsWith("sec-fetch-") || h === "x-forwarded-for" || h === "forwarded");
 }
