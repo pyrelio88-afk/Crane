@@ -4,11 +4,13 @@
 //!
 //! Isolation: every partition gets its own WebView data directory (Windows WebView2 environment,
 //! Linux WebKitGTK context) or, on macOS 14+, its own WKWebsiteDataStore (`profile_identifier`).
-//! Anything that cannot be isolated, or a Bot that needs its dedicated proxy, is refused (fail closed).
+//! Anything that cannot be isolated is refused (fail closed). A Bot with a dedicated proxy goes only
+//! through that proxy, set with the WebView's own proxy support (proxy.rs); what a platform cannot do
+//! is refused, never sent over the OS proxy or the local network.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -18,10 +20,10 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, W
 use tauri_plugin_opener::OpenerExt;
 
 use crate::core::{url_encode, Core};
+use crate::proxy::{self, ProxySpec};
 use crate::shell::{ShellState, MAIN};
 
 const ISOLATION_FAILURE: &str = "无法为这个 Bot 建立独立的网页会话，已停止加载（不会改用共享会话）。";
-const PROXY_UNSUPPORTED: &str = "此 Bot 使用专用代理。桌面版暂不支持带专用代理的 Bot 网页（系统 WebView 无法应答代理认证），已停止加载，不会改用系统代理或本机网络。";
 const GOOGLE_HANDOFF: &str = "已打开系统默认浏览器。完成 Google 登录后，可将平台会话导入这个账号。";
 #[cfg(target_os = "macos")]
 const RENDERER_GONE: &str = "平台网页意外中断。重新打开后可继续使用。";
@@ -52,6 +54,7 @@ struct Rec {
     label: String,
     partition: String,
     network: String,
+    proxy_key: Option<String>,
     grants: HashSet<String>,
     once: HashSet<String>,
     loads: u32,
@@ -76,7 +79,16 @@ struct WebSession {
     url: String,
     partition: String,
     network: String,
+    proxy_path: Option<String>,
+    proxy: Option<Arc<ProxySpec>>,
     permissions: Vec<Value>,
+}
+
+/// How a partition reaches the network: its mode and, for "proxy", the dedicated proxy.
+#[cfg_attr(target_os = "macos", allow(dead_code))] // macOS reads only the proxy
+struct Net<'a> {
+    network: &'a str,
+    proxy: Option<&'a ProxySpec>,
 }
 
 // ---------------------------------------------------------------- policy (mirrors bot-views.mjs)
@@ -144,7 +156,7 @@ fn label_for(bot_id: &str, seq: u64) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_major() -> u32 {
+pub(crate) fn macos_major() -> u32 {
     use std::sync::OnceLock;
     static V: OnceLock<u32> = OnceLock::new();
     *V.get_or_init(|| {
@@ -158,18 +170,24 @@ fn macos_major() -> u32 {
 }
 
 /// Apply the partition's isolated profile to a builder; None when this OS cannot isolate it.
-fn isolate<B, D, P>(app: &AppHandle, partition: &str, network: &str, builder: B, data_dir: D, profile: P) -> Option<B>
+/// The partition's WKWebsiteDataStore identifier (macOS 14+).
+fn store_id(partition: &str) -> [u8; 16] {
+    let digest = Sha256::digest(partition.as_bytes());
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
+fn isolate<B, D, P>(app: &AppHandle, partition: &str, net: &Net, builder: B, data_dir: D, profile: P) -> Option<B>
 where
     D: FnOnce(B, PathBuf, Option<String>) -> B,
     P: FnOnce(B, [u8; 16]) -> B,
 {
-    let digest = Sha256::digest(partition.as_bytes());
-    let mut id = [0u8; 16];
-    id.copy_from_slice(&digest[..16]);
+    let id = store_id(partition);
     let _ = (&profile, &id);
     #[cfg(target_os = "macos")]
     {
-        let _ = (app, network, &data_dir);
+        let _ = (app, net, &data_dir);
         if macos_major() < 14 {
             return None;
         }
@@ -180,21 +198,23 @@ where
         let base = app.path().app_local_data_dir().ok()?.join("bot-profiles").join(&sha_hex(partition)[..32]);
         std::fs::create_dir_all(&base).ok()?;
         // WebView2 takes browser arguments per environment (= per data directory): "direct" turns off
-        // the OS proxy for this partition only. WebKitGTK always follows the OS settings (README).
-        let args = if cfg!(windows) && network == "direct" {
-            Some("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --no-proxy-server".to_string())
-        } else {
-            None
-        };
+        // the OS proxy, a dedicated proxy is this partition's only route. WebKitGTK gets the same per
+        // context from proxy::attach.
+        let args = if cfg!(windows) { proxy::webview2_args(net.network, net.proxy) } else { None };
         Some(data_dir(builder, base, args))
     }
 }
 
-fn isolate_webview(app: &AppHandle, partition: &str, network: &str, b: WebviewBuilder<tauri::Wry>) -> Option<WebviewBuilder<tauri::Wry>> {
+fn isolate_webview(app: &AppHandle, partition: &str, net: &Net, b: WebviewBuilder<tauri::Wry>) -> Option<WebviewBuilder<tauri::Wry>> {
+    #[cfg(target_os = "macos")]
+    if let Some(p) = net.proxy {
+        // The view's own configuration carries the proxy on the partition's data store (main thread).
+        return proxy::macos_configuration(store_id(partition), p).ok().map(|c| b.with_webview_configuration(c));
+    }
     isolate(
         app,
         partition,
-        network,
+        net,
         b,
         |b, dir, args| {
             let b = b.data_directory(dir);
@@ -207,11 +227,15 @@ fn isolate_webview(app: &AppHandle, partition: &str, network: &str, b: WebviewBu
     )
 }
 
-fn isolate_window<'a>(app: &AppHandle, partition: &str, network: &str, b: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> Option<WebviewWindowBuilder<'a, tauri::Wry, AppHandle>> {
+fn isolate_window<'a>(app: &AppHandle, partition: &str, net: &Net, b: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> Option<WebviewWindowBuilder<'a, tauri::Wry, AppHandle>> {
+    #[cfg(target_os = "macos")]
+    if let Some(p) = net.proxy {
+        return proxy::macos_configuration(store_id(partition), p).ok().map(|c| b.with_webview_configuration(c));
+    }
     isolate(
         app,
         partition,
-        network,
+        net,
         b,
         |b, dir, args| {
             let b = b.data_directory(dir);
@@ -243,7 +267,7 @@ fn fetch_bot_session(app: &AppHandle, bot_id: &str) -> Result<WebSession, String
         return Err("invalid web session".into());
     }
     let permissions = data.get("permissions").and_then(Value::as_array).cloned().unwrap_or_default();
-    Ok(WebSession { url: url.to_string(), partition, network, permissions })
+    Ok(WebSession { url: url.to_string(), partition, network, proxy_path: proxy_path.map(str::to_string), proxy: None, permissions })
 }
 
 fn fetch_account_session(app: &AppHandle, account_id: &str) -> Result<WebSession, String> {
@@ -252,16 +276,39 @@ fn fetch_account_session(app: &AppHandle, account_id: &str) -> Result<WebSession
     let login = data.get("loginUrl").and_then(Value::as_str).unwrap_or("");
     let url = Url::parse(login).map_err(|_| "invalid account session")?;
     let network = data.get("network").and_then(Value::as_str).unwrap_or("").to_string();
+    let proxy_path = data.get("proxyPath").and_then(Value::as_str).map(str::to_string);
     if data.get("accountId").and_then(Value::as_str) != Some(account_id)
         || !account_partition_allowed(account_id, &partition)
         || !top_level_url_allowed(&url)
         || login == "about:blank"
         || !matches!(network.as_str(), "proxy" | "system" | "direct")
-        || (network == "proxy") != data.get("proxyPath").and_then(Value::as_str).is_some()
+        || (network == "proxy") != proxy_path.is_some()
     {
         return Err("invalid account session".into());
     }
-    Ok(WebSession { url: url.to_string(), partition, network, permissions: vec![] })
+    Ok(WebSession { url: url.to_string(), partition, network, proxy_path, proxy: None, permissions: vec![] })
+}
+
+/// Core's desktop-proxy path for a session: `/api/bots/<id>/desktop-proxy` or `/api/bot-accounts/<id>/desktop-proxy`.
+fn proxy_path_ok(path: &str) -> bool {
+    let id = path.strip_prefix("/api/bots/").or_else(|| path.strip_prefix("/api/bot-accounts/")).and_then(|r| r.strip_suffix("/desktop-proxy"));
+    id.is_some_and(|i| !i.is_empty() && i.len() <= 800 && !i.contains(['/', '?', '#', '\\']) && !i.contains(".."))
+}
+
+/// For a "proxy" session: read the upstream proxy from Core and check this WebView can use it.
+/// Err is the reason shown to the user; the page is not loaded.
+fn with_proxy(app: &AppHandle, mut s: WebSession) -> Result<WebSession, String> {
+    if s.network != "proxy" {
+        return Ok(s);
+    }
+    let path = s.proxy_path.clone().filter(|p| proxy_path_ok(p)).ok_or(proxy::FETCH_FAILURE)?;
+    let data = app.state::<Core>().request("POST", &path, Some(&json!({}))).map_err(|_| proxy::FETCH_FAILURE)?;
+    let spec = ProxySpec::from_core(&data).map_err(|_| proxy::FETCH_FAILURE)?;
+    if let Some(reason) = proxy::unsupported(&spec, proxy::current_os()) {
+        return Err(reason.to_string());
+    }
+    s.proxy = Some(Arc::new(spec));
+    Ok(s)
 }
 
 fn grants_from(list: &[Value]) -> HashSet<String> {
@@ -281,6 +328,41 @@ fn emit(app: &AppHandle, kind: &str, payload: Value) {
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.eval(format!("window.__craneDesktopEmit&&window.__craneDesktopEmit({},{})", json!(kind), payload));
     }
+}
+
+/// A Bot view's builder: navigation, popup, load, download and permission handling.
+fn bot_builder(app: &AppHandle, label: &str, bot_id: &str, start: Url, proxied: bool) -> WebviewBuilder<tauri::Wry> {
+    let (nav_app, popup_app, load_app, dl_app, perm_app) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
+    let popup_label = label.to_string();
+    let (nav_bot, load_bot, dl_bot, perm_bot) = (bot_id.to_string(), bot_id.to_string(), bot_id.to_string(), bot_id.to_string());
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(start))
+        .on_navigation(move |next| {
+            if is_google_oauth(next) {
+                let reason = if proxied { proxy::GOOGLE_BLOCKED } else { GOOGLE_HANDOFF };
+                if !proxied {
+                    let _ = nav_app.opener().open_url(next.as_str(), None::<&str>);
+                }
+                let (a, b) = (nav_app.clone(), nav_bot.clone());
+                std::thread::spawn(move || a.state::<Bots>().set_state(&a, &b, "error", Some(reason), Some("google-oauth")));
+                return false;
+            }
+            top_level_url_allowed(next)
+        })
+        // OAuth / same-site popups open on this Bot's own profile; see popup.rs.
+        .on_new_window(move |next, features| crate::popup::respond(&popup_app, &popup_label, next, features))
+        .on_page_load(move |_view, payload| {
+            if payload.url().as_str() == "about:blank" {
+                return; // the blank start of a surface that is still being set up
+            }
+            let status = if matches!(payload.event(), PageLoadEvent::Finished) { "ready" } else { "loading" };
+            load_app.state::<Bots>().set_state(&load_app, &load_bot, status, None, None);
+        })
+        .on_download(move |_view, event| dl_app.state::<Bots>().download(&dl_app, &dl_bot, event))
+        .on_permission_request(move |view, kind| perm_app.state::<Bots>().permission(&perm_app, &perm_bot, &view, kind));
+    if proxied {
+        builder = builder.initialization_script_for_all_frames(proxy::NO_WEBRTC_SCRIPT);
+    }
+    builder
 }
 
 impl Bots {
@@ -418,38 +500,57 @@ impl Bots {
             label_for(bot_id, g.seq)
         };
         let url = Url::parse(&s.url).map_err(|e| e.to_string())?;
-        let (nav_app, popup_app, load_app, dl_app, perm_app) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
-        let popup_label = label.clone();
-        let (nav_bot, load_bot, dl_bot, perm_bot) = (bot_id.to_string(), bot_id.to_string(), bot_id.to_string(), bot_id.to_string());
-        let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
-            .on_navigation(move |next| {
-                if is_google_oauth(next) {
-                    let _ = nav_app.opener().open_url(next.as_str(), None::<&str>);
-                    let (a, b) = (nav_app.clone(), nav_bot.clone());
-                    std::thread::spawn(move || a.state::<Bots>().set_state(&a, &b, "error", Some(GOOGLE_HANDOFF), Some("google-oauth")));
-                    return false;
-                }
-                top_level_url_allowed(next)
-            })
-            // OAuth / same-site popups open on this Bot's own profile; see popup.rs.
-            .on_new_window(move |next, features| crate::popup::respond(&popup_app, &popup_label, next, features))
-            .on_page_load(move |_view, payload| {
-                let status = if matches!(payload.event(), PageLoadEvent::Finished) { "ready" } else { "loading" };
-                load_app.state::<Bots>().set_state(&load_app, &load_bot, status, None, None);
-            })
-            .on_download(move |_view, event| dl_app.state::<Bots>().download(&dl_app, &dl_bot, event))
-            .on_permission_request(move |view, kind| perm_app.state::<Bots>().permission(&perm_app, &perm_bot, &view, kind));
-        let builder = isolate_webview(app, &s.partition, &s.network, builder).ok_or(ISOLATION_FAILURE)?;
-        let window = app.get_webview_window(MAIN).ok_or("main window closed")?;
+        let proxied = s.proxy.is_some();
+        // A surface that needs its network set up first (a proxied one anywhere; any on Linux, where the
+        // partition's context carries the mode) starts blank and navigates once the setup is done.
+        let setup = proxied || cfg!(all(unix, not(target_os = "macos")));
+        let start = if setup { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url.clone() };
         let (pos, size) = self.logical_bounds(app).unwrap_or((LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)));
-        window.as_ref().window().add_child(builder, pos, size).map_err(|e| {
-            crate::core::log_line(&format!("bot view create failed: {e}"));
-            ISOLATION_FAILURE.to_string()
-        })?;
+        if setup {
+            let (a, partition, network, spec, l, bot) = (app.clone(), s.partition.clone(), s.network.clone(), s.proxy.clone(), label.clone(), bot_id.to_string());
+            on_main(app, move || -> Result<(), String> {
+                let builder = bot_builder(&a, &l, &bot, start, spec.is_some());
+                let net = Net { network: &network, proxy: spec.as_deref() };
+                let builder = isolate_webview(&a, &partition, &net, builder).ok_or(if spec.is_some() { proxy::SETUP_FAILURE } else { ISOLATION_FAILURE })?;
+                let window = a.get_webview_window(MAIN).ok_or("main window closed")?;
+                let view = window.as_ref().window().add_child(builder, pos, size).map_err(|e| {
+                    crate::core::log_line(&format!("bot view create failed: {e}"));
+                    ISOLATION_FAILURE.to_string()
+                })?;
+                if let Err(e) = proxy::attach(&view, spec.clone(), &network).and_then(|_| view.navigate(url).map_err(|e| e.to_string())) {
+                    crate::core::log_line(&format!("bot view {l}: network setup failed: {e}"));
+                    let _ = view.close();
+                    return Err(if spec.is_some() { proxy::SETUP_FAILURE.to_string() } else { ISOLATION_FAILURE.to_string() });
+                }
+                if let Some(p) = spec {
+                    proxy::remember(&l, p);
+                }
+                Ok(())
+            })?;
+        } else {
+            let builder = bot_builder(app, &label, bot_id, start, false);
+            let net = Net { network: &s.network, proxy: None };
+            let builder = isolate_webview(app, &s.partition, &net, builder).ok_or(ISOLATION_FAILURE)?;
+            let window = app.get_webview_window(MAIN).ok_or("main window closed")?;
+            window.as_ref().window().add_child(builder, pos, size).map_err(|e| {
+                crate::core::log_line(&format!("bot view create failed: {e}"));
+                ISOLATION_FAILURE.to_string()
+            })?;
+        }
         let mut g = self.inner.lock().map_err(|_| "lock")?;
         g.views.insert(
             bot_id.to_string(),
-            Rec { label, partition: s.partition.clone(), network: s.network.clone(), grants: grants_from(&s.permissions), once: HashSet::new(), loads: 0, last_used: Instant::now(), pin_until: None },
+            Rec {
+                label,
+                partition: s.partition.clone(),
+                network: s.network.clone(),
+                proxy_key: s.proxy.as_ref().map(|p| p.key()),
+                grants: grants_from(&s.permissions),
+                once: HashSet::new(),
+                loads: 0,
+                last_used: Instant::now(),
+                pin_until: None,
+            },
         );
         Ok(())
     }
@@ -548,6 +649,17 @@ impl Bots {
     }
 }
 
+/// Run `f` on the main thread and wait for it (webview creation plus its setup in one main-thread turn,
+/// so nothing the page does can run before the setup).
+fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f());
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "webview setup timed out".to_string())?
+}
+
 // ---------------------------------------------------------------- commands
 
 fn blocked(reason: &str) -> Value {
@@ -573,14 +685,17 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
         Ok(s) => s,
         Err(_) => return Ok(blocked("无法确认原生网页的账号设置，请检查网页和代理配置后重试。")),
     };
-    if session.network == "proxy" {
-        return Ok(blocked(PROXY_UNSUPPORTED));
-    }
-    // Hide whatever was showing; reuse this Bot's warm view only when its partition and network are unchanged.
+    let a = app.clone();
+    let session = match blocking(move || with_proxy(&a, session)).await? {
+        Ok(s) => s,
+        Err(reason) => return Ok(blocked(&reason)),
+    };
+    let proxy_key = session.proxy.as_ref().map(|p| p.key());
+    // Hide whatever was showing; reuse this Bot's warm view only when its partition and network (and proxy) are unchanged.
     let (previous, reuse, stale) = {
         let mut g = bots.inner.lock().map_err(|_| "lock")?;
         let previous = g.active.take().filter(|p| p != &bot_id).and_then(|p| g.views.get(&p).map(|r| r.label.clone()));
-        let reuse = g.views.get(&bot_id).is_some_and(|r| r.partition == session.partition && r.network == session.network);
+        let reuse = g.views.get(&bot_id).is_some_and(|r| r.partition == session.partition && r.network == session.network && r.proxy_key == proxy_key);
         let stale = if reuse { None } else { g.views.remove(&bot_id).map(|r| r.label) };
         (previous, reuse, stale)
     };
@@ -591,8 +706,11 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
         let _ = v.close();
     }
     let reuse = reuse && bots.webview(&app, &bot_id).is_some();
+    let permissions = session.permissions.clone();
+    let (network, partition) = (session.network.clone(), session.partition.clone());
     if !reuse {
-        if let Err(reason) = bots.create_view(&app, &bot_id, &session) {
+        let (a, id) = (app.clone(), bot_id.clone());
+        if let Err(reason) = blocking(move || a.state::<Bots>().create_view(&a, &id, &session)).await? {
             return Ok(blocked(&reason));
         }
     }
@@ -601,12 +719,12 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
         g.active = Some(bot_id.clone());
         if let Some(r) = g.views.get_mut(&bot_id) {
             r.last_used = Instant::now();
-            r.grants = grants_from(&session.permissions);
+            r.grants = grants_from(&permissions);
         }
     }
     bots.place_active(&app);
-    let state = json!({ "botId": bot_id, "status": if reuse { "ready" } else { "loading" }, "network": session.network, "canGoBack": false, "canGoForward": false });
-    Ok(json!({ "ok": true, "botId": bot_id, "partition": session.partition, "state": state }))
+    let state = json!({ "botId": bot_id, "status": if reuse { "ready" } else { "loading" }, "network": network, "canGoBack": false, "canGoForward": false });
+    Ok(json!({ "ok": true, "botId": bot_id, "partition": partition, "state": state }))
 }
 
 fn parse_bounds(v: &Value) -> Option<(f64, f64, f64, f64)> {
@@ -669,8 +787,11 @@ pub async fn crane_bot_view_navigate(app: AppHandle, bot_id: String, url: String
     let bots = app.state::<Bots>();
     let Some(view) = bots.webview(&app, &bot_id) else { return Ok(json!({ "ok": false })) };
     if is_google_oauth(&target) {
-        let _ = app.opener().open_url(target.as_str(), None::<&str>);
-        bots.set_state(&app, &bot_id, "error", Some(GOOGLE_HANDOFF), Some("google-oauth"));
+        let proxied = bots.inner.lock().map_err(|_| "lock")?.views.get(&bot_id).is_some_and(|r| r.proxy_key.is_some());
+        if !proxied {
+            let _ = app.opener().open_url(target.as_str(), None::<&str>);
+        }
+        bots.set_state(&app, &bot_id, "error", Some(if proxied { proxy::GOOGLE_BLOCKED } else { GOOGLE_HANDOFF }), Some("google-oauth"));
         return Ok(json!({ "ok": true }));
     }
     Ok(json!({ "ok": view.navigate(target).is_ok() }))
@@ -799,7 +920,9 @@ pub async fn crane_bot_view_open_signin_external(app: AppHandle, bot_id: String)
 
 /// Run `f` against a webview of `partition`: the live Bot view when there is one, else a hidden
 /// throwaway child webview opened on the same isolated profile.
-async fn with_partition_view<T: Send + 'static>(app: &AppHandle, partition: &str, network: &str, f: impl FnOnce(&Webview) -> T + Send + 'static) -> Result<T, String> {
+/// It never loads anything; on Windows it still takes the partition's browser arguments (one WebView2
+/// environment per data directory must keep the same ones).
+async fn with_partition_view<T: Send + 'static>(app: &AppHandle, partition: &str, network: &str, proxy: Option<&ProxySpec>, f: impl FnOnce(&Webview) -> T + Send + 'static) -> Result<T, String> {
     let bots = app.state::<Bots>();
     let live = {
         let g = bots.inner.lock().map_err(|_| "lock")?;
@@ -814,7 +937,8 @@ async fn with_partition_view<T: Send + 'static>(app: &AppHandle, partition: &str
         format!("jar-{}", g.seq)
     };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(Url::parse("about:blank").map_err(|e| e.to_string())?));
-    let builder = isolate_webview(app, partition, network, builder).ok_or(ISOLATION_FAILURE)?;
+    let net = Net { network, proxy: if cfg!(windows) { proxy } else { None } };
+    let builder = isolate_webview(app, partition, &net, builder).ok_or(ISOLATION_FAILURE)?;
     let window = app.get_webview_window(MAIN).ok_or("main window closed")?;
     let view = window.as_ref().window().add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).map_err(|_| ISOLATION_FAILURE.to_string())?;
     let _ = view.hide();
@@ -827,14 +951,22 @@ async fn with_partition_view<T: Send + 'static>(app: &AppHandle, partition: &str
     out
 }
 
-async fn import_into(app: &AppHandle, partition: &str, network: &str, url: &str, value: &str) -> Value {
+async fn import_into(app: &AppHandle, s: WebSession, value: &str) -> Value {
+    // A proxied partition's WebView2 environment needs its proxy arguments even to hold cookies.
+    let a = app.clone();
+    let s = match blocking(move || with_proxy(&a, s)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(reason)) => return json!({ "ok": false, "reason": reason }),
+        Err(e) => return json!({ "ok": false, "reason": e }),
+    };
+    let (partition, network, url) = (s.partition.as_str(), s.network.as_str(), s.url.as_str());
     let parsed = match crate::cookies::parse_session_cookies(value, url) {
         Ok(p) => p,
         Err(reason) => return json!({ "ok": false, "reason": reason }),
     };
     let skipped = parsed.skipped;
     let cookies = parsed.cookies;
-    let result = with_partition_view(app, partition, network, move |v| {
+    let result = with_partition_view(app, partition, network, s.proxy.as_deref(), move |v| {
         let mut imported = 0usize;
         let mut failed = 0usize;
         for c in cookies {
@@ -861,7 +993,7 @@ pub async fn crane_bot_view_import_session(app: AppHandle, bot_id: String, value
     }
     let a = app.clone();
     let Ok(s) = blocking(move || fetch_bot_session(&a, &bot_id)).await? else { return Ok(json!({ "ok": false, "reason": "导入失败" })) };
-    Ok(import_into(&app, &s.partition, &s.network, &s.url, &value).await)
+    Ok(import_into(&app, s, &value).await)
 }
 
 #[tauri::command]
@@ -871,7 +1003,36 @@ pub async fn crane_bot_account_import_session(app: AppHandle, account_id: String
     }
     let a = app.clone();
     let Ok(s) = blocking(move || fetch_account_session(&a, &account_id)).await? else { return Ok(json!({ "ok": false, "reason": "导入失败" })) };
-    Ok(import_into(&app, &s.partition, &s.network, &s.url, &value).await)
+    Ok(import_into(&app, s, &value).await)
+}
+
+/// A pool sign-in window's builder (Google sign-in is handed off, or refused when proxied).
+fn login_builder<'a>(app: &'a AppHandle, l: &str, start: Url, title: String, proxied: bool, google_tx: std::sync::mpsc::Sender<bool>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let (nav_app, popup_app, close_label, popup_label) = (app.clone(), app.clone(), l.to_string(), l.to_string());
+    let mut builder = WebviewWindowBuilder::new(app, l, WebviewUrl::External(start))
+        .title(title)
+        .inner_size(1060.0, 740.0)
+        .min_inner_size(680.0, 480.0)
+        .on_navigation(move |next| {
+            if is_google_oauth(next) {
+                if !proxied {
+                    let _ = nav_app.opener().open_url(next.as_str(), None::<&str>);
+                }
+                let _ = google_tx.send(true);
+                if let Some(w) = nav_app.get_webview_window(&close_label) {
+                    let _ = w.close();
+                }
+                return false;
+            }
+            top_level_url_allowed(next)
+        })
+        .on_new_window(move |next, features| crate::popup::respond(&popup_app, &popup_label, next, features))
+        // The sign-in window is not a download surface; Bot views own per-Bot download folders.
+        .on_download(|_, _| false);
+    if proxied {
+        builder = builder.initialization_script_for_all_frames(proxy::NO_WEBRTC_SCRIPT);
+    }
+    builder
 }
 
 /// Sign a pool account in through the platform's own page, in a window on the account's own profile.
@@ -884,13 +1045,19 @@ pub async fn crane_bot_account_login(app: AppHandle, account_id: String, title: 
     let id = account_id.clone();
     let Ok(s) = blocking(move || fetch_account_session(&a, &id)).await? else { return Ok(blocked("无法确认这个账号的登录设置，请稍后重试。")) };
     let url = Url::parse(&s.url).map_err(|e| e.to_string())?;
+    let proxied = s.network == "proxy";
     if is_google_oauth(&url) {
+        if proxied {
+            return Ok(blocked(proxy::GOOGLE_BLOCKED));
+        }
         let _ = app.opener().open_url(url.as_str(), None::<&str>);
         return Ok(json!({ "ok": true, "signedIn": false, "windowClosed": true, "signInRejected": true, "provider": "Google", "reason": GOOGLE_HANDOFF }));
     }
-    if s.network == "proxy" {
-        return Ok(blocked(PROXY_UNSUPPORTED));
-    }
+    let a = app.clone();
+    let s = match blocking(move || with_proxy(&a, s)).await? {
+        Ok(s) => s,
+        Err(reason) => return Ok(blocked(&reason)),
+    };
     let bots = app.state::<Bots>();
     let label = {
         let mut g = bots.inner.lock().map_err(|_| "lock")?;
@@ -901,29 +1068,38 @@ pub async fn crane_bot_account_login(app: AppHandle, account_id: String, title: 
         format!("account-login-{}", g.seq)
     };
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let setup = proxied || cfg!(all(unix, not(target_os = "macos")));
+    let start = if setup { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url.clone() };
+    let title: String = if title.is_empty() { "登录平台账号".to_string() } else { title.chars().take(80).collect() };
     let google_tx = tx.clone();
-    let (nav_app, popup_app, close_label, popup_label) = (app.clone(), app.clone(), label.clone(), label.clone());
-    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.clone()))
-        .title(if title.is_empty() { "登录平台账号".to_string() } else { title.chars().take(80).collect() })
-        .inner_size(1060.0, 740.0)
-        .min_inner_size(680.0, 480.0)
-        .on_navigation(move |next| {
-            if is_google_oauth(next) {
-                let _ = nav_app.opener().open_url(next.as_str(), None::<&str>);
-                let _ = google_tx.send(true);
-                if let Some(w) = nav_app.get_webview_window(&close_label) {
-                    let _ = w.close();
+    const NO_SESSION: &str = "无法为这个账号建立独立的登录会话，已停止打开。";
+    let result = if setup {
+        let (a, partition, network, spec, l, target) = (app.clone(), s.partition.clone(), s.network.clone(), s.proxy.clone(), label.clone(), url.clone());
+        let main = a.clone();
+        let built = blocking(move || {
+            on_main(&main, move || {
+                let net = Net { network: &network, proxy: spec.as_deref() };
+                let failure = if spec.is_some() { proxy::SETUP_FAILURE } else { NO_SESSION };
+                let window = isolate_window(&a, &partition, &net, login_builder(&a, &l, start, title, proxied, google_tx)).ok_or(failure)?.build().map_err(|_| failure.to_string())?;
+                if let Err(e) = proxy::attach(window.as_ref(), spec.clone(), &network).and_then(|_| window.navigate(target).map_err(|e| e.to_string())) {
+                    crate::core::log_line(&format!("sign-in window {l}: network setup failed: {e}"));
+                    let _ = window.close();
+                    return Err(failure.to_string());
                 }
-                return false;
-            }
-            top_level_url_allowed(next)
+                if let Some(p) = spec {
+                    proxy::remember(&l, p);
+                }
+                Ok(window)
+            })
         })
-        .on_new_window(move |next, features| crate::popup::respond(&popup_app, &popup_label, next, features))
-        // The sign-in window is not a download surface; Bot views own per-Bot download folders.
-        .on_download(|_, _| false);
-    let result = match isolate_window(&app, &s.partition, &s.network, builder) {
-        None => Err(blocked("无法为这个账号建立独立的登录会话，已停止打开。")),
-        Some(b) => b.build().map_err(|_| blocked("无法为这个账号建立独立的登录会话，已停止打开。")),
+        .await?;
+        built.map_err(|reason| blocked(&reason))
+    } else {
+        let net = Net { network: &s.network, proxy: None };
+        match isolate_window(&app, &s.partition, &net, login_builder(&app, &label, start, title, proxied, google_tx)) {
+            None => Err(blocked(NO_SESSION)),
+            Some(b) => b.build().map_err(|_| blocked(NO_SESSION)),
+        }
     };
     let window = match result {
         Ok(w) => w,
@@ -942,14 +1118,16 @@ pub async fn crane_bot_account_login(app: AppHandle, account_id: String, title: 
     // Heuristic (as in Electron): cookies for the platform's own host in this profile => signed in.
     let host = url.host_str().unwrap_or("").split('.').collect::<Vec<_>>();
     let site = host[host.len().saturating_sub(2)..].join(".");
-    let signed_in = with_partition_view(&app, &s.partition, &s.network, move |v| {
+    proxy::forget(&label);
+    let signed_in = with_partition_view(&app, &s.partition, &s.network, s.proxy.as_deref(), move |v| {
         v.cookies().map(|list| list.iter().any(|c| c.domain().unwrap_or("").trim_start_matches('.').ends_with(&site))).unwrap_or(false)
     })
     .await
     .unwrap_or(false);
     bots.inner.lock().map_err(|_| "lock")?.logins.remove(&s.partition);
     if google {
-        return Ok(json!({ "ok": true, "signedIn": false, "windowClosed": true, "signInRejected": true, "provider": "Google", "reason": GOOGLE_HANDOFF }));
+        let reason = if proxied { proxy::GOOGLE_BLOCKED } else { GOOGLE_HANDOFF };
+        return Ok(json!({ "ok": true, "signedIn": false, "windowClosed": true, "signInRejected": true, "provider": "Google", "reason": reason }));
     }
     Ok(json!({ "ok": true, "signedIn": signed_in, "windowClosed": true }))
 }

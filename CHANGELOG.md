@@ -7,10 +7,12 @@
 ### Added
 - **统一号池（S1–S5）**：渠道与 CLI 账号创建时二选一「Code / Bot」并锁定（`POST /api/pool`、`/api/pool/import-uri`、`/api/provider-instances` 缺 `purpose` 返回 400，改用途 409）；老数据按原归属迁移、迁移前备份；运行时两边不串用。`GET /api/pool/entries` 一次列出 API 渠道、CLI 账号、本机默认登录、Bot 网页登录与 Bot 专用 Key（只给用途、状态、Key 数量、有无代理与被谁使用，不含 Key、代理、Base URL 与登录身份），并带上还没确认的迁移提示；`POST /api/pool/notices/<key>/ack` 确认后不再出现。
 
+- **桌面版支持带专用代理的 Bot 网页**（可带用户名密码）：不做本机中转，系统 WebView 直接连 Bot 自己的代理且只走它（WebView2 独立环境 + `--proxy-server` + 认证事件；macOS 14+ `WKWebsiteDataStore.proxyConfigurations` + `nw_proxy_config_set_username_and_password`；WebKitGTK 分区上下文代理 + `authenticate`），代理不通或认证失败即加载失败，不回落系统代理或本机网络，WebRTC 关闭。平台限制如实拒绝并说明：Windows 不支持带认证的 SOCKS5（Chromium 无 SOCKS5 认证），macOS 13 及更早不支持，Linux 暂不支持 HTTPS 代理。Core 新增只给桌面壳进程的 `POST /api/bots/<id>/desktop-proxy`、`/api/bot-accounts/<id>/desktop-proxy`；网页会话的 `proxyPath` 改指向它。Linux 上 Bot 的「直连」现在真的直连。
+
 ### Removed
 - **移除 Electron 桌面版**：删除 `desktop/electron/`（主进程、preload、Bot 原生网页、GPU 策略、node-pty 宿主、electron-builder 打包配置与依赖）、CI 的 Electron 体积对比作业、`scripts/desktop-startup-benchmark.mjs` 和只为 Electron 写的测试。**Tauri v2 版（`desktop/tauri/`）是唯一的正式桌面版**；Windows 便携版（`desktop/build.mjs`）不变。
 - **升级**：配置、vault、状态都在 `~/.crane`，Tauri 版直接读取，无需迁移；Electron 版的桌面偏好（手机连接开关）在 Tauri 版首次启动时一次性读入，原文件不改不删，原来开着 HTTPS 手机连接的保持关闭。Bot 网页登录态存在 Electron 的 Chromium 分区里，无法搬到系统 WebView，需要重新登录一次（或用「导入会话」）。
-- **随之失去的功能**（详见 `desktop/tauri/README.md`「功能现状」）：带专用代理的 Bot 网页在桌面版拒绝打开（Tauri 无法应答代理认证，不改走系统代理或直连，不做代理中转），提示改为如实说明暂不支持；手机连接加密（HTTPS）；macOS / Linux 外壳被强杀时 Core 会残留；Windows / Linux 上 Bot 网页崩溃不能自动发现；GPU 状态与玻璃材质检测；Bot 网页加载失败的分类提示、前进、下载进度和遮挡截图占位。
+- **随之失去的功能**（详见 `desktop/tauri/README.md`「功能现状」）：带专用代理的 Bot 网页（已在本版恢复，见 Added）；手机连接加密（HTTPS）；macOS / Linux 外壳被强杀时 Core 会残留；Windows / Linux 上 Bot 网页崩溃不能自动发现；GPU 状态与玻璃材质检测；Bot 网页加载失败的分类提示、前进、下载进度和遮挡截图占位。
 - **清掉 Electron 留下的界面死代码**：顶栏为覆盖式窗口按钮（WCO / `titleBarOverlay`）预留右侧空间的逻辑、样式和测试；打开对话框时 Bot 网页的截图占位（`occlusionSnapshot` / `snapshotDataUrl`）。Tauri 仍按打开的弹层数隐藏原生 Bot 网页（`setOverlayCount`），界面在原处画纯色遮罩，行为不变。
 - **移除 Magpie 集成**：删除 Magpie 渠道与 OAuth 插件账号的发现和导入（`GET /api/pool/discover-magpie`、`POST /api/pool/import-magpie`）、`usage.jsonl` 用量导入（`POST /api/usage/import-magpie`、`crane usage import-magpie`）、`magpie://` 导入链接、按端口识别 Magpie 本机网关，以及算力舱里的 Magpie 入口、用量来源筛选与 `crane usage --source`。`crane://import-provider` 链接照常可用。
 - **老数据兼容**：已有的 preset `magpie` 渠道（含 `x-magpie-account` / agent 账号）照常加载、标「已停用」、可删除，从不发请求；`state/magpie-usage-sync.json` 原样保留不读；旧版导入的用量记录仍计入统计；旧版迁移进来的 OAuth 插件账号（`magpie-oauth-*`）继续可用。

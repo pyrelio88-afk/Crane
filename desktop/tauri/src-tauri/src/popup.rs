@@ -4,6 +4,8 @@
 //! WKWebViewConfiguration, via `window_features`), so a sign-in finished in the popup lands in that
 //! Bot's own session and `window.opener` still works. Google sign-in goes to the system browser (Google
 //! refuses embedded WebViews); any other site opens in the system browser; anything else is denied.
+//! A surface with a dedicated proxy never hands anything to the system browser (it would not go
+//! through the proxy): those popups are denied, and its child popups get the same proxy (proxy.rs).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -68,13 +70,18 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// The `on_new_window` answer for a Bot surface whose webview is labelled `opener_label`.
 pub fn respond(app: &AppHandle, opener_label: &str, target: Url, features: NewWindowFeatures) -> NewWindowResponse<Wry> {
     let opener = app.get_webview(opener_label).and_then(|v| v.url().ok());
+    let proxy = crate::proxy::for_label(opener_label);
     match decide(&target, opener.as_ref()) {
         Popup::Deny => NewWindowResponse::Deny,
+        Popup::External if proxy.is_some() => {
+            crate::core::log_line("bot popup to another site denied: the system browser would bypass the dedicated proxy");
+            NewWindowResponse::Deny
+        }
         Popup::External => {
             let _ = app.opener().open_url(target.as_str(), None::<&str>);
             NewWindowResponse::Deny
         }
-        Popup::Child { auth } => match open_child(app, auth, features) {
+        Popup::Child { auth } => match open_child(app, auth, features, proxy) {
             Ok(window) => NewWindowResponse::Create { window },
             Err(e) => {
                 crate::core::log_line(&format!("bot popup failed: {e}"));
@@ -84,12 +91,13 @@ pub fn respond(app: &AppHandle, opener_label: &str, target: Url, features: NewWi
     }
 }
 
-fn open_child(app: &AppHandle, auth: bool, features: NewWindowFeatures) -> tauri::Result<tauri::WebviewWindow> {
+fn open_child(app: &AppHandle, auth: bool, features: NewWindowFeatures, proxy: Option<std::sync::Arc<crate::proxy::ProxySpec>>) -> tauri::Result<tauri::WebviewWindow> {
     let label = format!("bot-popup-{}", SEQ.fetch_add(1, Ordering::SeqCst) + 1);
+    let proxied = proxy.is_some();
     let (nav_app, nav_label, popup_app, popup_label) = (app.clone(), label.clone(), app.clone(), label.clone());
     let blank = Url::parse("about:blank").expect("about:blank");
     // Our size first, then the page's requested features (which also carry the opener's profile).
-    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .title(if auth { "登录" } else { "Crane" })
         .inner_size(if auth { 560.0 } else { 520.0 }, 700.0)
         .minimizable(!auth)
@@ -99,7 +107,9 @@ fn open_child(app: &AppHandle, auth: bool, features: NewWindowFeatures) -> tauri
         })
         .on_navigation(move |next| {
             if is_google_oauth(next) {
-                let _ = nav_app.opener().open_url(next.as_str(), None::<&str>);
+                if !proxied {
+                    let _ = nav_app.opener().open_url(next.as_str(), None::<&str>);
+                }
                 let (a, l) = (nav_app.clone(), nav_label.clone());
                 std::thread::spawn(move || {
                     if let Some(w) = a.get_webview_window(&l) {
@@ -114,7 +124,20 @@ fn open_child(app: &AppHandle, auth: bool, features: NewWindowFeatures) -> tauri
         // A popup is neither a download surface nor a place to grant devices (the Bot view owns both).
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny);
-    builder.build()
+    if proxied {
+        builder = builder.initialization_script_for_all_frames(crate::proxy::NO_WEBRTC_SCRIPT);
+    }
+    let window = builder.build()?;
+    // Same profile as the opener, so already the same proxy and nothing else (WebView2 environment, WebKitGTK
+    // context, WKWebsiteDataStore); the proxy's sign-in answer is per view on Windows / Linux. If it is not in
+    // place in time, a proxy challenge fails (never a direct connection) and the opener's sign-in is reused.
+    if let Some(p) = proxy {
+        crate::proxy::remember(&label, p.clone());
+        if let Err(e) = crate::proxy::attach(window.as_ref(), Some(p), "proxy") {
+            crate::core::log_line(&format!("bot popup {label}: proxy sign-in setup: {e}"));
+        }
+    }
+    Ok(window)
 }
 
 #[cfg(test)]

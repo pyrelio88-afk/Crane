@@ -8,6 +8,7 @@ mod core;
 mod job;
 mod popup;
 mod prefs;
+mod proxy;
 mod redact;
 mod shell;
 mod smoke;

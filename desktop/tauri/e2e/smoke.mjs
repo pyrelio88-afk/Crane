@@ -7,13 +7,19 @@
 //    waits for the Core handshake and the main page, checks window.CraneDesktop, creates a webview Bot for a
 //    local test page, mounts it through CraneDesktop.botView.mount, waits for it to load, writes
 //    state/desktop-smoke.json and quits the normal way.
-// 2. Checks that result, that the test page was really fetched by the WebView, and that Core is gone after quit.
+//    It also mounts Bots with a dedicated proxy (CRANE_DESKTOP_SMOKE_PROXY_BOTS): an HTTP proxy with a sign-in,
+//    the same proxy with a wrong password, a proxy that is down, and a SOCKS5 proxy with a sign-in. Their pages
+//    live on made-up `.test` hosts that only this script's proxies can reach, and a "canary" server on loopback
+//    that the proxies never forward to: any request it receives went around the proxy.
+// 2. Checks that result, that the test page was really fetched by the WebView, the proxy outcomes, and that
+//    Core is gone after quit.
 // 3. Starts the app again normally, kills the shell process outright and checks whether Core went with it
 //    (required on Windows, where a job object ties Core to the shell; recorded only on macOS / Linux).
 // On Linux run it under xvfb-run. Prints a table and appends it to $GITHUB_STEP_SUMMARY; exits 1 on a failed check.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request } from "node:http";
+import { connect as netConnect, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +29,7 @@ if (!app || !existsSync(app)) {
   process.exit(2);
 }
 const isWindows = process.platform === "win32";
+const isMac = process.platform === "darwin";
 const results = [];
 const check = (name, ok, detail = "", required = true) => {
   results.push({ name, ok: Boolean(ok), detail: String(detail ?? "").slice(0, 300), required });
@@ -59,6 +66,107 @@ const pageServer = createServer((req, res) => {
 });
 await new Promise((r) => pageServer.listen(0, "127.0.0.1", r));
 const botUrl = `http://127.0.0.1:${pageServer.address().port}/bot`;
+const pagePort = pageServer.address().port;
+
+// ---------------------------------------------------------------- dedicated-proxy fixtures (synthetic sign-ins)
+// Requests that reach the canary bypassed the proxy (the proxies refuse to forward there).
+const canaryHits = [];
+const canary = createServer((req, res) => { canaryHits.push(req.url); res.writeHead(204).end(); });
+await new Promise((r) => canary.listen(0, "127.0.0.1", r));
+const canaryPort = canary.address().port;
+const PROXY_USER = "crane-e2e", PROXY_PASS = "synthetic-proxy-pass-7f3a";
+const FAKE_HOSTS = new Set(["crane-e2e-proxied.test", "crane-e2e-wrongpass.test", "crane-e2e-socks.test"]);
+const viaPage = []; // requests the page server got through a proxy: { path, via }
+const proxiedPage = (path) => `<!doctype html><title>Crane E2E proxied</title><h1>${path}</h1>`
+  + `<img src="http://127.0.0.1:${canaryPort}/leak-img${path}" width="1" height="1">`
+  + `<script>fetch("http://127.0.0.1:${canaryPort}/leak-fetch${path}").catch(()=>{})</script>`;
+const viaServer = createServer((req, res) => {
+  viaPage.push({ path: req.url, via: String(req.headers["x-crane-e2e-via"] ?? "tunnel") });
+  if (req.url === "/favicon.ico") { res.writeHead(404).end(); return; }
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+  res.end(proxiedPage(req.url));
+});
+await new Promise((r) => viaServer.listen(0, "127.0.0.1", r));
+const viaPort = viaServer.address().port;
+
+const httpProxyLog = []; // { kind, target, auth: "ok" | "missing" | "wrong" }
+const authOf = (header) => {
+  if (!header) return "missing";
+  const m = /^Basic\s+(.+)$/i.exec(String(header));
+  return m && Buffer.from(m[1], "base64").toString("utf8") === `${PROXY_USER}:${PROXY_PASS}` ? "ok" : "wrong";
+};
+const httpProxy = createServer((req, res) => {
+  let target;
+  try { target = new URL(req.url); } catch { res.writeHead(400).end(); return; }
+  const auth = authOf(req.headers["proxy-authorization"]);
+  httpProxyLog.push({ kind: "GET", target: target.host, path: target.pathname, auth });
+  if (auth !== "ok") { res.writeHead(407, { "proxy-authenticate": 'Basic realm="crane-e2e"' }).end(); return; }
+  if (!FAKE_HOSTS.has(target.hostname)) { res.writeHead(403).end(); return; }
+  const headers = { ...req.headers, "x-crane-e2e-via": "http-proxy" };
+  delete headers["proxy-authorization"];
+  const up = request({ host: "127.0.0.1", port: viaPort, path: target.pathname + target.search, method: req.method, headers }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
+  up.on("error", () => { try { res.writeHead(502).end(); } catch {} });
+  req.pipe(up);
+});
+httpProxy.on("connect", (req, socket, head) => {
+  const [host] = String(req.url).split(":");
+  const auth = authOf(req.headers["proxy-authorization"]);
+  httpProxyLog.push({ kind: "CONNECT", target: req.url, auth });
+  if (auth !== "ok") { socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="crane-e2e"\r\nContent-Length: 0\r\n\r\n'); return; }
+  if (!FAKE_HOSTS.has(host)) { socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"); return; }
+  const up = netConnect(viaPort, "127.0.0.1", () => { socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"); if (head?.length) up.write(head); up.pipe(socket); socket.pipe(up); });
+  up.on("error", () => socket.destroy());
+  socket.on("error", () => up.destroy());
+});
+await new Promise((r) => httpProxy.listen(0, "127.0.0.1", r));
+const httpProxyPort = httpProxy.address().port;
+
+// Minimal SOCKS5 (RFC 1928 / 1929) with a user name and password; only the fake hosts are reachable.
+const socksLog = []; // { target, auth }
+const socks = createTcpServer((sock) => {
+  let buf = Buffer.alloc(0), stage = "greet", auth = "missing";
+  sock.on("error", () => {});
+  sock.on("data", function onData(chunk) {
+    buf = Buffer.concat([buf, chunk]);
+    if (stage === "greet" && buf.length >= 2 && buf.length >= 2 + buf[1]) {
+      const methods = buf.subarray(2, 2 + buf[1]);
+      buf = buf.subarray(2 + buf[1]);
+      if (!methods.includes(0x02)) { socksLog.push({ target: "", auth: "missing" }); sock.end(Buffer.from([5, 0xff])); return; }
+      sock.write(Buffer.from([5, 2])); stage = "auth";
+    }
+    if (stage === "auth" && buf.length >= 2) {
+      const ul = buf[1]; if (buf.length < 3 + ul) return; const pl = buf[2 + ul]; if (buf.length < 3 + ul + pl) return;
+      const user = buf.subarray(2, 2 + ul).toString(), pass = buf.subarray(3 + ul, 3 + ul + pl).toString();
+      buf = buf.subarray(3 + ul + pl);
+      auth = user === PROXY_USER && pass === PROXY_PASS ? "ok" : "wrong";
+      if (auth !== "ok") { socksLog.push({ target: "", auth }); sock.end(Buffer.from([1, 1])); return; }
+      sock.write(Buffer.from([1, 0])); stage = "request";
+    }
+    if (stage === "request" && buf.length >= 5) {
+      const atyp = buf[3];
+      let host = "", end = 0;
+      if (atyp === 3) { const n = buf[4]; if (buf.length < 7 + n) return; host = buf.subarray(5, 5 + n).toString(); end = 5 + n; }
+      else if (atyp === 1) { if (buf.length < 10) return; host = [...buf.subarray(4, 8)].join("."); end = 8; }
+      else { sock.end(Buffer.from([5, 8, 0, 1, 0, 0, 0, 0, 0, 0])); return; }
+      const port = buf.readUInt16BE(end); const rest = buf.subarray(end + 2);
+      socksLog.push({ target: `${host}:${port}`, auth });
+      sock.off("data", onData);
+      if (!FAKE_HOSTS.has(host)) { sock.end(Buffer.from([5, 2, 0, 1, 0, 0, 0, 0, 0, 0])); return; }
+      const up = netConnect(viaPort, "127.0.0.1", () => { sock.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0])); if (rest.length) up.write(rest); up.pipe(sock); sock.pipe(up); });
+      up.on("error", () => sock.destroy());
+    }
+  });
+});
+await new Promise((r) => socks.listen(0, "127.0.0.1", r));
+const socksPort = socks.address().port;
+// A port with nothing listening: the "proxy is down" case.
+const deadPort = await new Promise((r) => { const t = createTcpServer(); t.listen(0, "127.0.0.1", () => { const p = t.address().port; t.close(() => r(p)); }); });
+const proxyBots = [
+  { name: "http-auth", url: "http://crane-e2e-proxied.test/proxied", proxyUrl: `http://${PROXY_USER}:${PROXY_PASS}@127.0.0.1:${httpProxyPort}` },
+  { name: "http-wrong-pass", url: "http://crane-e2e-wrongpass.test/wrongpass", proxyUrl: `http://${PROXY_USER}:not-the-password@127.0.0.1:${httpProxyPort}` },
+  { name: "proxy-down", url: `http://127.0.0.1:${canaryPort}/dead-direct`, proxyUrl: `http://${PROXY_USER}:${PROXY_PASS}@127.0.0.1:${deadPort}` },
+  { name: "socks5-auth", url: "http://crane-e2e-socks.test/socks", proxyUrl: `socks5://${PROXY_USER}:${PROXY_PASS}@127.0.0.1:${socksPort}` },
+];
 
 function launch(home, extraEnv) {
   const child = spawn(app, [], {
@@ -75,7 +183,7 @@ const logTail = (home) => { try { return readFileSync(join(home, "state", "deskt
 
 // ---------------------------------------------------------------- 1. smoke run
 const home1 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-"));
-const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl });
+const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
 const timeout = sleep(300_000).then(() => "timeout");
 const outcome = await Promise.race([run.exited, timeout]);
 if (outcome === "timeout") run.child.kill("SIGKILL");
@@ -96,6 +204,25 @@ check("Bot 使用独立分区 / Bot on its own partition", typeof bot.partition 
 check("Bot 网页加载完成 / Bot page finished loading", bot.loads > 0 && bot.ok === true, `loads=${bot.loads} url=${bot.viewUrl}`);
 const pageHits = hits.filter((h) => h.path === "/bot");
 check("测试页确由 WebView 请求 / test page fetched by the WebView", pageHits.length > 0 && pageHits.every((h) => /Mozilla\//.test(h.ua)), pageHits[0]?.ua ?? "no request");
+
+// ---- dedicated proxy (no relay: the WebView itself talks to the proxy)
+const pb = Object.fromEntries((smoke?.proxyBots ?? []).map((b) => [b.name, b]));
+const show = (b) => JSON.stringify({ mount: b?.mount?.mount ?? b?.mount ?? b?.error ?? null, loads: b?.loads, url: b?.viewUrl }).slice(0, 260);
+check("代理 Bot：打开成功 / proxied Bot mounted", pb["http-auth"]?.mount?.mount?.ok === true, show(pb["http-auth"]));
+check("代理 Bot：页面经 HTTP 代理加载 / page loaded through the HTTP proxy", viaPage.some((h) => h.path === "/proxied"), JSON.stringify(viaPage.slice(0, 4)));
+check("代理 Bot：带用户名密码通过代理认证 / proxy sign-in answered", httpProxyLog.some((e) => e.auth === "ok" && /crane-e2e-proxied/.test(e.target)), JSON.stringify(httpProxyLog.slice(0, 6)));
+check("代理 Bot：错误密码不会加载页面 / wrong password never loads", !viaPage.some((h) => h.path === "/wrongpass"), JSON.stringify(httpProxyLog.filter((e) => /wrongpass/.test(e.target)).slice(0, 4)));
+check("代理 Bot：代理不可用时不回落直连 / no direct fallback when the proxy is down", !canaryHits.some((p) => p.startsWith("/dead-direct")), JSON.stringify(canaryHits), !isMac);
+check("代理 Bot：子资源不绕过代理 / subresources never bypass the proxy", !canaryHits.some((p) => p.startsWith("/leak-")), JSON.stringify(canaryHits), !isMac);
+if (isWindows) {
+  const m = pb["socks5-auth"]?.mount?.mount;
+  check("代理 Bot：Windows 拒绝带认证的 SOCKS5 并说明 / Windows refuses SOCKS5 with a sign-in", m?.ok === false && m?.blocked === true && /SOCKS5/.test(m?.reason ?? ""), show(pb["socks5-auth"]));
+  check("代理 Bot：被拒绝时 SOCKS5 代理未被连接 / refused SOCKS5 proxy never contacted", socksLog.length === 0 && !viaPage.some((h) => h.path === "/socks"), JSON.stringify(socksLog));
+} else {
+  check("代理 Bot：页面经 SOCKS5 代理（带认证）加载 / page loaded through SOCKS5 with a sign-in", viaPage.some((h) => h.path === "/socks") && socksLog.some((e) => e.auth === "ok"), JSON.stringify(socksLog.slice(0, 4)));
+}
+const appLog = (() => { try { return readFileSync(join(home1, "state", "desktop-app.log"), "utf8"); } catch { return ""; } })();
+check("代理密码不出现在桌面日志 / proxy password never logged", appLog.length > 0 && !appLog.includes(PROXY_PASS), `${appLog.length} bytes`);
 const corePid = core.pid;
 check("退出后 Core 进程不残留 / Core gone after quit", corePid > 0 && (await goneWithin(corePid, 10_000)), `pid=${corePid}`);
 const log1 = logTail(home1);
@@ -125,6 +252,7 @@ if (state) {
 }
 
 pageServer.close();
+for (const srv of [canary, viaServer, httpProxy, socks]) srv.close();
 for (const dir of [home1, home2]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
 
 const rows = results.map((r) => `| ${r.ok ? "✅" : r.required ? "❌" : "ℹ️"} | ${r.name} | ${r.detail.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);

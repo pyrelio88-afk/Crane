@@ -128,7 +128,7 @@ test("Core: network default (migrates to 跟随系统代理), per-Bot mode, gran
     await call(`/bots/${id}`, { method: "PATCH", body: JSON.stringify({ proxyUrl: "http://10.1.2.3:8080" }) });
     ws = await call(`/bots/${id}/web-session`);
     assert.equal(ws.body.network, "proxy");
-    assert.match(ws.body.proxyPath, /proxy-acquire$/);
+    assert.match(ws.body.proxyPath, /desktop-proxy$/);
 
     const started = await call("/bot-accounts/login", { method: "POST", body: JSON.stringify({ platformId: "grok" }) });
     const session = await call(`/bot-accounts/${started.body.account.id}/login-session`);

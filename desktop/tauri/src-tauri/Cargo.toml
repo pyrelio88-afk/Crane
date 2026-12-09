@@ -25,6 +25,19 @@ time = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Same versions as wry / tauri-runtime-wry: WebView2 events the Tauri API does not expose (proxy sign-in).
+webview2-com = "0.39"
+windows = "0.62"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Same versions as wry: a proxied Bot view's own WKWebViewConfiguration (proxy.rs).
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSUUID", "NSObject"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKPreferences"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Same version as wry: per-context proxy settings and the authenticate signal (proxy.rs).
+webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [profile.release]
 codegen-units = 1

@@ -54,6 +54,7 @@ import { readJsonBody, sseHead } from "./http-io.ts";
 import { installShutdownSignals } from "./shutdown-signals.ts";
 import { localConfigRoute } from "./local-config-import.ts";
 import { poolIndexRoute } from "./pool-index-route.ts";
+import { desktopWebProxyRoute } from "./net/desktop-web-proxy.ts";
 
 const UI_DIST_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".png": "image/png", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".map": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".txt": "text/plain; charset=utf-8" };
@@ -2198,7 +2199,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const network: BotEffectiveNetwork = info.hasProxy ? "proxy" : info.networkMode ?? crane.bots.getDefaultNetworkMode();
           return json(res, 200, {
             accountId: info.accountId, partition: info.partition, loginUrl: info.loginUrl, platformName: info.platformName, network,
-            ...(info.hasProxy ? { proxyPath: `/api/bot-accounts/${encodeURIComponent(info.accountId)}/proxy-acquire` } : {}),
+            ...(info.hasProxy ? { proxyPath: `/api/bot-accounts/${encodeURIComponent(info.accountId)}/desktop-proxy` } : {}),
           });
         }
         if (aid && parts[2] === "network" && !parts[3] && (m === "PUT" || m === "POST")) {
@@ -2211,9 +2212,9 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (aid && parts[2] === "proxy-acquire" && !parts[3] && m === "POST") {
           const rawUrl = pool.getProxyUrl(aid);
-          if (!rawUrl) return json(res, 400, { error: "account has no bound proxy" });
-          return json(res, 200, await crane.proxyBridge.acquire(rawUrl));
+          return rawUrl ? json(res, 200, await crane.proxyBridge.acquire(rawUrl)) : json(res, 400, { error: "account has no bound proxy" });
         }
+        if (aid && parts[2] === "desktop-proxy" && !parts[3] && m === "POST") return json(res, ...desktopWebProxyRoute(req, device, pool.getProxyUrl(aid)));
         if (aid && !parts[2] && m === "GET") {
           const acc = pool.get(aid);
           return acc ? json(res, 200, view(acc)) : json(res, 404, { error: "没有这个 Bot 账号" });
@@ -2241,8 +2242,8 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const proxyProtected = Boolean(bot.hasProxy || linked.some((entry) => entry.hasProxy));
           const proxyUnavailable = !bot.hasProxy && !account && (preferred ? preferred.hasProxy : proxyProtected);
           const partition = account?.partition ?? `persist:crane-bot-${bot.id}`;
-          const proxyPath = bot.hasProxy ? `/api/bots/${encodeURIComponent(bot.id)}/proxy-acquire` : account?.hasProxy
-            ? `/api/bot-accounts/${encodeURIComponent(account.id)}/proxy-acquire` : undefined;
+          const proxyPath = bot.hasProxy ? `/api/bots/${encodeURIComponent(bot.id)}/desktop-proxy` : account?.hasProxy
+            ? `/api/bot-accounts/${encodeURIComponent(account.id)}/desktop-proxy` : undefined;
           // A dedicated proxy (the Bot's or its account's) always wins and stays fail-closed;
           // otherwise the Bot's visible network mode (or the global default) applies.
           // An account partition is one session shared by every Bot bound to it, so its mode comes from the
@@ -2578,10 +2579,9 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (bid && parts[2] === "proxy-acquire" && !parts[3] && m === "POST") {
           const rawUrl = crane.bots.getProxyUrl(bid);
-          if (!rawUrl) return json(res, 400, { error: "bot has no configured upstream proxy" });
-          const handle = await crane.proxyBridge.acquire(rawUrl);
-          return json(res, 200, handle);
+          return rawUrl ? json(res, 200, await crane.proxyBridge.acquire(rawUrl)) : json(res, 400, { error: "bot has no configured upstream proxy" });
         }
+        if (bid && parts[2] === "desktop-proxy" && !parts[3] && m === "POST") return json(res, ...desktopWebProxyRoute(req, device, crane.bots.getProxyUrl(bid)));
         if (bid && parts[2] === "sessions") {
           const bot = crane.bots.get(bid);
           if (!bot) return json(res, 404, { error: "no such bot" });

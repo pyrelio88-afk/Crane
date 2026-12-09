@@ -2,7 +2,9 @@
 //! Checks: Core handshake (desktop token, pid, port), the main window on the Core page with the
 //! unified shell drawn, `window.CraneDesktop` present, the page reaching Core over loopback, and,
 //! when `CRANE_DESKTOP_SMOKE_BOT_URL` is set, a Bot web page mounted as an isolated child webview
-//! through `CraneDesktop.botView.mount` until it finished loading. The result goes to
+//! through `CraneDesktop.botView.mount` until it finished loading, and, when `CRANE_DESKTOP_SMOKE_PROXY_BOTS`
+//! is set (a JSON list of `{name, url, proxyUrl}`), one Bot per entry with that dedicated proxy (the e2e
+//! script judges from its own proxy and page servers what went where). The result goes to
 //! `$CRANE_HOME/state/desktop-smoke.json` (a Windows GUI app has no stdout) and stdout, then the app
 //! quits the normal way, so Core is stopped by the same path as a user quit. Used by
 //! desktop/tauri/e2e/smoke.mjs in CI.
@@ -66,9 +68,9 @@ i.invoke('crane_smoke_report',{step:'page',data:{origin:location.origin,shellUi,
 
 fn bot_probe(bot_id: &str) -> String {
     format!(
-        r#"(()=>{{const i=window.__TAURI_INTERNALS__,d=window.CraneDesktop;if(!i||!d||window.__craneSmokeBot)return;window.__craneSmokeBot=1;
+        r#"(()=>{{const i=window.__TAURI_INTERNALS__,d=window.CraneDesktop,s=(window.__craneSmokeBots=window.__craneSmokeBots||{{}});if(!i||!d||s[{id}])return;s[{id}]=1;
 (async()=>{{let mount;try{{mount=await d.botView.mount({{botId:{id},bounds:{{x:0,y:0,width:480,height:320}}}})}}catch(e){{mount={{error:String(e)}}}}
-i.invoke('crane_smoke_report',{{step:'bot',data:{{mount}}}})}})()}})()"#,
+i.invoke('crane_smoke_report',{{step:'bot:'+{id},data:{{mount}}}})}})()}})()"#,
         id = json!(bot_id)
     )
 }
@@ -84,9 +86,21 @@ pub fn run(app: AppHandle) {
         let mut ok = core.ready()
             && page.as_ref().is_some_and(|p| p["shellUi"] == json!(true) && p["ping"] == json!(200) && p["craneDesktop"] == json!("object") && p["isDesktopApp"] == json!(true) && p["shell"] == json!("tauri") && p["botView"] == json!(true));
         if let Ok(url) = std::env::var("CRANE_DESKTOP_SMOKE_BOT_URL") {
-            let bot = smoke_bot(&app, &url);
+            let bot = smoke_bot(&app, &url, None, Duration::from_secs(60));
             ok = ok && bot["ok"] == json!(true);
             checks.insert("bot".into(), bot);
+        }
+        // Proxied Bots: only recorded here (one is meant to fail); smoke.mjs checks them against its servers.
+        if let Some(list) = std::env::var("CRANE_DESKTOP_SMOKE_PROXY_BOTS").ok().and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok()) {
+            let results: Vec<Value> = list
+                .iter()
+                .map(|b| {
+                    let mut r = smoke_bot(&app, b["url"].as_str().unwrap_or(""), b["proxyUrl"].as_str(), Duration::from_secs(25));
+                    r["name"] = b["name"].clone();
+                    r
+                })
+                .collect();
+            checks.insert("proxyBots".into(), Value::Array(results));
         }
         checks.insert("elapsedMs".into(), json!(started.elapsed().as_millis() as u64));
         checks.insert("ok".into(), json!(ok));
@@ -94,17 +108,22 @@ pub fn run(app: AppHandle) {
     });
 }
 
-/// Create a webview Bot for the test page, mount it from the page, and wait until it has loaded.
-fn smoke_bot(app: &AppHandle, url: &str) -> Value {
+/// Create a webview Bot for the test page (with a dedicated proxy when given), mount it from the page,
+/// and wait until it has loaded (or `wait` passed).
+fn smoke_bot(app: &AppHandle, url: &str, proxy_url: Option<&str>, wait: Duration) -> Value {
     let core = app.state::<Core>();
-    let created = core.request("POST", "/api/bots", Some(&json!({ "name": "Tauri 冒烟测试", "url": url, "transport": "webview" })));
+    let mut body = json!({ "name": "Tauri 冒烟测试", "url": url, "transport": "webview" });
+    if let Some(p) = proxy_url {
+        body["proxyUrl"] = json!(p);
+    }
+    let created = core.request("POST", "/api/bots", Some(&body));
     let Some(bot_id) = created.as_ref().ok().and_then(|b| b.get("id").and_then(Value::as_str)).map(str::to_string) else {
         return json!({ "ok": false, "error": format!("create bot: {:?}", created.err()) });
     };
-    let mount = wait_for(app, "bot", &bot_probe(&bot_id), Duration::from_secs(60));
+    let mount = wait_for(app, &format!("bot:{bot_id}"), &bot_probe(&bot_id), Duration::from_secs(60));
     let mounted = mount.as_ref().is_some_and(|m| m["mount"]["ok"] == json!(true));
     let bots = app.state::<Bots>();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + wait;
     let mut loads = 0;
     while mounted && Instant::now() < deadline {
         loads = bots.smoke_loads(&bot_id).unwrap_or(0);
