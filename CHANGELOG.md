@@ -13,6 +13,8 @@
 - **桌面版（Tauri）：主窗口里有 Bot 网页后，壳找不到主窗口**。Tauri 的 `get_webview_window` 在一个窗口挂了多个 webview 时返回空，于是打开过一个 Bot 网页后：第二个 Bot 打不开（报「main window closed」）、Bot 网页的加载状态不再推到界面、托盘「打开 Crane」、主题、缩放、全屏和主窗口看门狗都静默失效。改为分别取窗口（`get_window`）和 Core 页面（`get_webview`）。e2e 新增「Bot 状态事件到达主界面」，并在三平台真实验证带专用代理的 Bot（第二个起的 Bot 都依赖这个修复）。
 - **Windows：每次读写加密凭证都让 Core 卡住十几秒**。DPAPI 经 PowerShell 的 `Add-Type` 加载 `System.Security`，在 Crane 给它的精简环境里每次都会重新「准备模块」（CI 实测 17–28 秒/次），期间 Core 不响应：保存 Key、建带代理的 Bot 超时，退出时等不到 Core 正常关闭。改为按强名称直接加载程序集（约 0.2 秒），环境仍不放行其他变量。Windows 的 tauri 作业新增真实 DPAPI 的 secret-store 测试。
 - **桌面版（Tauri）：macOS / Linux 上壳被强杀后 Core 残留**，下次启动报「同一主目录已有 Core 在运行」、只能手动结束进程。现在壳握着 Core 的 stdin 管道，壳以任何方式结束管道都会关闭，Core 随即正常关机；另每秒检查是否被过继、壳 pid 是否还在作兜底（三平台，Windows 仍保留作业对象）。万一仍有残留（例如旧版本留下的），启动时只在确认它是桌面 Core 且它的壳已不在时才清理（先等、再 SIGTERM、最后强杀），否则照旧拒绝。Core 的关机改为可重入：第二个关机请求（信号、管道关闭）等第一个完成，不再提前退出。e2e 三平台验证强杀与残留清理。
+- **一个角色文件写坏不再让 Core 起不来**：`roles.d` 里 JSON 截断、不是对象或缺合法 `id` 的文件，按文件名记进角色加载错误（审计 `role_load_failed` 与 Core 日志）并跳过，原样留在磁盘上，其他角色照常启动；一个角色都加载不了时仍像以前一样报错。
+- **`providers.json` 损坏时的报错写明文件路径**（仍拒绝启动、不改数据）。
 
 ### Security
 - **Bot 工作区 Vault 不再交出登录凭据**：`@file:` / `@folder:` 与 Vault 文件接口一律拒读、不列出本机 CLI 的登录文件夹和文件（`.claude/`、`.claude.json`、`.codex/`、`.gemini/`、`.cc-switch/`、`.config/gh`、`.docker/`、`.npmrc`、`.netrc`、`.git-credentials` 等）和 Crane 自己的数据目录（不论叫什么、放在哪）；Crane 数据目录不能挂成 Vault。

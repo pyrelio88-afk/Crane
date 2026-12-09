@@ -701,7 +701,7 @@ export class Crane {
     const failed: { id: string; error: string }[] = [];
     const roles = loadRoles(this.rolesDir, this.home, (id, e) => failed.push({ id, error: redactText(e.message).slice(0, 300) }));
     this.roleLoadErrors = failed;
-    for (const f of failed) this.audit.append("role_load_failed", { error: f.error }, f.id);
+    for (const f of failed) { this.audit.append("role_load_failed", { error: f.error }, f.id); console.error(`[crane] role skipped (${f.id}): ${f.error}`); }
     const old = this.agents;
     this.agents = new Map(roles.map((r) => [r.id, this.makeAgent(r)]));
     for (const a of old.values()) a.mcp.closeAll().catch(() => {}); // stop the previous config's MCP servers

@@ -346,7 +346,7 @@ export class ProviderVault {
         }
       }
       return d;
-    } catch { throw new Error("Invalid provider metadata; data was not changed"); }
+    } catch { throw new Error(`Invalid provider metadata in ${this.file}; data was not changed`); }
   }
   private write(d: VaultFile) {
     if (this.draft) { this.draft.data = JSON.parse(JSON.stringify(d)); this.draft.dirty = true; return; }

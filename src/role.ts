@@ -469,14 +469,13 @@ export function normalizeRole(input: unknown, baseDir: string, craneHome: string
   } as unknown as RoleConfig;
 }
 
-function roleFiles(dir: string): { path: string; raw: Record<string, any> }[] {
+/** The role files in `dir`. With `onBadFile`, a file that is not a role (bad JSON, no valid id, too large) is reported by name and skipped. */
+function roleFiles(dir: string, onBadFile?: (file: string, error: Error) => void): { path: string; raw: Record<string, any> }[] {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile() && /\.json$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name)).map((f) => {
+  return readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile() && /\.json$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name)).flatMap((f) => {
     const path = resolve(dir, f.name);
-    if (lstatSync(path).size > MAX_JSON_BYTES) fail("role file is too large");
-    const raw = jsonObject(JSON.parse(readFileSync(path, "utf8")));
-    requireId(raw.id);
-    return { path, raw };
+    try { if (lstatSync(path).size > MAX_JSON_BYTES) fail("role file is too large"); const raw = jsonObject(JSON.parse(readFileSync(path, "utf8"))); requireId(raw.id); return [{ path, raw }]; }
+    catch (e) { if (!onBadFile) throw e; onBadFile(f.name, e instanceof Error ? e : new Error(String(e))); return []; }
   });
 }
 
@@ -485,7 +484,8 @@ function roleFiles(dir: string): { path: string; raw: Record<string, any> }[] {
  * when no role loads at all the first error is thrown as before (there is nothing to start).
  */
 export function loadRoles(dir: string, craneHome: string, onRoleError?: (id: string, error: Error) => void): RoleConfig[] {
-  const files = roleFiles(dir);
+  let first: unknown;
+  const files = roleFiles(dir, onRoleError && ((file, e) => { first ??= e; onRoleError(file, e); }));
   const ids = new Set<string>();
   const byId = new Map<string, Record<string, any>>();
   for (const { raw } of files) {
@@ -497,7 +497,6 @@ export function loadRoles(dir: string, craneHome: string, onRoleError?: (id: str
   const load = (raw: Record<string, any>) => normalizeRole(resolveRoleInheritance(raw, (pid) => byId.get(pid.toLowerCase())), dir, craneHome, undefined, true);
   if (!onRoleError) return files.map(({ raw }) => load(raw));
   const roles: RoleConfig[] = [];
-  let first: unknown;
   for (const { raw } of files) {
     try { roles.push(load(raw)); }
     catch (e) {
