@@ -1,0 +1,56 @@
+name: linux-native
+# Native Linux client (native/linux: GTK4 + libadwaita in Rust). Does not replace the Tauri app, which stays the
+# Linux release until the native one reaches feature parity; both share ~/.crane and only one Core runs at a time.
+#   client  — connection layer unit tests + a real Core handshake / turn / paging / event bus (bundled Core, fake model)
+#   app     — builds the GTK app, its unit tests, and uploads the binary
+#   tauri   — builds the Tauri .deb on the same image, for the side-by-side numbers
+#   bench   — on ONE runner: the chat-area performance gate, native vs Tauri, same seeded ~/.crane, same headless mutter
+on:
+  push:
+    branches: [feat/native-linux]
+    paths:
+      - "native/linux/**"
+      - ".github/workflows/linux-native.yml"
+  pull_request:
+    paths:
+      - "native/linux/**"
+      - ".github/workflows/linux-native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  client:
+    name: client (unit + real Core handshake)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/linux -> target
+          key: client
+      - run: npm ci
+      # bundle-core uses the esbuild that comes with ui's vite
+      - run: npm --prefix ui ci
+      - name: Bundle Core (core-dist/cli.mjs)
+        run: node scripts/bundle-core.mjs
+      - name: cargo test -p crane-client (unit + real Core)
+        shell: bash
+        run: |
+          node native/linux/bench/fake-model.mjs 18787 > fake-model.log 2>&1 &
+          export CRANE_CORE_ROOT="$GITHUB_WORKSPACE" CRANE_BENCH_MODEL_URL=http://127.0.0.1:18787/v1
+          cargo test --manifest-path native/linux/Cargo.toml -p crane-client -- --nocapture 2>&1 | tee client-test.log
+          test "${PIPESTATUS[0]}" -eq 0
+          {
+            echo "### crane-client (ubuntu-26.04)"; echo
+            grep -E "^test result:" client-test.log | sed 's/^/- /'
+            echo; echo '```'; grep "CRANE-METRIC" client-test.log; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
