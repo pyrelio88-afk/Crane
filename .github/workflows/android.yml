@@ -1,0 +1,126 @@
+name: android
+# Android 客户端：构建 assembleDebug、JVM 单测、模拟器上的 instrumented/UI 测试（含连真实 Core 的配对协议测试）与冷启动/内存实测。
+on:
+  push:
+    branches: [main, "feat/native-android"]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  build:
+    name: assembleDebug + 单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-reports
+          path: android/app/build/reports/tests/
+          if-no-files-found: ignore
+
+  instrumented:
+    name: 模拟器 instrumented/UI 测试 + 实测
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [34]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 启用 KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 安装 Core 依赖
+        working-directory: .
+        run: npm ci
+      - name: 起 CI Core（假模型 + 临时 CRANE_HOME，合成 Key）
+        working-directory: .
+        run: |
+          mkdir -p android/build
+          nohup node android/ci/start-core.mjs > android/build/ci-core.log 2>&1 &
+          for i in $(seq 1 60); do [ -f android/build/ci-core.json ] && break; sleep 1; done
+          test -f android/build/ci-core.json || { cat android/build/ci-core.log; exit 1; }
+          grep -v token android/build/ci-core.log | tail -5
+      - name: AVD 缓存
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api-level }}-google_apis-x86_64-v1
+      - name: 生成 AVD 快照
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: android
+          script: echo "AVD 快照已生成"
+      - name: instrumented 测试 + 冷启动/内存实测
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: android
+          script: ./ci/run-instrumented.sh
+      - name: 实测数据写入摘要
+        if: always()
+        run: |
+          if [ -f build/metrics/startup.json ]; then
+            { echo '### Android 实测（模拟器 API ${{ matrix.api-level }}，GitHub ubuntu runner）'; echo '```json'; cat build/metrics/startup.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumented-${{ matrix.api-level }}
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/outputs/androidTest-results/
+            android/build/metrics/
+            android/build/ci-core.log
+          if-no-files-found: ignore
