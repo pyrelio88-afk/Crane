@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::bots::Bots;
 use crate::core::{self, Core};
-use crate::shell::{self, MAIN};
+use crate::shell;
 
 static REPORTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 
@@ -50,7 +50,7 @@ fn wait_for(app: &AppHandle, step: &str, script: &str, timeout: Duration) -> Opt
         }
         // Re-send while the page may still be loading: the script installs itself once per page.
         if last_eval.elapsed() > Duration::from_secs(2) {
-            if let Some(w) = app.get_webview_window(MAIN) {
+            if let Some(w) = shell::main_page(app) {
                 let _ = w.eval(script);
             }
             last_eval = Instant::now();
@@ -62,9 +62,12 @@ fn wait_for(app: &AppHandle, step: &str, script: &str, timeout: Duration) -> Opt
 
 const PAGE_PROBE: &str = r#"(()=>{const i=window.__TAURI_INTERNALS__;if(!i||!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)||window.__craneSmokePage)return;window.__craneSmokePage=1;
 const until=(f,ms)=>new Promise(r=>{const t=Date.now();const k=()=>{if(f())return r(true);if(Date.now()-t>ms)return r(false);setTimeout(k,200)};k()});
+const d0=window.CraneDesktop;if(d0&&d0.botView&&d0.botView.watchState)d0.botView.watchState(st=>{(window.__craneSmokeStates=window.__craneSmokeStates||[]).push(st&&st.botId+':'+st.status)});
 (async()=>{const shellUi=await until(()=>document.querySelector('[data-shell="unified"]'),60000);let ping=0;try{ping=(await fetch('/api/ping',{cache:'no-store'})).status}catch(e){ping=String(e)}
 const d=window.CraneDesktop;let env=null;try{env=await d.getWindowEnv()}catch(e){env=String(e)}
 i.invoke('crane_smoke_report',{step:'page',data:{origin:location.origin,shellUi,ping,craneDesktop:typeof d,isDesktopApp:!!(d&&d.isDesktopApp),shell:d&&d.shell,frozen:!!d&&Object.isFrozen(d),botView:!!(d&&d.botView&&typeof d.botView.mount==='function'),windowEnvShell:env&&env.shell}})})()})()"#;
+
+const STATES_PROBE: &str = r#"(()=>{const i=window.__TAURI_INTERNALS__;if(i)i.invoke('crane_smoke_report',{step:'states',data:{states:window.__craneSmokeStates||[]}})})()"#;
 
 fn bot_probe(bot_id: &str) -> String {
     format!(
@@ -88,6 +91,9 @@ pub fn run(app: AppHandle) {
         if let Ok(url) = std::env::var("CRANE_DESKTOP_SMOKE_BOT_URL") {
             let bot = smoke_bot(&app, &url, None, Duration::from_secs(60));
             ok = ok && bot["ok"] == json!(true);
+            // The Bot's state events reach the Core page while the Bot view sits in the main window.
+            let states = wait_for(&app, "states", STATES_PROBE, Duration::from_secs(15));
+            checks.insert("botStates".into(), states.and_then(|v| v.get("states").cloned()).unwrap_or(Value::Null));
             checks.insert("bot".into(), bot);
         }
         // Proxied Bots: only recorded here (one is meant to fail); smoke.mjs checks them against its servers.

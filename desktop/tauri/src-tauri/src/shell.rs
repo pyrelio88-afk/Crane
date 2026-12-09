@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, State, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::Webview;
+use tauri::{AppHandle, Manager, State, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::bots::Bots;
@@ -82,8 +83,16 @@ fn save_preferences(app: &AppHandle, phone: bool) {
     }
 }
 
-fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.get_webview_window(MAIN)
+/// The main window. Never `get_webview_window(MAIN)`: once a Bot view (a child webview) is added to it, the
+/// main window holds more than one webview and Tauri no longer counts it as a webview window, so that lookup
+/// answers None (the window and its Core page are still there).
+pub fn main_window(app: &AppHandle) -> Option<Window> {
+    app.get_window(MAIN)
+}
+
+/// The Core page in the main window (see `main_window` for why not `get_webview_window`).
+pub fn main_page(app: &AppHandle) -> Option<Webview> {
+    app.get_webview(MAIN)
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -149,7 +158,7 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 }
 
 fn show_startup_error(app: &AppHandle, message: &str) {
-    if let Some(w) = main_window(app) {
+    if let Some(w) = main_page(app) {
         let text = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".into());
         let _ = w.eval(format!(
             "(()=>{{const s=document.getElementById('status');const e=document.getElementById('error');if(s)s.textContent='Crane 无法启动本地 Core。';if(e){{e.hidden=false;e.textContent={text}+'\\n\\n日志：~/.crane/state/desktop-app.log';}}}})()"
@@ -180,7 +189,7 @@ pub fn boot(app: &AppHandle) {
 }
 
 pub fn navigate_main(app: &AppHandle, url: &str) {
-    if let (Some(w), Ok(parsed)) = (main_window(app), Url::parse(url)) {
+    if let (Some(w), Ok(parsed)) = (main_page(app), Url::parse(url)) {
         if w.navigate(parsed).is_ok() {
             app.state::<crate::watchdog::Watchdog>().arm();
         }
@@ -319,11 +328,14 @@ pub fn crane_set_theme(app: AppHandle, state: State<'_, ShellState>, payload: Va
         g.preference = p.to_string();
     }
     g.theme = theme.to_string();
+    let fallback = if theme == "dark" { "#000000" } else { "#FFFFFF" };
+    let bg = payload.get("bg").and_then(Value::as_str).and_then(parse_hex).or_else(|| parse_hex(fallback));
     if let Some(w) = main_window(&app) {
         let _ = w.set_theme(Some(if theme == "dark" { Theme::Dark } else { Theme::Light }));
-        let fallback = if theme == "dark" { "#000000" } else { "#FFFFFF" };
-        let bg = payload.get("bg").and_then(Value::as_str).and_then(parse_hex).or_else(|| parse_hex(fallback));
         let _ = w.set_background_color(bg);
+    }
+    if let Some(page) = main_page(&app) {
+        let _ = page.set_background_color(bg);
     }
     json!({ "ok": true, "theme": g.theme, "preference": g.preference })
 }
@@ -360,7 +372,7 @@ pub fn crane_zoom(app: AppHandle, state: State<'_, ShellState>, action: String) 
         "reset" => 1.0,
         other => other.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.7, 2.0)).unwrap_or(g.zoom),
     };
-    if let Some(w) = main_window(&app) {
+    if let Some(w) = main_page(&app) {
         let _ = w.set_zoom(g.zoom);
     }
     json!({ "zoomFactor": g.zoom })

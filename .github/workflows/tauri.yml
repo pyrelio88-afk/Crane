@@ -85,6 +85,9 @@ jobs:
           else
             node desktop/tauri/e2e/smoke.mjs "$bin"
           fi
+      - name: Windows secret store on real CurrentUser DPAPI
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: node scripts/test-core.mjs --test test/secret-store.test.ts
       - name: tauri-driver and native WebDriver
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         shell: bash

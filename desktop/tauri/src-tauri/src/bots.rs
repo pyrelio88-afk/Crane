@@ -21,7 +21,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::core::{url_encode, Core};
 use crate::proxy::{self, ProxySpec};
-use crate::shell::{ShellState, MAIN};
+use crate::shell::ShellState;
 
 const ISOLATION_FAILURE: &str = "无法为这个 Bot 建立独立的网页会话，已停止加载（不会改用共享会话）。";
 const GOOGLE_HANDOFF: &str = "已打开系统默认浏览器。完成 Google 登录后，可将平台会话导入这个账号。";
@@ -325,7 +325,7 @@ fn grants_from(list: &[Value]) -> HashSet<String> {
 // ---------------------------------------------------------------- emit to the Core page
 
 fn emit(app: &AppHandle, kind: &str, payload: Value) {
-    if let Some(w) = app.get_webview_window(MAIN) {
+    if let Some(w) = crate::shell::main_page(app) {
         let _ = w.eval(format!("window.__craneDesktopEmit&&window.__craneDesktopEmit({},{})", json!(kind), payload));
     }
 }
@@ -523,8 +523,8 @@ impl Bots {
                 let builder = bot_builder(&a, &l, &bot, start, spec.is_some());
                 let net = Net { network: &network, proxy: spec.as_deref() };
                 let builder = isolate_webview(&a, &partition, &net, builder).ok_or(if spec.is_some() { proxy::SETUP_FAILURE } else { ISOLATION_FAILURE })?;
-                let window = a.get_webview_window(MAIN).ok_or("main window closed")?;
-                let view = window.as_ref().window().add_child(builder, pos, size).map_err(|e| {
+                let window = crate::shell::main_window(&a).ok_or("main window closed")?;
+                let view = window.add_child(builder, pos, size).map_err(|e| {
                     crate::core::log_line(&format!("bot view create failed: {e}"));
                     ISOLATION_FAILURE.to_string()
                 })?;
@@ -544,8 +544,8 @@ impl Bots {
             let builder = bot_builder(app, &label, bot_id, start, false);
             let net = Net { network: &s.network, proxy: None };
             let builder = isolate_webview(app, &s.partition, &net, builder).ok_or(ISOLATION_FAILURE)?;
-            let window = app.get_webview_window(MAIN).ok_or("main window closed")?;
-            window.as_ref().window().add_child(builder, pos, size).map_err(|e| {
+            let window = crate::shell::main_window(app).ok_or("main window closed")?;
+            window.add_child(builder, pos, size).map_err(|e| {
                 crate::core::log_line(&format!("bot view create failed: {e}"));
                 ISOLATION_FAILURE.to_string()
             })?;
@@ -970,8 +970,8 @@ async fn with_partition_view<T: Send + 'static>(app: &AppHandle, partition: &str
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(Url::parse("about:blank").map_err(|e| e.to_string())?));
     let net = Net { network, proxy: if cfg!(windows) { proxy } else { None } };
     let builder = isolate_webview(app, partition, &net, builder).ok_or(ISOLATION_FAILURE)?;
-    let window = app.get_webview_window(MAIN).ok_or("main window closed")?;
-    let view = window.as_ref().window().add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).map_err(|_| ISOLATION_FAILURE.to_string())?;
+    let window = crate::shell::main_window(app).ok_or("main window closed")?;
+    let view = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).map_err(|_| ISOLATION_FAILURE.to_string())?;
     let _ = view.hide();
     let out = blocking({
         let v = view.clone();

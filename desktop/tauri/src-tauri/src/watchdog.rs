@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::bots::Bots;
 use crate::core::{self, Core};
-use crate::shell::{self, MAIN};
+use crate::shell;
 
 pub const TICK: Duration = Duration::from_secs(5);
 /// Unanswered pings in a row before a loaded page counts as gone (about 30 s).
@@ -121,14 +121,14 @@ pub fn run(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(TICK);
         // A hidden (tray) or minimized window does not count: its page may legitimately be throttled.
-        let shown = app.get_webview_window(MAIN).is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+        let shown = shell::main_window(&app).is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
         if !shown {
             continue;
         }
         match app.state::<Watchdog>().tick() {
             Tick::Idle => {}
             Tick::Ping => {
-                if let Some(w) = app.get_webview_window(MAIN) {
+                if let Some(w) = shell::main_page(&app) {
                     let _ = w.eval(PING);
                 }
             }
@@ -150,7 +150,7 @@ pub fn recover_main(app: &AppHandle, why: &str) {
         Ok(url) => shell::navigate_main(app, &url),
         Err(e) => {
             core::log_line(&format!("watchdog: no pairing code ({e}); plain reload"));
-            if let Some(w) = app.get_webview_window(MAIN) {
+            if let Some(w) = shell::main_page(app) {
                 let _ = w.reload();
             }
             app.state::<Watchdog>().arm();

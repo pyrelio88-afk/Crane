@@ -202,6 +202,8 @@ check("IPC 往返（getWindowEnv）/ IPC round trip", page.windowEnvShell === "t
 check("打开 Bot webview（botView.mount）/ Bot view mounted", bot.mount?.mount?.ok === true, JSON.stringify(bot.mount ?? bot.error ?? null));
 check("Bot 使用独立分区 / Bot on its own partition", typeof bot.partition === "string" && bot.partition === `persist:crane-bot-${bot.botId}`, bot.partition);
 check("Bot 网页加载完成 / Bot page finished loading", bot.loads > 0 && bot.ok === true, `loads=${bot.loads} url=${bot.viewUrl}`);
+const botStates = Array.isArray(smoke?.botStates) ? smoke.botStates : [];
+check("Bot 状态事件到达主界面 / Bot state events reach the Core page", botStates.includes(`${bot.botId}:ready`), JSON.stringify(botStates).slice(0, 200));
 const pageHits = hits.filter((h) => h.path === "/bot");
 check("测试页确由 WebView 请求 / test page fetched by the WebView", pageHits.length > 0 && pageHits.every((h) => /Mozilla\//.test(h.ua)), pageHits[0]?.ua ?? "no request");
 
