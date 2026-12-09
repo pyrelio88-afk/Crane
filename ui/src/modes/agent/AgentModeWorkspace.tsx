@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bot, Code2, PanelRight, SquareTerminal } from "../../components/Icons.tsx";
 import { apiFetch, connectTicketSSE, streamPostSSE, syncSessionTimeline, type CraneEventFrame, type SessionEventCursor } from "../../lib/api.ts";
 import { useSheet } from "../../components/ui/Sheet.ts";
@@ -166,7 +166,7 @@ export function AgentModeWorkspace() {
     setTerminalKey((current) => current === activeThreadKey ? null : activeThreadKey);
   }, [activeThreadKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => { // layout, not passive: Ctrl+J works from the first frame the thread's 终端 button is shown
     const handleKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
       if (useAppStore.getState().mode !== "code") return;

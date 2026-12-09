@@ -22,6 +22,17 @@ const base = { pendingQuotes: [], onRemoveQuote: vi.fn(), onClearQuotes: vi.fn()
 // projects from the Bot workspace's published sidebar source, so these checks read that source instead of the old 群聊 list.
 const inShell = (ui: React.ReactElement) => <NavSlotsContext.Provider value={{ code: null, bot: document.createElement("div"), search: "" }}>{ui}</NavSlotsContext.Provider>;
 const publishedRooms = () => (useSidebarSources.getState().bot?.rooms ?? []) as Array<RoomItem & { last?: { text: string } }>;
+/**
+ * What `probe` returns at the first DOM mutation after which `ready` holds: the state another surface (the shell
+ * sidebar) sees in the same frame the user first sees the stage, before any later task can catch it up.
+ */
+function atFirstPaint<T>(ready: () => boolean, probe: () => T): { value?: T; seen: boolean } {
+  const out: { value?: T; seen: boolean } = { seen: false };
+  const mo = new MutationObserver(() => { if (!out.seen && ready()) { out.seen = true; out.value = probe(); mo.disconnect(); } });
+  mo.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+  return out;
+}
+const hasHeading = (name: string) => [...document.querySelectorAll("h1,h2,h3,[role=heading]")].some((h) => h.textContent === name);
 
 afterEach(() => {
   cleanup();
@@ -134,8 +145,11 @@ describe("Bot stage audit", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     useAppStore.setState({ mode: "bot", workbenchOpen: false });
+    // The rooms reach the sidebar in the same commit that shows the Bot (not one scheduler task later), whichever request lands first.
+    const firstPaint = atFirstPaint(() => hasHeading(bot.name), () => publishedRooms().map((r) => r.title));
     render(inShell(<BotModeWorkspace />));
     expect(await screen.findByRole("heading", { name: bot.name })).toBeInTheDocument();
+    expect(firstPaint).toEqual({ seen: true, value: [room.title] });
     expect(publishedRooms().map((r) => r.title)).toContain(room.title);
     expect(vaultRequest).not.toHaveBeenCalled();
     act(() => useAppStore.setState({ workbenchOpen: true }));

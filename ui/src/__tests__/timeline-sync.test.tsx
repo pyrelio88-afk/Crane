@@ -316,9 +316,21 @@ describe("AgentModeWorkspace timeline sync & fallback", () => {
       return jsonResponse({});
     });
     vi.stubGlobal("fetch", fetcher);
+    // The shortcut works from the first frame the 终端 button is on screen: the key handler for the newly selected
+    // thread is in place by the same commit, not one scheduler task later (that gap is what made this test flaky).
+    let firstPress: boolean | undefined;
+    const mo = new MutationObserver(() => {
+      if (firstPress !== undefined || !document.querySelector('button[aria-label="终端"]')) return;
+      const probe = new KeyboardEvent("keydown", { ctrlKey: true, code: "KeyJ", key: "j", repeat: true, cancelable: true });
+      window.dispatchEvent(probe); // repeat: claimed (preventDefault) but does not toggle
+      firstPress = probe.defaultPrevented;
+      mo.disconnect();
+    });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true });
     render(<AgentModeWorkspace />);
 
     const terminal = await screen.findByRole("button", { name: "终端" });
+    expect(firstPress).toBe(true);
     expect(terminal).toHaveAttribute("aria-pressed", "false");
     fireEvent.keyDown(window, { ctrlKey: true, code: "KeyJ", key: "о" });
     expect(terminal).toHaveAttribute("aria-pressed", "true");

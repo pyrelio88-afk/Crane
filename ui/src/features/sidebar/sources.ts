@@ -3,7 +3,7 @@
  * their own data exactly as before; each publishes a read-only snapshot plus the few row actions it can perform.
  * The sidebar never writes either store and never imports modes/* — the workspaces import this module instead.
  */
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
 import type { BotInput, CodeThreadInput, ProjectInput, RoleInput, RoomInput, SidebarEntry } from "./model.ts";
 
@@ -56,12 +56,14 @@ export function useSidebarSource<K extends keyof Sources>(kind: K, snapshot: Omi
   const stable = useRef<SourceActions | null>(null);
   stable.current ??= Object.fromEntries(ACTION_NAMES.filter((name) => actions[name])
     .map((name) => [name, (...args: unknown[]) => (latest.current[name] as (...a: unknown[]) => unknown)?.(...args)])) as SourceActions;
-  useEffect(() => {
+  // Layout effect, not a passive one: the sidebar must show what the stage shows in the same commit. A passive effect
+  // runs one scheduler task later, so for a frame (or longer under load) the stage showed a Bot while its rooms were missing.
+  useLayoutEffect(() => {
     const previous = useSidebarSources.getState()[kind] as Record<string, unknown> | null;
     if (!snapshot) { if (previous) useSidebarSources.setState({ [kind]: null }); return; }
     const fields = snapshot as Record<string, unknown>;
     if (previous && Object.keys(fields).every((key) => previous[key] === fields[key])) return;
     useSidebarSources.setState({ [kind]: { ...snapshot, actions: stable.current } });
   });
-  useEffect(() => () => useSidebarSources.setState({ [kind]: null }), [kind]);
+  useLayoutEffect(() => () => useSidebarSources.setState({ [kind]: null }), [kind]);
 }
