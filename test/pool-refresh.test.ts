@@ -69,7 +69,7 @@ test("pool API: all affected busy mutations return 409 before changing metadata,
     [`/pool/${p.id}/keys/${p.keys[0].id}`, "PATCH", { enabled: false }],
     [`/pool/${p.id}/keys/${p.keys[0].id}`, "DELETE"],
     ["/pool/arrange", "POST", { id: q.id, to: 0 }],
-    ["/pool", "POST", { name: "new-shared", preset: "ollama" }],
+    ["/pool", "POST", { name: "new-shared", preset: "ollama", purpose: "code" }],
     ["/pool", "POST", { name: "new-own", owner: "target", preset: "ollama" }],
     [`/pool/${p.id}?force=1`, "DELETE"],
     ["/roles/target/pool", "POST", { use: [] }],
@@ -238,7 +238,7 @@ test("pool API: corrupt metadata fails closed and never overwrites metadata or s
     fs.writeFileSync(crane.vault.file, raw);
     const paths = [path, crane.vault.file, crane.vault.secretsFile], before = bytes(paths);
     assert.equal((await request("/pool")).status, 500);
-    assert.equal((await request("/pool", "POST", { preset: "ollama" })).status, 500);
+    assert.equal((await request("/pool", "POST", { preset: "ollama", purpose: "code" })).status, 500);
     assert.deepEqual(bytes(paths), before);
   }
 });

@@ -112,9 +112,9 @@ test("HTTP: /api/pool marks the leftover channel retired; the removed Magpie rou
   assert.equal(usage.totals.magpieCalls, undefined);
   assert.equal(usage.totals.calls, 2);
 
-  const magpieUri = await api("/pool/import-uri", "POST", { uri: "magpie://import?preset=ollama&name=Old" });
+  const magpieUri = await api("/pool/import-uri", "POST", { uri: "magpie://import?preset=ollama&name=Old", purpose: "code" });
   assert.equal(magpieUri.status, 400);
-  const craneUri = await api("/pool/import-uri", "POST", { uri: "crane://import-provider?preset=ollama&name=New&defaultModel=m" });
+  const craneUri = await api("/pool/import-uri", "POST", { uri: "crane://import-provider?preset=ollama&name=New&defaultModel=m", purpose: "code" });
   assert.equal(craneUri.status, 200);
   assert.equal((await craneUri.json()).preset, "ollama");
 

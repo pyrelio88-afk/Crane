@@ -220,7 +220,7 @@ describe("Gateway Masking, Scheduler, Local Gateway & M1/M2 APIs", () => {
       const instCreate = await fetch(`http://127.0.0.1:${port}/api/provider-instances`, {
         method: "POST",
         headers: apiHeaders,
-        body: JSON.stringify({ agent: "claude-code", displayName: "Claude Secondary", provision: true, linkShared: false, poolTags: ["subagent-idle"] }),
+        body: JSON.stringify({ agent: "claude-code", purpose: "code", displayName: "Claude Secondary", provision: true, linkShared: false, poolTags: ["subagent-idle"] }),
       });
       assert.equal(instCreate.status, 201);
       const createdInst: any = await instCreate.json();

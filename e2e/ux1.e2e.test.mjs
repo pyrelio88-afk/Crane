@@ -82,7 +82,7 @@ test("命令面板：Ctrl+K 打开、英文别名可搜、回车执行；Ctrl+/ 
 });
 
 test("长对话：只挂载最新 150 行；「显示更早」后视图不跳", async () => {
-  await core.api("/api/pool", { method: "POST", body: JSON.stringify({ name: "E2E 假模型", baseUrl: model.url, defaultModel: "e2e-model", models: ["e2e-model"], key: SYNTHETIC_KEY }) });
+  await core.api("/api/pool", { method: "POST", body: JSON.stringify({ name: "E2E 假模型", purpose: "code", baseUrl: model.url, defaultModel: "e2e-model", models: ["e2e-model"], key: SYNTHETIC_KEY }) });
   longSession = (await core.api("/api/roles/coder/sessions", { method: "POST", body: JSON.stringify({ greet: false }) })).id;
   const t0 = performance.now();
   for (let i = 0; i < LONG_TURNS; i++) await sendMessage(core, "coder", longSession, i === 0 ? "长对话起点" : `第 ${i} 条消息`);

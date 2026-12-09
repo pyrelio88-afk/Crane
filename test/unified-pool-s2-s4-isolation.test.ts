@@ -73,9 +73,12 @@ test("防串矩阵 · channels: a Bot reaches only Bot channels opened to it, ne
 
 test("锁定：created with a side (HTTP requires it); any later change to the side is 409 with one message", async (t) => {
   const r = await rig(t);
+  const ids = async () => ((await (await r.api("/api/pool")).json() as any).providers as Array<{ id: string }>).map((p) => p.id).sort();
+  const idsBefore = await ids();
+  // No silent default: a client that forgets the side gets 400 and nothing is written (a wrong default could only be undone by deleting).
   const missing = await r.api("/api/pool", { method: "POST", body: JSON.stringify({ name: "x", protocol: "openai", baseUrl: "http://127.0.0.1:9/v1" }) });
   assert.equal(missing.status, 400);
-  assert.match((await missing.json() as any).error, /请选择用途/);
+  assert.deepEqual([(await missing.json() as any).code, await ids()], ["purpose_required", idsBefore]);
   const made = await r.api("/api/pool", { method: "POST", body: JSON.stringify({ name: "new bot", protocol: "openai", baseUrl: "http://127.0.0.1:9/v1", purpose: "bot" }) });
   const created = await made.json() as any;
   assert.deepEqual([made.status, created.purpose, typeof created.purposeSince], [200, "bot", "number"]);
@@ -94,6 +97,7 @@ test("锁定：created with a side (HTTP requires it); any later change to the s
   assert.equal(own.purpose, "code");
   const uri = "crane://import-provider?name=Imp&baseUrl=http%3A%2F%2F127.0.0.1%3A9%2Fv1&protocol=openai";
   assert.equal((await r.api("/api/pool/import-uri", { method: "POST", body: JSON.stringify({ uri }) })).status, 400);
+  assert.deepEqual(await ids(), [...idsBefore, created.id, own.id].sort());
   assert.equal((await (await r.api("/api/pool/import-uri", { method: "POST", body: JSON.stringify({ uri, purpose: "bot" }) })).json() as any).purpose, "bot");
   // CLI accounts the same.
   assert.equal((await r.api("/api/provider-instances", { method: "POST", body: JSON.stringify({ agent: "codex", provision: false }) })).status, 400);

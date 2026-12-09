@@ -61,7 +61,7 @@ test("号池 API: add provider + key, assign to a role, keys never returned", as
   const tok = devices.create("test").token;
   const call = (path: string, init: any = {}) => fetch(`http://127.0.0.1:${port}/api${path}`, { ...init, headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" } });
   try {
-    const p = await (await call("/pool", { method: "POST", body: JSON.stringify({ preset: "deepseek", key: "sk-secret-0000abcd", keyName: "家里", defaultModel: "m" }) })).json();
+    const p = await (await call("/pool", { method: "POST", body: JSON.stringify({ preset: "deepseek", purpose: "code", key: "sk-secret-0000abcd", keyName: "家里", defaultModel: "m" }) })).json();
     assert.equal(p.name, "DeepSeek");
     const list = await (await call("/pool")).json();
     assert.ok(!JSON.stringify(list).includes("sk-secret"));

@@ -330,7 +330,7 @@ test("Server HTTP endpoints: import-uri, keys/batch, found-groups, cli-snippet w
   const uri = "crane://import-provider?preset=ollama&name=MyOllama&defaultModel=gpt-5&models=gpt-5,claude-sonnet-4-5&useFirst=true&rateWindows="
     + encodeURIComponent(JSON.stringify([{ hours: "00:00-23:59", rate: 0.5, label: "half" }]));
   const impRes = await fetch(`http://127.0.0.1:${srv.port}/api/pool/import-uri`, {
-    method: "POST", headers: auth, body: JSON.stringify({ uri }),
+    method: "POST", headers: auth, body: JSON.stringify({ uri, purpose: "code" }),
   });
   assert.equal(impRes.status, 200);
   const imported = await impRes.json() as any;
@@ -340,7 +340,7 @@ test("Server HTTP endpoints: import-uri, keys/batch, found-groups, cli-snippet w
 
   // Add second provider sharing gpt-5 to trigger found-groups
   const add2 = await fetch(`http://127.0.0.1:${srv.port}/api/pool`, {
-    method: "POST", headers: auth, body: JSON.stringify({ preset: "new-api", name: "Relay", key: "sk-relay-secret-99999999", defaultModel: "gpt-5" }),
+    method: "POST", headers: auth, body: JSON.stringify({ preset: "new-api", purpose: "code", name: "Relay", key: "sk-relay-secret-99999999", defaultModel: "gpt-5" }),
   });
   assert.equal(add2.status, 200);
   const relay = await add2.json() as any;
