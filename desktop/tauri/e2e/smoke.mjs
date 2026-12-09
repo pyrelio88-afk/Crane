@@ -185,7 +185,7 @@ const logTail = (home) => { try { return readFileSync(join(home, "state", "deskt
 
 // ---------------------------------------------------------------- 1. smoke run
 const home1 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-"));
-const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
+const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_CRASH: "1", CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
 const timeout = sleep(300_000).then(() => "timeout");
 const outcome = await Promise.race([run.exited, timeout]);
 if (outcome === "timeout") run.child.kill("SIGKILL");
@@ -208,6 +208,9 @@ const botStates = Array.isArray(smoke?.botStates) ? smoke.botStates : [];
 check("Bot 状态事件到达主界面 / Bot state events reach the Core page", botStates.includes(`${bot.botId}:ready`), JSON.stringify(botStates).slice(0, 200));
 const pageHits = hits.filter((h) => h.path === "/bot");
 check("测试页确由 WebView 请求 / test page fetched by the WebView", pageHits.length > 0 && pageHits.every((h) => /Mozilla\//.test(h.ua)), pageHits[0]?.ua ?? "no request");
+const crash = smoke?.crash ?? {};
+check("Bot 网页进程崩溃后显示中断提示 / crash state shown after the page process died", crash.crashStates > 0, JSON.stringify(crash).slice(0, 260));
+check("点刷新后 Bot 网页恢复 / refresh brings the page back", crash.recovered === true, `loads ${crash.loadsBefore} → ${crash.loadsAfter}`);
 
 // ---- dedicated proxy (no relay: the WebView itself talks to the proxy)
 const pb = Object.fromEntries((smoke?.proxyBots ?? []).map((b) => [b.name, b]));

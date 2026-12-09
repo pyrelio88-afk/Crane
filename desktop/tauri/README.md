@@ -37,7 +37,7 @@ CI: `.github/workflows/tauri.yml` runs `cargo test` and `tauri build` on the thr
 
 | 脚本 / Script | 平台 / Platforms | 内容 / What it checks |
 | :--- | :--- | :--- |
-| `e2e/smoke.mjs` | Linux（xvfb）、macOS、Windows | 以 `CRANE_DESKTOP_SMOKE_TEST=1` 启动（`src-tauri/src/smoke.rs`）：Core 握手（桌面令牌、pid、端口）、主窗口进入 Core 页面并画出统一外壳、页面经回环访问 Core、`window.CraneDesktop` 存在且冻结、IPC 往返、新建 webview Bot 并经 `CraneDesktop.botView.mount` 打开本地测试页（独立分区、加载完成、测试页确由 WebView 请求、加载状态事件推到主界面）、再开四个带专用代理的 Bot（见「功能现状」Bot 专用代理一行）、正常退出后 Core 进程不残留；再启动一次后直接强杀壳进程，检查 Core 随之结束（三平台必须通过）；最后放一个壳已不在的假残留 Core，检查启动时清掉它并正常启动 |
+| `e2e/smoke.mjs` | Linux（xvfb）、macOS、Windows | 以 `CRANE_DESKTOP_SMOKE_TEST=1` 启动（`src-tauri/src/smoke.rs`）：Core 握手（桌面令牌、pid、端口）、主窗口进入 Core 页面并画出统一外壳、页面经回环访问 Core、`window.CraneDesktop` 存在且冻结、IPC 往返、新建 webview Bot 并经 `CraneDesktop.botView.mount` 打开本地测试页（独立分区、加载完成、测试页确由 WebView 请求、加载状态事件推到主界面；再杀掉它的渲染进程，检查显示中断提示、点刷新后重新加载完成）、再开四个带专用代理的 Bot（见「功能现状」Bot 专用代理一行）、正常退出后 Core 进程不残留；再启动一次后直接强杀壳进程，检查 Core 随之结束（三平台必须通过）；最后放一个壳已不在的假残留 Core，检查启动时清掉它并正常启动 |
 | `test/secret-store.test.ts`（Windows 作业） | Windows | 真实 CurrentUser DPAPI 加解密、只经 stdin/stdout 传数据、不用 `Add-Type`（否则每次十几秒） |
 | `e2e/webdriver.mjs` | Linux（WebKitWebDriver）、Windows（msedgedriver） | 经 `tauri-driver` 驱动真实主窗口：进入 Core 页面、主界面已画出、`window.CraneDesktop` 存在、页面能访问 Core、Core 握手文件与进程存在、经桥调用 `quitApp()` 后 Core 进程不残留。macOS 没有 WKWebView 的 WebDriver，只跑 `smoke.mjs` |
 
@@ -91,7 +91,7 @@ Most of the size is the bundled Node runtime; the AppImage carries WebKitGTK its
 | 手机连接加密（HTTPS TLS） | **未对齐** | 系统 WebView 不能只信任 Crane 自签证书，主窗口无法加载 `https://127.0.0.1`；`setPhoneAccess({phoneTls:true})` 返回错误，不降低证书校验 |
 | 主题、窗口背景、缩放快捷键、F11、`getWindowEnv` | 已对齐 | Windows / Linux 保留系统标题栏（顶栏不为覆盖式窗口按钮留位置，Electron 时代的 WCO 预留已删除）；macOS 用覆盖式标题栏，`.crane-drag` 区域可拖动窗口 |
 | 主窗口渲染进程崩溃 / 无响应自动恢复 | 已对齐（换实现） | macOS：WebKit 的 web content 进程终止事件，立即用新配对码重载主窗口。Windows / Linux：Tauri 不提供崩溃事件，壳每 5 秒用 `eval` 探一次页面（不受页面计时器节流影响），页面经 IPC 应答；已加载页面连续约 30 秒、刚加载的页面约 90 秒未应答即重载；窗口隐藏或最小化时不计数。10 分钟内最多自动重载 3 次（Electron 是 30 秒内第二次改为弹窗询问）。重载前先隐藏当前 Bot 网页 |
-| Bot 网页渲染进程崩溃 | 部分 | macOS：与 Electron 相同，显示「平台网页意外中断」并拒绝其待定权限请求，用户点刷新重开。Windows / Linux：Bot 网页没有 IPC，无法探活，崩溃后是空白页，需用户点刷新 |
+| Bot 网页渲染进程崩溃 | 已对齐 | 三平台都显示「平台网页意外中断」并拒绝该 Bot 的待定权限请求，用户点刷新恢复（`src-tauri/src/crash.rs`）。macOS：WebKit 的 web content 进程终止事件。Windows：WebView2 `ProcessFailed`，只认渲染进程退出 / 无响应和浏览器进程退出（子框架、GPU、工具进程会自行恢复，不算）；浏览器进程退出时该网页已不能重载，刷新会用同一分区与网络重新打开。Linux：WebKitGTK `web-process-terminated`（崩溃、超内存；Crane 自己关闭网页不算）。e2e 三平台真实杀掉 Bot 网页的渲染进程，检查中断提示出现、点刷新后重新加载完成 |
 | GPU 策略、玻璃材质检测 | **未对齐** | 系统 WebView 不提供 GPU 状态；`glass` 固定为 true |
 | `pty.*` | 已对齐（换实现） | 改走 Core 自己的 `/api/terminals` 与 `/api/ports`（与 node-pty 宿主同形）；界面当前不调用 `pty.*` |
 | Bot 网页：挂载/隐藏/位置/导航/刷新/前进后退/固定/休眠 | 已对齐（部分） | `canGoBack` 由加载次数推断，`canGoForward` 恒为 false；加载失败显示 WebView 自带错误页，没有 Electron 的分类错误提示和「改用系统代理」建议 |

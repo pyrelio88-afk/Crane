@@ -5,6 +5,7 @@
 mod bots;
 mod cookies;
 mod core;
+mod crash;
 mod job;
 mod popup;
 mod prefs;
@@ -29,7 +30,7 @@ fn main() {
             if label == shell::MAIN {
                 watchdog::recover_main(&app, "web content process ended");
             } else {
-                app.state::<bots::Bots>().view_crashed(&app, &label);
+                app.state::<bots::Bots>().view_crashed(&app, &label, false);
             }
         });
     });

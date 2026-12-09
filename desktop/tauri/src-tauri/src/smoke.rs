@@ -94,6 +94,12 @@ pub fn run(app: AppHandle) {
             // The Bot's state events reach the Core page while the Bot view sits in the main window.
             let states = wait_for(&app, "states", STATES_PROBE, Duration::from_secs(15));
             checks.insert("botStates".into(), states.and_then(|v| v.get("states").cloned()).unwrap_or(Value::Null));
+            // Crash the loaded page's process: the crash state must show, and a refresh must bring it back.
+            if bot["ok"] == json!(true) && std::env::var("CRANE_DESKTOP_SMOKE_CRASH").is_ok_and(|v| v == "1") {
+                if let Some(id) = bot["botId"].as_str() {
+                    checks.insert("crash".into(), smoke_crash(&app, id));
+                }
+            }
             checks.insert("bot".into(), bot);
         }
         // Proxied Bots: only recorded here (one is meant to fail); smoke.mjs checks them against its servers.
@@ -152,6 +158,36 @@ fn smoke_bot(app: &AppHandle, url: &str, proxy_url: Option<&str>, wait: Duration
         "ok": mounted && loads > 0 && same_page,
         "botId": bot_id, "mount": mount, "loads": loads, "viewUrl": view_url, "createMs": create_ms,
         "partition": mount.as_ref().and_then(|m| m["mount"]["partition"].as_str().map(str::to_string)),
+    })
+}
+
+/// Kill the Bot view's page process, wait for the crash state, then refresh like the page's button does.
+fn smoke_crash(app: &AppHandle, bot_id: &str) -> Value {
+    let bots = app.state::<Bots>();
+    let loads_before = bots.smoke_loads(bot_id).unwrap_or(0);
+    let killed = bots.smoke_kill(app, bot_id);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while bots.smoke_crashes(bot_id) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let crashed = bots.smoke_crashes(bot_id);
+    let reload = tauri::async_runtime::block_on(crate::bots::crane_bot_view_reload(app.clone(), bot_id.to_string()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // A reopened view (its browser process was gone) counts its loads from zero again.
+    let reopened = reload.as_ref().is_ok_and(|r| r["reopened"] == json!(true));
+    let back = |loads: u32| if reopened { loads > 0 } else { loads > loads_before };
+    let mut loads = bots.smoke_loads(bot_id).unwrap_or(0);
+    while Instant::now() < deadline {
+        loads = bots.smoke_loads(bot_id).unwrap_or(0);
+        if back(loads) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    json!({
+        "killed": killed.as_ref().ok(), "killError": killed.err(), "crashStates": crashed,
+        "reload": reload.ok(), "loadsBefore": loads_before, "loadsAfter": loads,
+        "reopened": reopened, "recovered": crashed > 0 && back(loads),
     })
 }
 

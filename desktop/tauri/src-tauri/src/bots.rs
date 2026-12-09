@@ -25,7 +25,6 @@ use crate::shell::ShellState;
 
 const ISOLATION_FAILURE: &str = "无法为这个 Bot 建立独立的网页会话，已停止加载（不会改用共享会话）。";
 const GOOGLE_HANDOFF: &str = "已打开系统默认浏览器。完成 Google 登录后，可将平台会话导入这个账号。";
-#[cfg(target_os = "macos")]
 const RENDERER_GONE: &str = "平台网页意外中断。重新打开后可继续使用。";
 const HIDDEN_TTL: Duration = Duration::from_secs(90);
 const MAX_WARM: usize = 4;
@@ -48,6 +47,8 @@ struct Inner {
     dl_seq: u64,
     downloads: HashMap<String, Vec<Download>>,
     logins: HashSet<String>,
+    /// Smoke test: crash states shown per Bot.
+    crashes: HashMap<String, u32>,
 }
 
 struct Rec {
@@ -58,6 +59,8 @@ struct Rec {
     grants: HashSet<String>,
     once: HashSet<String>,
     loads: u32,
+    /// The view's WebView2 browser process exited: it cannot be reloaded, only opened again.
+    dead: bool,
     last_used: Instant,
     pin_until: Option<Instant>,
 }
@@ -434,18 +437,33 @@ impl Bots {
         }
     }
 
-    /// macOS: a Bot view's web content process ended. Same as Electron's `render-process-gone`: deny its
-    /// pending permission prompts and show the crash state; the page's reload button opens it again.
-    #[cfg(target_os = "macos")]
-    pub fn view_crashed(&self, app: &AppHandle, label: &str) {
+    /// A Bot view's page process ended (macOS web content process, WebView2 ProcessFailed, WebKitGTK
+    /// web-process-terminated; crash.rs). Same as Electron's `render-process-gone`: deny its pending
+    /// permission prompts and show the crash state; the page's reload button brings it back (`dead`:
+    /// the view itself is gone and is opened again).
+    pub fn view_crashed(&self, app: &AppHandle, label: &str, dead: bool) {
         let bot = self.inner.lock().ok().and_then(|mut g| {
             let id = g.views.iter().find(|(_, r)| r.label == label).map(|(id, _)| id.clone())?;
             g.pending.retain(|_, p| p.bot_id != id);
+            *g.crashes.entry(id.clone()).or_default() += 1;
+            if let Some(r) = g.views.get_mut(&id) {
+                r.dead |= dead;
+            }
             Some(id)
         });
         let Some(bot) = bot else { return };
-        crate::core::log_line(&format!("bot view {label}: web content process ended"));
+        crate::core::log_line(&format!("bot view {label}: page process ended{}", if dead { " (view gone)" } else { "" }));
         self.set_state(app, &bot, "error", Some(RENDERER_GONE), None);
+    }
+
+    /// Smoke test: crash states shown for a Bot, and a way to crash its page process.
+    pub fn smoke_crashes(&self, bot_id: &str) -> u32 {
+        self.inner.lock().ok().and_then(|g| g.crashes.get(bot_id).copied()).unwrap_or(0)
+    }
+
+    pub fn smoke_kill(&self, app: &AppHandle, bot_id: &str) -> Result<u32, String> {
+        let view = self.webview(app, bot_id).ok_or("no view")?;
+        crate::crash::smoke_kill(&view)
     }
 
     /// Smoke test: finished page loads of a Bot's view, and its current URL.
@@ -537,6 +555,7 @@ impl Bots {
                 if let Some(p) = spec {
                     proxy::remember(&l, p);
                 }
+                crate::crash::watch(&a, &view);
                 trace(&l, "network set, navigating");
                 Ok(())
             })?;
@@ -545,10 +564,11 @@ impl Bots {
             let net = Net { network: &s.network, proxy: None };
             let builder = isolate_webview(app, &s.partition, &net, builder).ok_or(ISOLATION_FAILURE)?;
             let window = crate::shell::main_window(app).ok_or("main window closed")?;
-            window.add_child(builder, pos, size).map_err(|e| {
+            let view = window.add_child(builder, pos, size).map_err(|e| {
                 crate::core::log_line(&format!("bot view create failed: {e}"));
                 ISOLATION_FAILURE.to_string()
             })?;
+            crate::crash::watch(app, &view);
         }
         let mut g = self.inner.lock().map_err(|_| "lock")?;
         g.views.insert(
@@ -561,6 +581,7 @@ impl Bots {
                 grants: grants_from(&s.permissions),
                 once: HashSet::new(),
                 loads: 0,
+                dead: false,
                 last_used: Instant::now(),
                 pin_until: None,
             },
@@ -733,7 +754,7 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
     if let Some(v) = stale.and_then(|l| app.get_webview(&l)) {
         let _ = v.close();
     }
-    let reuse = reuse && bots.webview(&app, &bot_id).is_some();
+    let reuse = reuse && bots.webview(&app, &bot_id).is_some() && !bots.inner.lock().map_err(|_| "lock")?.views.get(&bot_id).is_some_and(|r| r.dead);
     let permissions = session.permissions.clone();
     let (network, partition) = (session.network.clone(), session.partition.clone());
     if !reuse {
@@ -831,6 +852,24 @@ pub async fn crane_bot_view_navigate(app: AppHandle, bot_id: String, url: String
 #[tauri::command]
 pub async fn crane_bot_view_reload(app: AppHandle, bot_id: String) -> Result<Value, String> {
     let bots = app.state::<Bots>();
+    // A view whose browser process is gone cannot reload: open the Bot again (same partition and network).
+    let gone = {
+        let mut g = bots.inner.lock().map_err(|_| "lock")?;
+        let dead = g.views.get(&bot_id).is_some_and(|r| r.dead);
+        if dead && g.active.as_deref() == Some(bot_id.as_str()) {
+            g.active = None;
+            g.views.remove(&bot_id).map(|r| r.label)
+        } else {
+            None
+        }
+    };
+    if let Some(label) = gone {
+        if let Some(v) = app.get_webview(&label) {
+            let _ = v.close();
+        }
+        let mounted = crane_bot_view_mount(app.clone(), bot_id, None).await?;
+        return Ok(json!({ "ok": mounted["ok"] == json!(true), "reopened": true }));
+    }
     let ok = bots.webview(&app, &bot_id).is_some_and(|v| v.reload().is_ok());
     if ok {
         bots.set_state(&app, &bot_id, "loading", None, None);
