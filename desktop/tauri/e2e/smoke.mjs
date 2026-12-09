@@ -179,7 +179,7 @@ function launch(home, extraEnv) {
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
   return { child, exited, output: () => out };
 }
-const logTail = (home) => { try { return readFileSync(join(home, "state", "desktop-app.log"), "utf8").split("\n").slice(-25).join("\n"); } catch { return "(no desktop-app.log)"; } };
+const logTail = (home) => { try { return readFileSync(join(home, "state", "desktop-app.log"), "utf8").split("\n").slice(-60).join("\n"); } catch { return "(no desktop-app.log)"; } };
 
 // ---------------------------------------------------------------- 1. smoke run
 const home1 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-"));
@@ -207,7 +207,7 @@ check("测试页确由 WebView 请求 / test page fetched by the WebView", pageH
 
 // ---- dedicated proxy (no relay: the WebView itself talks to the proxy)
 const pb = Object.fromEntries((smoke?.proxyBots ?? []).map((b) => [b.name, b]));
-const show = (b) => JSON.stringify({ mount: b?.mount?.mount ?? b?.mount ?? b?.error ?? null, loads: b?.loads, url: b?.viewUrl }).slice(0, 260);
+const show = (b) => JSON.stringify({ mount: b?.mount?.mount ?? b?.mount ?? b?.error ?? null, loads: b?.loads, url: b?.viewUrl, createMs: b?.createMs }).slice(0, 260);
 check("代理 Bot：打开成功 / proxied Bot mounted", pb["http-auth"]?.mount?.mount?.ok === true, show(pb["http-auth"]));
 check("代理 Bot：页面经 HTTP 代理加载 / page loaded through the HTTP proxy", viaPage.some((h) => h.path === "/proxied"), JSON.stringify(viaPage.slice(0, 4)));
 check("代理 Bot：带用户名密码通过代理认证 / proxy sign-in answered", httpProxyLog.some((e) => e.auth === "ok" && /crane-e2e-proxied/.test(e.target)), JSON.stringify(httpProxyLog.slice(0, 6)));

@@ -217,7 +217,13 @@ impl Core {
             (g.port, g.token.clone())
         };
         let token = token.ok_or("core not ready")?;
-        http(port, method, path, Some(&token), body)
+        let t0 = Instant::now();
+        let out = http(port, method, path, Some(&token), body);
+        if t0.elapsed() > Duration::from_secs(3) {
+            // Only the method and the route (ids, never a query or a body) reach the log.
+            log_line(&format!("slow core request {method} {} took {} ms ({})", path.split('?').next().unwrap_or(""), t0.elapsed().as_millis(), if out.is_ok() { "ok" } else { "failed" }));
+        }
+        out
     }
 
     pub fn ready(&self) -> bool {

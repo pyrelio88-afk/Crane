@@ -116,11 +116,19 @@ fn smoke_bot(app: &AppHandle, url: &str, proxy_url: Option<&str>, wait: Duration
     if let Some(p) = proxy_url {
         body["proxyUrl"] = json!(p);
     }
+    let t0 = Instant::now();
     let created = core.request("POST", "/api/bots", Some(&body));
+    let create_ms = t0.elapsed().as_millis() as u64;
     let Some(bot_id) = created.as_ref().ok().and_then(|b| b.get("id").and_then(Value::as_str)).map(str::to_string) else {
-        return json!({ "ok": false, "error": format!("create bot: {:?}", created.err()) });
+        return json!({ "ok": false, "error": format!("create bot: {:?}", created.err()), "createMs": create_ms });
     };
+    if proxy_url.is_some() {
+        core::log_line(&format!("smoke: proxied bot {bot_id} created in {create_ms} ms"));
+    }
     let mount = wait_for(app, &format!("bot:{bot_id}"), &bot_probe(&bot_id), Duration::from_secs(60));
+    if proxy_url.is_some() {
+        core::log_line(&format!("smoke: proxied bot {bot_id} mount {} after {} ms", if mount.is_some() { "reported" } else { "never reported" }, t0.elapsed().as_millis()));
+    }
     let mounted = mount.as_ref().is_some_and(|m| m["mount"]["ok"] == json!(true));
     let bots = app.state::<Bots>();
     let deadline = Instant::now() + wait;
@@ -136,7 +144,7 @@ fn smoke_bot(app: &AppHandle, url: &str, proxy_url: Option<&str>, wait: Duration
     let same_page = view_url.as_deref().is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
     json!({
         "ok": mounted && loads > 0 && same_page,
-        "botId": bot_id, "mount": mount, "loads": loads, "viewUrl": view_url,
+        "botId": bot_id, "mount": mount, "loads": loads, "viewUrl": view_url, "createMs": create_ms,
         "partition": mount.as_ref().and_then(|m| m["mount"]["partition"].as_str().map(str::to_string)),
     })
 }

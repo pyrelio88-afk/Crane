@@ -355,6 +355,9 @@ fn bot_builder(app: &AppHandle, label: &str, bot_id: &str, start: Url, proxied: 
                 return; // the blank start of a surface that is still being set up
             }
             let status = if matches!(payload.event(), PageLoadEvent::Finished) { "ready" } else { "loading" };
+            if proxied {
+                crate::core::log_line(&format!("bot view of {load_bot}: page {status}"));
+            }
             load_app.state::<Bots>().set_state(&load_app, &load_bot, status, None, None);
         })
         .on_download(move |_view, event| dl_app.state::<Bots>().download(&dl_app, &dl_bot, event))
@@ -508,7 +511,15 @@ impl Bots {
         let (pos, size) = self.logical_bounds(app).unwrap_or((LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)));
         if setup {
             let (a, partition, network, spec, l, bot) = (app.clone(), s.partition.clone(), s.network.clone(), s.proxy.clone(), label.clone(), bot_id.to_string());
+            let t0 = Instant::now();
+            let trace = move |l: &str, step: &str| {
+                if proxied {
+                    crate::core::log_line(&format!("bot view {l}: {step} (+{} ms)", t0.elapsed().as_millis()));
+                }
+            };
+            trace(&label, "main thread asked");
             on_main(app, move || -> Result<(), String> {
+                trace(&l, "on main thread");
                 let builder = bot_builder(&a, &l, &bot, start, spec.is_some());
                 let net = Net { network: &network, proxy: spec.as_deref() };
                 let builder = isolate_webview(&a, &partition, &net, builder).ok_or(if spec.is_some() { proxy::SETUP_FAILURE } else { ISOLATION_FAILURE })?;
@@ -517,6 +528,7 @@ impl Bots {
                     crate::core::log_line(&format!("bot view create failed: {e}"));
                     ISOLATION_FAILURE.to_string()
                 })?;
+                trace(&l, "view added");
                 if let Err(e) = proxy::attach(&view, spec.clone(), &network).and_then(|_| view.navigate(url).map_err(|e| e.to_string())) {
                     crate::core::log_line(&format!("bot view {l}: network setup failed: {e}"));
                     let _ = view.close();
@@ -525,6 +537,7 @@ impl Bots {
                 if let Some(p) = spec {
                     proxy::remember(&l, p);
                 }
+                trace(&l, "network set, navigating");
                 Ok(())
             })?;
         } else {
@@ -685,11 +698,26 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
         Ok(s) => s,
         Err(_) => return Ok(blocked("无法确认原生网页的账号设置，请检查网页和代理配置后重试。")),
     };
+    // A mount with a dedicated proxy leaves a trail of its steps in desktop-app.log (no addresses, no sign-ins).
+    let t0 = Instant::now();
+    let trace = {
+        let (proxied, id) = (session.network == "proxy", bot_id.clone());
+        move |step: &str| {
+            if proxied {
+                crate::core::log_line(&format!("bot mount {id}: {step} (+{} ms)", t0.elapsed().as_millis()));
+            }
+        }
+    };
+    trace("session read");
     let a = app.clone();
     let session = match blocking(move || with_proxy(&a, session)).await? {
         Ok(s) => s,
-        Err(reason) => return Ok(blocked(&reason)),
+        Err(reason) => {
+            trace(&format!("proxy refused: {reason}"));
+            return Ok(blocked(&reason));
+        }
     };
+    trace("proxy read");
     let proxy_key = session.proxy.as_ref().map(|p| p.key());
     // Hide whatever was showing; reuse this Bot's warm view only when its partition and network (and proxy) are unchanged.
     let (previous, reuse, stale) = {
@@ -711,8 +739,10 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
     if !reuse {
         let (a, id) = (app.clone(), bot_id.clone());
         if let Err(reason) = blocking(move || a.state::<Bots>().create_view(&a, &id, &session)).await? {
+            trace(&format!("view failed: {reason}"));
             return Ok(blocked(&reason));
         }
+        trace("view created");
     }
     {
         let mut g = bots.inner.lock().map_err(|_| "lock")?;
@@ -723,6 +753,7 @@ pub async fn crane_bot_view_mount(app: AppHandle, bot_id: String, bounds: Option
         }
     }
     bots.place_active(&app);
+    trace("placed");
     let state = json!({ "botId": bot_id, "status": if reuse { "ready" } else { "loading" }, "network": network, "canGoBack": false, "canGoForward": false });
     Ok(json!({ "ok": true, "botId": bot_id, "partition": partition, "state": state }))
 }
