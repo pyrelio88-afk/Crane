@@ -33,6 +33,9 @@ struct Inner {
     /// pipe closes and Core shuts itself down (src/shutdown-signals.ts watchParent).
     lifeline: Option<ChildStdin>,
     port: u16,
+    /// The port phones use: the same as `port`, except with HTTPS (Core then serves this window over a
+    /// separate plain loopback listener, `port`, and phones over TLS on this one).
+    phone_port: u16,
     token: Option<String>,
     home: Option<PathBuf>,
 }
@@ -188,6 +191,11 @@ pub(crate) fn classify_previous(core_pid: u32, me: u32, record: Option<ShellReco
     }
 }
 
+/// `desktop.json` with HTTPS on reads {port: <loopback plain port>, phonePort: <TLS port>, phoneTls: true}.
+pub(crate) fn phone_port_of(state: &Value, port: u16) -> u16 {
+    state.get("phonePort").and_then(Value::as_u64).filter(|p| *p > 0 && *p < 65536).map(|p| p as u16).unwrap_or(port)
+}
+
 fn read_shell_record(path: &Path) -> Option<ShellRecord> {
     let v: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
     Some(ShellRecord { shell_pid: v.get("shellPid")?.as_u64()? as u32, core_pid: v.get("corePid")?.as_u64()? as u32 })
@@ -330,7 +338,7 @@ impl Core {
     }
 
     /// Start Core and return the first window URL (with a one-time pairing code).
-    pub fn start(&self, app: &AppHandle, phone_access: bool) -> Result<String, String> {
+    pub fn start(&self, app: &AppHandle, phone_access: bool, phone_tls: bool) -> Result<String, String> {
         let home = crane_home();
         let state_dir = home.join("state");
         fs::create_dir_all(&state_dir).map_err(|e| e.to_string())?;
@@ -369,6 +377,10 @@ impl Core {
         cmd.args(&exec_args).arg(&entry).args(["serve", "--desktop"]);
         if phone_access {
             cmd.arg("--lan");
+            if phone_tls {
+                // Phones over HTTPS with Crane's self-signed certificate; this window keeps plain loopback.
+                cmd.arg("--tls");
+            }
         }
         cmd.args(["--port", "7788"])
             .current_dir(&root)
@@ -406,10 +418,11 @@ impl Core {
             g.home = Some(home.clone());
             g.token = None;
             g.port = 0;
+            g.phone_port = 0;
         }
 
         let deadline = Instant::now() + Duration::from_secs(60);
-        let port = loop {
+        let (port, phone_port) = loop {
             if Instant::now() > deadline {
                 return Err("Timed out waiting for Crane Core. See ~/.crane/state/desktop-app.log".into());
             }
@@ -426,7 +439,7 @@ impl Core {
                 let p = state.get("port").and_then(Value::as_u64).unwrap_or(0);
                 let owner = state.get("pid").and_then(Value::as_u64).unwrap_or(0);
                 if p > 0 && p < 65536 && owner == pid as u64 && http(p as u16, "GET", "/api/ping", None, None).is_ok() {
-                    break p as u16;
+                    break (p as u16, phone_port_of(&state, p as u16));
                 }
             }
             std::thread::sleep(Duration::from_millis(150));
@@ -437,11 +450,17 @@ impl Core {
         {
             let mut g = self.inner.lock().map_err(|_| "core lock")?;
             g.port = port;
+            g.phone_port = phone_port;
             g.token = Some(token);
         }
         let url = self.pair_url()?;
         CORE_PORT.store(port, Ordering::SeqCst);
-        log_line(&format!("ready on http://127.0.0.1:{port}/ (lan={phone_access}, shell=tauri)"));
+        let phone = match (phone_access, phone_port != port) {
+            (false, _) => String::new(),
+            (true, false) => format!(", phones on http :{phone_port}"),
+            (true, true) => format!(", phones on https :{phone_port}"),
+        };
+        log_line(&format!("ready on http://127.0.0.1:{port}/ (lan={phone_access}{phone}, shell=tauri)"));
         Ok(url)
     }
 
@@ -450,6 +469,11 @@ impl Core {
         let pairing = self.request("POST", "/api/devices/pair", Some(&json!({ "local": true })))?;
         let code = pairing.get("code").and_then(Value::as_str).ok_or("Crane Core did not create a local window pairing code")?;
         Ok(format!("http://127.0.0.1:{}/#pair={}", self.port(), url_encode(code)))
+    }
+
+    /// The port phones connect to (the TLS port with HTTPS on, else the window's own port).
+    pub fn phone_port(&self) -> u16 {
+        self.inner.lock().map(|g| if g.phone_port > 0 { g.phone_port } else { g.port }).unwrap_or(0)
     }
 
     /// Process id of the running Core child, if any.
@@ -514,6 +538,14 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(classify_previous(4242, 1000, None, alive_all, Some(reparented)), Previous::Orphan, "old version, re-parented to init");
         }
+    }
+
+    #[test]
+    fn phone_port_comes_from_the_record_with_https() {
+        assert_eq!(phone_port_of(&json!({ "pid": 1, "port": 51000, "phonePort": 7788, "phoneTls": true }), 51000), 7788);
+        assert_eq!(phone_port_of(&json!({ "pid": 1, "port": 7788 }), 7788), 7788, "plain: the same port");
+        assert_eq!(phone_port_of(&json!({ "pid": 1, "port": 7788, "phonePort": 0 }), 7788), 7788);
+        assert_eq!(phone_port_of(&json!({ "pid": 1, "port": 7788, "phonePort": 70000 }), 7788), 7788);
     }
 
     #[test]

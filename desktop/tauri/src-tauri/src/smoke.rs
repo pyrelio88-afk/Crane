@@ -84,6 +84,8 @@ pub fn run(app: AppHandle) {
         let mut checks = serde_json::Map::new();
         let core = app.state::<Core>();
         checks.insert("core".into(), json!({ "ready": core.ready(), "pid": core.pid(), "port": core.port() }));
+        // The window's port and the phones' port (different with HTTPS on; CRANE_DESKTOP_SMOKE_PHONE=https).
+        checks.insert("phone".into(), json!({ "port": core.port(), "phonePort": core.phone_port() }));
         let page = wait_for(&app, "page", PAGE_PROBE, Duration::from_secs(120));
         checks.insert("page".into(), page.clone().unwrap_or(Value::Null));
         let mut ok = core.ready()

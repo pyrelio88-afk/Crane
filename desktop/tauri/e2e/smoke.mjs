@@ -17,10 +17,14 @@
 //    the job object; everywhere: Core watches the pipe the shell holds and the shell's pid, src/shutdown-signals.ts).
 // 4. Plants a fake leftover Core (`… serve --desktop`, whose recorded shell is gone) in desktop.json and starts
 //    the app: it must stop the leftover and start normally instead of refusing.
+// 5. Starts it with phone access over HTTPS (CRANE_DESKTOP_SMOKE_PHONE=https): the window stays on plain loopback,
+//    phones get TLS with Crane's own certificate on the phone port, and that port refuses plain HTTP.
 // On Linux run it under xvfb-run. Prints a table and appends it to $GITHUB_STEP_SUMMARY; exits 1 on a failed check.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { X509Certificate } from "node:crypto";
 import { createServer, request } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { connect as netConnect, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +55,16 @@ async function goneWithin(pid, ms) {
   return !alive(pid);
 }
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
+// HTTPS to a self-signed server: accept it here, hand back the certificate it showed so the caller can compare.
+const httpsPing = (port) => new Promise((resolve) => {
+  const req = httpsRequest({ host: "127.0.0.1", port, path: "/api/ping", timeout: 5000, rejectUnauthorized: false, agent: false }, (res) => {
+    const fingerprint = res.socket.getPeerCertificate()?.fingerprint256 ?? null;
+    res.resume(); resolve({ ok: res.statusCode === 200, fingerprint });
+  });
+  req.on("error", () => resolve({ ok: false, fingerprint: null }));
+  req.on("timeout", () => { req.destroy(); resolve({ ok: false, fingerprint: null }); });
+  req.end();
+});
 const ping = (port) => new Promise((resolve) => {
   const req = request({ host: "127.0.0.1", port, path: "/api/ping", timeout: 2000 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
   req.on("error", () => resolve(false));
@@ -283,9 +297,38 @@ await run3.exited;
 if (state3?.pid) await goneWithin(state3.pid, 15_000);
 try { process.kill(fake.pid, "SIGKILL"); } catch {}
 
+// ---------------------------------------------------------------- 4. phone access over HTTPS
+// The window keeps plain loopback (the system WebView never sees Crane's self-signed certificate); phones get
+// TLS on the phone port with the certificate from $CRANE_HOME/tls.
+const home4 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-https-"));
+const run4 = launch(home4, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_PHONE: "https" });
+let state4 = null, tlsPing = null, plainOnTls = null, peer = null;
+const end4 = Date.now() + 120_000;
+while (Date.now() < end4 && !state4) {
+  const s = readJson(join(home4, "state", "desktop.json"));
+  if (s?.pid && s?.phonePort && s?.port && (await ping(s.port))) state4 = s;
+  else await sleep(300);
+}
+if (state4) {
+  const r = await httpsPing(state4.phonePort);
+  tlsPing = r.ok; peer = r.fingerprint;
+  plainOnTls = await ping(state4.phonePort);
+}
+const timeout4 = sleep(180_000).then(() => "timeout");
+if ((await Promise.race([run4.exited, timeout4])) === "timeout") run4.child.kill("SIGKILL");
+const smoke4 = readJson(join(home4, "state", "desktop-smoke.json"));
+let certFp = null;
+try { certFp = new X509Certificate(readFileSync(join(home4, "tls", "cert.pem"))).fingerprint256; } catch {}
+check("HTTPS 手机连接：desktop.json 分出窗口端口与手机端口 / window and phone ports recorded", Boolean(state4 && state4.phoneTls === true && state4.phonePort !== state4.port), state4 ? `port=${state4.port} phonePort=${state4.phonePort}` : logTail(home4));
+check("HTTPS 手机连接：主窗口经明文回环进入 Core 页面 / window on plain loopback", smoke4?.ok === true && /^http:\/\/127\.0\.0\.1:/.test(smoke4?.page?.origin ?? ""), JSON.stringify(smoke4?.page ?? smoke4 ?? null).slice(0, 200));
+check("HTTPS 手机连接：手机端口是 TLS、证书即 Crane 自签证书 / phone port serves TLS with Crane's certificate", tlsPing === true && Boolean(certFp) && peer === certFp, `ping=${tlsPing} peer=${peer?.slice(0, 20)} cert=${certFp?.slice(0, 20)}`);
+check("HTTPS 手机连接：手机端口不接受明文 / no plain HTTP on the phone port", plainOnTls === false, String(plainOnTls));
+check("HTTPS 手机连接：壳记下的手机端口与 Core 一致 / shell knows the phone port", smoke4?.phone?.phonePort === state4?.phonePort && smoke4?.phone?.port === state4?.port, JSON.stringify(smoke4?.phone ?? null));
+if (state4?.pid) await goneWithin(state4.pid, 15_000);
+
 pageServer.close();
 for (const srv of [canary, viaServer, httpProxy, socks]) srv.close();
-for (const dir of [home1, home2, home3]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
+for (const dir of [home1, home2, home3, home4]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
 
 const rows = results.map((r) => `| ${r.ok ? "✅" : r.required ? "❌" : "ℹ️"} | ${r.name} | ${r.detail.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
 const md = [`### Tauri e2e smoke (${process.platform})`, "", "| | check | detail |", "|---|---|---|", ...rows, ""].join("\n");

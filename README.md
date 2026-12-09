@@ -253,7 +253,7 @@ npm start
 | **Windows / macOS / Linux**（Tauri v2，系统 WebView） | `npm ci && npm --prefix ui ci && npm run build:ui && node scripts/prepare-tauri.mjs && npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons && npm --prefix desktop/tauri run build`（需要 Rust，见 [desktop/tauri/README.md](desktop/tauri/README.md)） | `desktop/tauri/src-tauri/target/release/bundle/`（NSIS / dmg / deb / AppImage） |
 | **Windows 便携版** | `node desktop/build.mjs` | `dist/Crane/Crane.exe` |
 
-Tauri 版是唯一的正式桌面版（Electron 版已在 0.11.x 移除）。尚不支持的功能见 [desktop/tauri/README.md](desktop/tauri/README.md#功能现状--status)；带专用代理（可带用户名密码）的 Bot 网页已支持，平台限制见同一节。
+Tauri 版是唯一的正式桌面版（Electron 版已在 0.11.x 移除）。尚不支持的功能见 [desktop/tauri/README.md](desktop/tauri/README.md#功能现状--status)；带专用代理（可带用户名密码）的 Bot 网页、手机连接加密（HTTPS）已支持，平台限制见同一节。
 
 ### 3. 手机连接
 

@@ -108,7 +108,7 @@ Home: ${home}   (override with CRANE_HOME)`);
       delete process.env.CRANE_DESKTOP_SECRET;
       installCrashGuard({ audit: (kind, data) => crane.audit.append(kind, data) });
       if (cert) console.log(`TLS ${cert.created ? "certificate created" : "certificate"}: ${cert.dir}\n  SHA-256 ${cert.fingerprint256}\n  Your phone will warn about it once: compare this fingerprint, then trust it (iOS: install the profile, then Settings → General → About → Certificate Trust Settings).`);
-      const { recovered, port: listeningPort, fellBack } = await startServer(crane, {
+      const { recovered, port: listeningPort, localPort, fellBack } = await startServer(crane, {
         port, host: network.host, devices, apiOnly: network.apiOnly, trustedProxy: !!network.publicUrl, ...(cert ? { tls: { key: cert.key, cert: cert.cert, fingerprint256: cert.fingerprint256 } } : {}),
         handleSignals: true, ...(desktop ? { desktop: true, desktopSecret, onShutdown: () => process.exit(0) } : { onShutdown: () => process.exit(0) }),
       });
@@ -117,8 +117,9 @@ Home: ${home}   (override with CRANE_HOME)`);
       for (const r of recovered)
         console.log(r.reasked ? `  ↻ ${r.roleId}/${r.sessionId}: ${r.reasked} approval(s) waiting from before the restart — asked again` : `  ↻ ${r.roleId}/${r.sessionId}: unfinished turn closed as interrupted`);
       if (desktop) {
+        // With --tls the TLS port is for phones; this computer's window uses a separate plain loopback port.
         console.log(lan
-          ? `Crane desktop server is listening on the local network (port ${port}, pid ${process.pid}). Pair a phone from Settings › 设备与局域网接入 (Devices & LAN access).\n${LAN_WARNING(tls)}`
+          ? `Crane desktop server is listening on the local network (${tls ? `phones on https port ${port}, this computer on http://127.0.0.1:${localPort}/` : `port ${port}`}, pid ${process.pid}). Pair a phone from Settings › 设备与局域网接入 (Devices & LAN access).\n${LAN_WARNING(tls)}`
           : `Crane desktop server on http://127.0.0.1:${port}/ (pid ${process.pid}).`);
         return;
       }

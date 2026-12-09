@@ -10,8 +10,8 @@ The former Electron app has been removed (2026-12). "Status" below lists what th
 
 - **Core 数据不用迁移**：配置、vault、状态、会话都在 `~/.crane`（或 `CRANE_HOME`），两版读写的是同一个目录。先退出 Electron 版再打开 Tauri 版（同一主目录同时只能跑一个 Core）。
   Core data needs no migration: config, vault, state and sessions live in `~/.crane` (or `CRANE_HOME`) for both apps. Quit the Electron app before starting this one.
-- **桌面偏好一次性迁移**：Electron 版的 `desktop-preferences.json`（系统配置目录下的 `Crane/`）在 Tauri 版第一次启动时读入（原文件不改不删），「手机连接」开关随之保留；原来开着「手机连接加密 (HTTPS)」的，因 Tauri 版不支持 HTTPS，手机连接保持关闭，需要时手动打开（会看到 HTTP 提示）。见 `src-tauri/src/prefs.rs`。
-  Desktop preferences are migrated once (`src-tauri/src/prefs.rs`); the Electron file is left as is. Phone access that used HTTPS is left off.
+- **桌面偏好一次性迁移**：Electron 版的 `desktop-preferences.json`（系统配置目录下的 `Crane/`）在 Tauri 版第一次启动时读入（原文件不改不删），「手机连接」和「手机连接加密 (HTTPS)」两个开关原样保留。见 `src-tauri/src/prefs.rs`。
+  Desktop preferences are migrated once (`src-tauri/src/prefs.rs`); the Electron file is left as is. Both switches (phone access, and HTTPS for it) are kept.
 - **Bot 网页登录要重新登录一次**：Electron 版的 Bot 网页登录态存在 Chromium 分区里，系统 WebView 用自己的 Cookie 仓，无法无损搬过来。首次打开每个网页 Bot 时重新登录，或用「导入会话」粘贴 Cookie。
   Bot web sign-ins live in Electron's Chromium partitions and cannot be carried over to the system WebView: sign in once more, or use session import.
 - 卸载 Electron 版不会删除 `~/.crane`。
@@ -88,7 +88,7 @@ Most of the size is the bundled Node runtime; the AppImage carries WebKitGTK its
 | 壳被强杀时 Core 一起结束 | 已对齐（换实现） | 三平台：壳把 Core 的 stdin 管道写端握在手里一直不关，壳以任何方式结束（含 `kill -9`、崩溃）管道都会被系统关闭，Core 收到 EOF 即走正常关机流程（`src/shutdown-signals.ts` 的 `watchParent`）；另外每秒检查自己是否被过继（Unix）、壳的 pid（`CRANE_DESKTOP_PARENT_PID`，读后立即从环境删除）是否还在，作为兜底。Windows 另有 `KILL_ON_JOB_CLOSE` 作业对象：只有 Core 本身在作业里，它启动的进程静默脱离（`SILENT_BREAKAWAY_OK`），所以退出 Crane 不会关掉用户从 Crane 打开的登录终端。**残留清理**：壳启动 Core 后在 `state/desktop-shell.json` 记下 {壳 pid, Core pid}；下次启动若 `desktop.json` 里的 Core 还活着，只有在确认它是桌面 Core（Unix 命令行含 `serve --desktop`，Windows 映像名是 node）且它的壳已不在（记录的壳 pid 已结束，或 Unix 上已过继给 1 号进程）时才当作残留：先等它自己退出 10 秒，再 SIGTERM，最后强杀，然后正常启动；认不出来、或它的壳还在，仍拒绝启动（绝不误杀别的进程）。e2e 三平台验证：强杀壳后 Core 15 秒内结束；放一个假的残留 Core 后启动会清掉它并正常启动 |
 | 单实例、托盘、打开/退出 | 已对齐 | `tauri-plugin-single-instance`；托盘菜单同 Electron（无 macOS 应用菜单里的手机开关，托盘里有） |
 | 手机连接（LAN） | 已对齐 | 重启 Core 加 `--lan`，失败回滚；开启时关窗隐藏到托盘 |
-| 手机连接加密（HTTPS TLS） | **未对齐** | 系统 WebView 不能只信任 Crane 自签证书，主窗口无法加载 `https://127.0.0.1`；`setPhoneAccess({phoneTls:true})` 返回错误，不降低证书校验 |
+| 手机连接加密（HTTPS TLS） | 已对齐（换实现） | 托盘「手机连接加密 (HTTPS)」或 `setPhoneAccess({phoneAccess:true, phoneTls:true})`：Core 以 `--lan --tls` 重启，手机端口（默认 7788）只走 TLS，用 Crane 自签证书（`~/.crane/tls`，与 `crane serve --tls` 相同，需要 openssl；Windows 用 Git 自带的）。**主窗口不走 HTTPS**：Core 另开一个只绑 127.0.0.1 的明文端口（随机）给本机窗口，`desktop.json` 记 `{port: 回环端口, phonePort, phoneTls: true}`，系统 WebView 不必信任自签证书、也不降低证书校验。连接信息（`/api/connection`）和配对页给手机的始终是 `https://<局域网地址>:<手机端口>` 与证书指纹；CLI 片段按请求进来的连接给 http（本机窗口）或 https。手机连接关着时 HTTPS 开关只记下、不重启 Core；失败回滚到原设置。托盘提示显示 HTTP / HTTPS。e2e 三平台以 HTTPS 启动：窗口经明文回环进入 Core 页面、手机端口是 TLS 且证书即 Crane 自签证书、手机端口不接受明文 |
 | 主题、窗口背景、缩放快捷键、F11、`getWindowEnv` | 已对齐 | Windows / Linux 保留系统标题栏（顶栏不为覆盖式窗口按钮留位置，Electron 时代的 WCO 预留已删除）；macOS 用覆盖式标题栏，`.crane-drag` 区域可拖动窗口 |
 | 主窗口渲染进程崩溃 / 无响应自动恢复 | 已对齐（换实现） | macOS：WebKit 的 web content 进程终止事件，立即用新配对码重载主窗口。Windows / Linux：Tauri 不提供崩溃事件，壳每 5 秒用 `eval` 探一次页面（不受页面计时器节流影响），页面经 IPC 应答；已加载页面连续约 30 秒、刚加载的页面约 90 秒未应答即重载；窗口隐藏或最小化时不计数。10 分钟内最多自动重载 3 次（Electron 是 30 秒内第二次改为弹窗询问）。重载前先隐藏当前 Bot 网页 |
 | Bot 网页渲染进程崩溃 | 已对齐 | 三平台都显示「平台网页意外中断」并拒绝该 Bot 的待定权限请求，用户点刷新恢复（`src-tauri/src/crash.rs`）。macOS：WebKit 的 web content 进程终止事件。Windows：WebView2 `ProcessFailed`，只认渲染进程退出 / 无响应和浏览器进程退出（子框架、GPU、工具进程会自行恢复，不算）；浏览器进程退出时该网页已不能重载，刷新会用同一分区与网络重新打开。Linux：WebKitGTK `web-process-terminated`（崩溃、超内存；Crane 自己关闭网页不算）。e2e 三平台真实杀掉 Bot 网页的渲染进程，检查中断提示出现、点刷新后重新加载完成 |
