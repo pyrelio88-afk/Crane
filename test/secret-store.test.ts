@@ -299,6 +299,7 @@ test("secret store: Windows uses real CurrentUser DPAPI and sends data only over
     const script = Buffer.from(args[4], "base64").toString("utf16le");
     assert.ok(script.includes("[Security.Cryptography.DataProtectionScope]::CurrentUser"));
     assert.ok(script.includes("[Console]::In.ReadToEnd()"));
+    assert.ok(!script.includes("Add-Type"), "no cmdlet autoload: Add-Type prepares PowerShell modules on every call");
     assert.ok(!script.includes("LocalMachine"));
     assert.equal(options.shell, false);
     assert.deepEqual(options.stdio, ["pipe", "pipe", "pipe"]);
@@ -313,7 +314,7 @@ test("secret store: Windows uses real CurrentUser DPAPI and sends data only over
   const verify = `
 $ErrorActionPreference = 'Stop'
 try {
-  Add-Type -AssemblyName System.Security
+  [void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
   $blob = [Convert]::FromBase64String([Console]::In.ReadToEnd())
   $bytes = [Security.Cryptography.ProtectedData]::Unprotect($blob, [Text.Encoding]::UTF8.GetBytes('crane-secrets:v1:dpapi-current-user'), [Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Console]::Out.Write([Convert]::ToBase64String($bytes))

@@ -56,11 +56,13 @@ function dpapi(data: Buffer, operation: "Protect" | "Unprotect"): Buffer {
   const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
   if (!isAbsolute(root)) throw new SecretStoreError("Windows system directory is not absolute");
   // Only this static script is in argv. All data travels through piped stdin/stdout,
-  // base64-encoded to avoid PowerShell/console encoding and interpolation issues.
+  // base64-encoded to avoid PowerShell/console encoding and interpolation issues. The assembly is loaded by its
+  // strong name, not with Add-Type: in this bare environment Add-Type re-runs PowerShell's module preparation on
+  // every call (17–28 s measured on a Windows CI runner, blocking Core), the direct load takes about 0.2 s.
   const script = `
 $ErrorActionPreference = 'Stop'
 try {
-  Add-Type -AssemblyName System.Security
+  [void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
   $data = [Convert]::FromBase64String([Console]::In.ReadToEnd())
   $entropy = [Text.Encoding]::UTF8.GetBytes('crane-secrets:v1:dpapi-current-user')
   $result = [Security.Cryptography.ProtectedData]::${operation}($data, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
