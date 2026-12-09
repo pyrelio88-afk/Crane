@@ -61,6 +61,7 @@ test("一键导入：先预览（只显示 Key 末 4 位），只导入勾选项
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   const pool = await core.api("/api/pool");
   assert.deepEqual(pool.providers.map((p) => [p.name, p.protocol, p.defaultModel]), [["Codex 导入", "openai", "e2e-model"]]);
+  assert.deepEqual(pool.providers.map((p) => p.purpose), ["code"], "一键导入的本机配置应归 Code（用户规则）");
   assert.ok(!JSON.stringify(pool).includes(CODEX_KEY));
   await guide().getByText("还剩 2 步").waitFor({ timeout: 10_000 });
   assert.equal(await guide().getByRole("progressbar").getAttribute("aria-valuenow"), "1");

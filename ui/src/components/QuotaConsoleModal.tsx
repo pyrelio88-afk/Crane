@@ -36,7 +36,7 @@ import { Button } from "./ui/Button.tsx";
 import { keyNeedsReauth, providerNeedsReauth, providerProxyLost, PROXY_LOST_LABEL, PROXY_LOST_TITLE, REAUTH_LABEL, REAUTH_TITLE } from "../lib/pool-credential.ts";
 import { LockedCredentialsReset } from "./LockedCredentialsReset.tsx";
 import { AutoPickMemberList, KeyRoleOnlySelect, LoginAccountsSection, useRoleList } from "./compute/PoolChannelBits.tsx";
-import { formPurpose, PurposePicker, PurposeTag } from "./compute/PurposePicker.tsx";
+import { PURPOSE_REQUIRED, PurposePicker, PurposeTag, type PoolPurpose } from "./compute/PurposePicker.tsx";
 
 const QUICK_VAULT_BRANDS = [
   { id: "openrouter", label: "OpenRouter" },
@@ -611,6 +611,8 @@ export function QuotaConsoleModal({
   const [newAgent, setNewAgent] = useState("claude-code");
   const [newName, setNewName] = useState("");
   const [newTags, setNewTags] = useState("subagent-idle");
+  const [newPurpose, setNewPurpose] = useState<PoolPurpose | "">("");
+  const [newPurposeError, setNewPurposeError] = useState("");
 
   const [routing, setRouting] = useState({
     mode: "idle-first" as "role" | "idle-first",
@@ -645,6 +647,8 @@ export function QuotaConsoleModal({
   const [vaultPreset, setVaultPreset] = useState("openai");
   const [vaultName, setVaultName] = useState("");
   const [vaultKey, setVaultKey] = useState("");
+  const [vaultPurpose, setVaultPurpose] = useState<PoolPurpose | "">("");
+  const [vaultPurposeError, setVaultPurposeError] = useState("");
   const [vaultBaseUrl, setVaultBaseUrl] = useState("");
   const [showCustomUrl, setShowCustomUrl] = useState(false);
 
@@ -754,6 +758,8 @@ export function QuotaConsoleModal({
 
   const handleCreateInstance = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!newPurpose) { setNewPurposeError(PURPOSE_REQUIRED); e.currentTarget.querySelector<HTMLInputElement>("input[name='purpose']")?.focus(); return; }
+    setNewPurposeError("");
     setBusy(true);
     setError(null);
     try {
@@ -761,7 +767,7 @@ export function QuotaConsoleModal({
       await apiFetch("/api/provider-instances", {
         method: "POST",
         body: JSON.stringify({
-          agent: newAgent, purpose: formPurpose(e),
+          agent: newAgent, purpose: newPurpose,
           displayName: newName.trim() || `${newAgent} #${instances.length + 1}`,
           poolTags: tags,
           provision: true,
@@ -769,6 +775,7 @@ export function QuotaConsoleModal({
         }),
       });
       setNewName("");
+      setNewPurpose("");
       await loadAll();
       setNotice("已创建合规隔离 CLI 账号实例并同步共享配置");
     } catch (err: any) {
@@ -844,13 +851,15 @@ export function QuotaConsoleModal({
       return;
     }
     setVaultUrlError("");
+    if (!vaultPurpose) { setVaultPurposeError(PURPOSE_REQUIRED); e.currentTarget.querySelector<HTMLInputElement>("input[name='purpose']")?.focus(); return; }
+    setVaultPurposeError("");
     setBusy(true);
     setError(null);
     try {
       await apiFetch("/api/pool", {
         method: "POST",
         body: JSON.stringify({
-          preset: vaultPreset, purpose: formPurpose(e),
+          preset: vaultPreset, purpose: vaultPurpose,
           name: vaultName.trim() || undefined,
           key: vaultKey.trim() || undefined,
           baseUrl: vaultBaseUrl.trim() || undefined,
@@ -859,6 +868,7 @@ export function QuotaConsoleModal({
       setVaultName("");
       setVaultKey("");
       setVaultBaseUrl("");
+      setVaultPurpose("");
       await loadAll();
       setNotice("已添加到 API 渠道");
     } catch (err: any) {
@@ -1250,7 +1260,7 @@ export function QuotaConsoleModal({
                 <Plus />
                 <span>新建隔离账号</span>
               </Button>
-              <PurposePicker className="sm:col-span-2 lg:col-span-4" />
+              <PurposePicker className="sm:col-span-2 lg:col-span-4" value={newPurpose} error={newPurposeError} onChange={(p) => { setNewPurpose(p); setNewPurposeError(""); }} />
             </form>
 
             <div className="space-y-3">
@@ -1397,7 +1407,7 @@ export function QuotaConsoleModal({
                 <Plus />
                 <span>添加 API 渠道</span>
               </Button>
-              <PurposePicker className="sm:col-span-4" />
+              <PurposePicker className="sm:col-span-4" value={vaultPurpose} error={vaultPurposeError} onChange={(p) => { setVaultPurpose(p); setVaultPurposeError(""); }} />
               {(showCustomUrl || vaultPreset === "custom" || vaultPreset === "ollama" || vaultBaseUrl.trim().length > 0) ? (
                 <div className="crane-pop-in space-y-1 sm:col-span-4">
                   <div className="flex items-center gap-2">

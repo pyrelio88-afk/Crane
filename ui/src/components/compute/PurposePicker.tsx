@@ -1,26 +1,40 @@
 /*
  * 统一号池 S3：新建 API 渠道 / CLI 账号时选用途（给 Code 用 / 给 Bot 用）。选定后锁定，界面不提供切换；
- * 换边只能删了重新添加（服务端改用途一律 409）。不受控的单选组，提交时从表单里读（formPurpose），不占父组件状态。
+ * 换边只能删了重新添加（服务端改用途一律 409）。用户规则：添加时必须自己二选一——两个都不默认选中，
+ * 没选就不提交，并在选项旁提示（PURPOSE_REQUIRED）。受控：父组件持有所选值，提交成功后清空，下一次重新选。
+ * 一键导入本机配置不经过这里，照规则归 Code。
  */
-import React from "react";
+import React, { useId } from "react";
+import { FieldError } from "../InlineFeedback.tsx";
 
-type PoolPurpose = "code" | "bot";
+export type PoolPurpose = "code" | "bot";
 
 const PURPOSE_LOCK_HINT = "选定后不能修改；要换到另一边，请删除后重新添加。";
+export const PURPOSE_REQUIRED = "请先选择用途：给 Code 用，还是给 Bot 用。";
 
-/** The purpose picked in the submitted form (defaults to Code when the picker is missing). */
-export function formPurpose(e: React.FormEvent<HTMLFormElement>): PoolPurpose {
-  return new FormData(e.currentTarget).get("purpose") === "bot" ? "bot" : "code";
-}
-
-export function PurposePicker({ className = "", label = "用途" }: { className?: string; label?: string }) {
+export function PurposePicker({ value, onChange, error, className = "", label = "用途" }: {
+  value: PoolPurpose | "";
+  onChange: (purpose: PoolPurpose) => void;
+  error?: string;
+  className?: string;
+  label?: string;
+}) {
+  const errId = useId();
   return (
-    <fieldset className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--fg-2)] ${className}`}>
+    <fieldset
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--fg-2)] ${className}`}
+      aria-describedby={error ? errId : undefined}
+    >
       <legend className="sr-only">{label}</legend>
       <span aria-hidden="true">{label}：</span>
-      <label className="inline-flex items-center gap-1"><input type="radio" name="purpose" value="code" defaultChecked />给 Code 用</label>
-      <label className="inline-flex items-center gap-1"><input type="radio" name="purpose" value="bot" />给 Bot 用</label>
+      {(["code", "bot"] as const).map((p) => (
+        <label key={p} className="inline-flex items-center gap-1">
+          <input type="radio" name="purpose" value={p} checked={value === p} aria-invalid={error ? "true" : undefined} onChange={() => onChange(p)} />
+          {p === "code" ? "给 Code 用" : "给 Bot 用"}
+        </label>
+      ))}
       <span className="text-[11px]">{PURPOSE_LOCK_HINT}</span>
+      <FieldError id={errId} message={error} className="basis-full" />
     </fieldset>
   );
 }

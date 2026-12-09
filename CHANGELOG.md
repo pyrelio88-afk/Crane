@@ -16,6 +16,7 @@
 - **一个角色文件写坏不再让 Core 起不来**：`roles.d` 里 JSON 截断、不是对象或缺合法 `id` 的文件，按文件名记进角色加载错误（审计 `role_load_failed` 与 Core 日志）并跳过，原样留在磁盘上，其他角色照常启动；一个角色都加载不了时仍像以前一样报错。
 - **`providers.json` 损坏时的报错写明文件路径**（仍拒绝启动、不改数据）。
 - **渠道多时 Core 冷启动和 /api/pool 变慢**：`ProviderVault` 每次取渠道都重读、校验、解密整份 `providers.json` / `keys.json`，角色 `"*"` 展开和 /api/pool 按渠道数各读一遍（O(N²)）。改为按文件 inode/大小/mtime/ctime 复用解析结果，别的进程写入后立即重读。
+- **添加渠道 / CLI 账号时用途不再默认选「给 Code 用」**：用户规则是添加时必须二选一。两个选项都不预选，没选就不提交并在选项旁提示；加完一条后清空，下一条重新选。一键导入本机配置照旧归 Code。
 
 ### Security
 - **Bot 工作区 Vault 不再交出登录凭据**：`@file:` / `@folder:` 与 Vault 文件接口一律拒读、不列出本机 CLI 的登录文件夹和文件（`.claude/`、`.claude.json`、`.codex/`、`.gemini/`、`.cc-switch/`、`.config/gh`、`.docker/`、`.npmrc`、`.netrc`、`.git-credentials` 等）和 Crane 自己的数据目录（不论叫什么、放在哪）；Crane 数据目录不能挂成 Vault。
