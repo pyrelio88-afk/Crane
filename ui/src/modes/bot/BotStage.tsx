@@ -114,7 +114,7 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
   const occlusionSnapshot = useAppStore((s) => s.occlusionSnapshot?.botId === bot.id ? s.occlusionSnapshot.url : null);
   const host = useRef<HTMLDivElement>(null);
   const bridge = window.CraneDesktop?.botView;
-  const isElectron = typeof bridge?.mount === "function";
+  const hasNativeView = typeof bridge?.mount === "function";
   const pageUrl = bot.transport === "webview" ? platformPageUrl(bot.url) : null;
   const webCapable = Boolean(pageUrl);
   const webTransport = bot.transport === "webview";
@@ -124,7 +124,7 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
     const saved = readWorkspacePreference<unknown>(preference, null);
     return saved === "webview" || saved === "chat" ? saved : null;
   });
-  const defaultView: BotView = webCapable && isElectron ? "webview" : "chat";
+  const defaultView: BotView = webCapable && hasNativeView ? "webview" : "chat";
   const archivePreference = `crane_bot_hermes_archive:${bot.id}`;
   const [showArchive, setShowArchive] = useState(() => readWorkspacePreference(archivePreference, true));
   const hasArchive = bot.presetId === "hermes" && bot.migratedFrom === "botark";
@@ -142,7 +142,7 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
   const [mountRevision, setMountRevision] = useState(0);
   const latestPageRevision = useRef(-1);
   const nativeView = webTransport && !sessionIdOverride && locateEventId == null && (view ?? defaultView) === "webview";
-  const showWeb = nativeView && webCapable && isElectron;
+  const showWeb = nativeView && webCapable && hasNativeView;
   const [download, setDownload] = useState<NativeDownloadState | null>(null);
   const pageStatus = webState?.status ?? "loading";
   const canGoBack = pageStatus !== "loading" && Boolean(webState?.canGoBack);

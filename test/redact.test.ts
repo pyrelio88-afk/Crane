@@ -4,8 +4,6 @@ import { readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { redactText, redactLogText, redactDeep, registerSecret, clearKnownSecrets, looksSecret, sanitizeUrlForError, maskIdentity, redactIdentities } from "../src/security/redact.ts";
 import { parseProxyUrl } from "../src/net/local-proxy-bridge.ts";
-// @ts-expect-error redact.mjs is plain JS
-import { redactText as electronRedactText, redactLogText as electronRedactLogText } from "../desktop/electron/redact.mjs";
 import { spillOutput } from "../src/context.ts";
 import { Crane } from "../src/engine.ts";
 import { fakeModel, tempHome } from "./helpers.ts";
@@ -132,34 +130,9 @@ test("session logs, usage logs and memory never contain the role key or secrets 
   await crane.close();
 });
 
-test("electron redact.mjs maintains byte-for-byte parity with src/security/redact.ts and main.mjs wires log redaction", () => {
-  const cases = [
-    ...SAMPLES.map(([, s]) => s),
-    `curl -H "Authorization: Bearer abcdefghijk12345" https://x`,
-    `x-api-key: abcdefghijk12345`,
-    "DEEPSEEK_API_KEY=abc123def456ghi\nexport GITHUB_TOKEN=\"qwertyuiop123\"\nMAX_TOKENS=4096",
-    `{"client_secret": "s3cr3t-value-xyz", "password": 'pa55word!', "max_tokens": "4096"}`,
-    "the task is done",
-    "Bearer of bad news",
-  ];
-  for (const input of cases) {
-    assert.equal(electronRedactText(input), redactText(input), `parity mismatch for: ${input}`);
-  }
-  const desktopPkg = JSON.parse(readFileSync(join(process.cwd(), "desktop", "electron", "package.json"), "utf8"));
-  assert.ok(desktopPkg.build.files.includes("redact.mjs"), "desktop/electron/package.json must bundle redact.mjs");
-  const mainMjs = readFileSync(join(process.cwd(), "desktop", "electron", "main.mjs"), "utf8");
-  assert.match(mainMjs, /from "\.\/redact\.mjs"/);
-  assert.match(mainMjs, /function log\(line\) \{\s*const safe = redactLogText\(/);
-  assert.match(mainMjs, /return redactLogText\(picked\)\.slice\(0, 300\)/);
-  assert.match(mainMjs, /function reportRuntimeError\(kind, err\) \{\s*console\.error\([\s\S]*?redactLogText\(String\(err\?\.stack \?\? err\)\)/);
-  assert.match(mainMjs, /process\.on\("uncaughtException", \(err\) => \{ reportRuntimeError\(/);
-  assert.match(mainMjs, /process\.on\("unhandledRejection", \(err\) => \{ reportRuntimeError\(/);
-});
-
-test("desktop and Core diagnostics redact identity, URL credentials and OAuth parameters while keeping failure context", () => {
+test("Core diagnostics redact identity, URL credentials and OAuth parameters while keeping failure context", () => {
   const detail = "Connection failed for fixture.operator@example.test to socks5h://fixture-user:fixture-password@proxy.test:1080 and https://accounts.google.com/o/oauth2/v2/auth?state=fixture-state#fixture-fragment with Authorization: Bearer fixture-bearer";
   const output = redactLogText(detail);
-  assert.equal(electronRedactLogText(detail), output);
   assert.equal(redactLogText(output), output);
   assert.match(output, /Connection failed for <account>/);
   assert.match(output, /socks5h:\/\/proxy\.test:1080/);
@@ -167,7 +140,6 @@ test("desktop and Core diagnostics redact identity, URL credentials and OAuth pa
   assert.doesNotMatch(output, /fixture\.operator|fixture-user|fixture-password|fixture-state|fixture-fragment|fixture-bearer/);
   const malformed = "bad proxy https://fixture-user:fixture-password@[malformed?k=fixture-state";
   assert.equal(redactLogText(malformed), "bad proxy https://[malformed");
-  assert.equal(electronRedactLogText(malformed), redactLogText(malformed));
 });
 
 test("ordinary provider authorization errors retain actionable text without account data in pool state, usage or sessions", async (t) => {

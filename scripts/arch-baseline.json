@@ -3,8 +3,6 @@
   "version": 1,
   "newFileMaxLines": 400,
   "maxLines": {
-    "desktop/electron/bot-views.mjs": 1331,
-    "desktop/electron/main.mjs": 1047,
     "desktop/launcher.cs": 868,
     "src/accounts.ts": 873,
     "src/bot-compute.ts": 783,
@@ -26,7 +24,7 @@
     "src/rooms.ts": 804,
     "src/routing.ts": 573,
     "src/runtimes/external.ts": 885,
-    "src/server.ts": 3108,
+    "src/server.ts": 3107,
     "src/session.ts": 454,
     "src/tools/guard.ts": 843,
     "src/tools/zotero.ts": 1085,

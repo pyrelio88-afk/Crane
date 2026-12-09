@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { withCranePage } from "./support/browser-harness.ts";
 import { E2E_CONFIG } from "./support/config.ts";
 import { REPO_ROOT, startCore } from "./support/core-harness.ts";
-import { runElectronSmoke } from "./support/electron-harness.ts";
 import { startMockLlm } from "./support/mock-llm.ts";
 import { startMockProxy } from "./support/mock-proxy.ts";
 import { currentPhase, phaseGate, testId } from "./support/phase-gate.ts";
@@ -502,26 +501,6 @@ test("[infra-smoke-06] browser-harness renders UnifiedShell in ego-browser with 
     );
   } finally {
     await core.kill();
-    await sandbox.cleanup();
-  }
-});
-
-test("[infra-smoke-07] electron-harness executes CRANE_DESKTOP_SMOKE_TEST=1 cleanly with redacted desktop-app.log", async () => {
-  const sandbox = createSandbox("smoke-electron");
-  try {
-    const res = await runElectronSmoke(sandbox);
-    assert.equal(
-      res.ok,
-      true,
-      `Electron smoke failed (exit=${res.exitCode})\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
-    );
-    assert.ok(res.port !== null && res.port > 0, `Expected valid core port, got ${res.port}`);
-    assert.match(res.stdout, /DESKTOP_SMOKE_OK\s+port=\d+\s+tls=(true|false)\s+renderer=unified-shell\s+navigation=ok/);
-    assert.equal(existsSync(res.logPath), true, `Expected desktop-app.log at ${res.logPath}`);
-    assertFileNoCredentialLeaks(res.logPath);
-    assertNoCredentialLeaks(res.stdout);
-    assertNoCredentialLeaks(res.stderr);
-  } finally {
     await sandbox.cleanup();
   }
 });

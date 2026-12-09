@@ -1,7 +1,6 @@
 //! Main window, tray, phone access, theme, zoom, quit and the terminal bridge.
-//! Behaviour follows desktop/electron/main.mjs; differences are listed in desktop/tauri/README.md.
+//! What the desktop app does and does not support is listed in desktop/tauri/README.md.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
@@ -15,6 +14,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::bots::Bots;
 use crate::core::{self, Core, CORE_PORT};
+use crate::prefs;
 
 pub const MAIN: &str = "main";
 const INIT_SCRIPT: &str = include_str!("crane-desktop.js");
@@ -63,15 +63,14 @@ pub fn platform() -> &'static str {
 }
 
 fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("desktop-preferences.json"))
+    app.path().app_config_dir().ok().map(|d| d.join(prefs::FILE))
 }
 
 pub fn load_preferences(app: &AppHandle) {
-    let phone = prefs_path(app)
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("phoneAccess").and_then(Value::as_bool))
-        .unwrap_or(false);
+    let (phone, note) = app.path().app_config_dir().map(|d| prefs::load(&d)).unwrap_or((false, None));
+    if let Some(note) = note {
+        core::log_line(&note);
+    }
     if let Ok(mut g) = app.state::<ShellState>().inner.lock() {
         g.phone_access = phone;
     }
@@ -79,15 +78,7 @@ pub fn load_preferences(app: &AppHandle) {
 
 fn save_preferences(app: &AppHandle, phone: bool) {
     if let Some(path) = prefs_path(app) {
-        if let Some(dir) = path.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        let _ = fs::write(&path, json!({ "phoneAccess": phone, "phoneTls": false }).to_string());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-        }
+        prefs::write(&path, phone);
     }
 }
 
@@ -304,7 +295,7 @@ pub async fn crane_set_phone_access(app: AppHandle, phone_access: bool, phone_tl
     if phone_tls {
         // The system WebView cannot be told to trust only Crane's self-signed certificate for the
         // main window, so HTTPS LAN mode is refused instead of weakening certificate checks.
-        return Err("Tauri 桌面版暂不支持「手机连接加密 (HTTPS TLS)」。请使用 Electron 版，或用 `crane serve --lan --tls` 单独启动。".into());
+        return Err("桌面版暂不支持「手机连接加密 (HTTPS TLS)」。需要加密时请用 `crane serve --lan --tls` 单独启动 Core。".into());
     }
     tauri::async_runtime::spawn_blocking(move || apply_phone_access(&app, phone_access)).await.map_err(|e| e.to_string())?
 }

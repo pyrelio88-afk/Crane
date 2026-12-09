@@ -27,7 +27,6 @@ devices.json
 # 桌面与原生端构建产物
 dist/
 core-dist/
-desktop/electron/.generated/
 android/.gradle/
 android/build/
 android/app/build/

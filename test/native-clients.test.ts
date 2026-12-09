@@ -146,28 +146,20 @@ test("desktop --lan --tls network policy and TLS fingerprint256 connection metad
   assert.equal(conn.tlsFingerprint256, cert.fingerprint256);
 });
 
-test("Electron desktop and Android native client contracts are valid", () => {
-  const pkg = JSON.parse(readFileSync(join(ROOT, "desktop/electron/package.json"), "utf8"));
-  assert.ok(pkg.build.files.includes("preload.cjs"));
-  assert.ok(pkg.build.files.includes("redact.mjs"));
-  assert.ok(pkg.build.files.includes(".generated/**/*"));
-
-  const preload = readFileSync(join(ROOT, "desktop/electron/preload.cjs"), "utf8");
-  assert.doesNotThrow(() => new vm.Script(preload, { filename: "preload.cjs" }));
-  assert.match(preload, /CraneDesktop/);
-  assert.match(preload, /getPhoneAccess/);
-  assert.match(preload, /setPhoneAccess/);
-
-  const mainMjs = readFileSync(join(ROOT, "desktop/electron/main.mjs"), "utf8");
-  assert.match(mainMjs, /preload\.cjs/);
-  assert.match(mainMjs, /crane-desktop:get-phone-access/);
-  assert.match(mainMjs, /crane-desktop:set-phone-access/);
-  assert.match(mainMjs, /certificate-error/);
-  assert.match(mainMjs, /CRANE_DESKTOP_SMOKE_TEST/);
-  assert.match(mainMjs, /\[data-shell="unified"\]/);
-  assert.match(mainMjs, /renderer=unified-shell navigation=ok/);
-  assert.doesNotMatch(mainMjs, /\.crane-mode-trigger|#crane-mode-menu/);
-  assert.doesNotMatch(mainMjs, /choosePhoneAccess\(true\)/);
+test("Tauri desktop and Android native client contracts are valid", () => {
+  // The desktop bridge is injected into the Core page only (loopback origin), frozen, and exposes the phone toggle.
+  const bridge = readFileSync(join(ROOT, "desktop/tauri/src-tauri/src/crane-desktop.js"), "utf8");
+  assert.doesNotThrow(() => new vm.Script(bridge, { filename: "crane-desktop.js" }));
+  assert.match(bridge, /window\.CraneDesktop = Object\.freeze\(/);
+  assert.match(bridge, /getPhoneAccess/);
+  assert.match(bridge, /setPhoneAccess/);
+  assert.match(bridge, /http:\\\/\\\/127\\\.0\\\.0\\\.1/, "bridge only on the loopback Core page");
+  const conf = JSON.parse(readFileSync(join(ROOT, "desktop/tauri/src-tauri/tauri.conf.json"), "utf8"));
+  assert.equal(conf.identifier, "ai.crane.desktop", "same app id as the retired Electron build, so OS integrations keep working");
+  for (const res of ["core/core-dist/", "core/ui/dist/", "core/roles/", "core/package.json"]) {
+    assert.ok(Object.values(conf.bundle.resources).includes(res), `installer ships ${res}`);
+  }
+  assert.deepEqual(conf.bundle.externalBin, ["binaries/node"]);
 
   const java = readFileSync(join(ROOT, "android/app/src/main/java/ai/crane/android/MainActivity.java"), "utf8");
   assert.match(java, /b0 == 100 && b1 >= 64 && b1 <= 127/, "Tailscale CGNAT allowed");

@@ -170,7 +170,7 @@ export class PersistentPtyHost {
     child.stdout.setEncoding("utf8").on("data", (d: string) => pushChunk("stdout", d));
     child.stderr.setEncoding("utf8").on("data", (d: string) => pushChunk("stderr", d));
     // spawn() reports a missing shell or cwd asynchronously via 'error'. Without a listener
-    // that event is fatal for the whole process (Core, or the Electron main process).
+    // that event is fatal for the whole process (Core).
     child.on("error", (err) => {
       if (!rec.running && rec.exitCode !== null) return;
       rec.running = false;

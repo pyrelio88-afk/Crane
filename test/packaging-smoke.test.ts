@@ -124,27 +124,24 @@ async function verifyStagedCore(coreRoot: string, homeDir: string, entry: "sourc
   }
 }
 
-test("Electron extraResources core layout cold-starts and creates terminal without desktop/ directory", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "crane-pkg-electron-"));
+test("Tauri bundle resources core layout cold-starts and creates terminal without desktop/ directory", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crane-pkg-tauri-"));
   try {
-    const pkg = JSON.parse(readFileSync(join(ROOT, "desktop", "electron", "package.json"), "utf8"));
-    const extraResources = pkg.build.extraResources as Array<{ from: string; to: string }>;
-    const electronDir = join(ROOT, "desktop", "electron");
-    // The dist:* scripts bundle the Core before electron-builder runs; do the same here, into a scratch copy.
-    const coreDist = extraResources.find((r) => r.to === "core/core-dist");
-    assert.ok(coreDist, "Electron package must ship the pre-bundled Core (core/core-dist)");
-    for (const script of ["dist:linux", "dist:win", "dist:mac", "dist:dir"]) {
-      assert.match(pkg.scripts[script], /bundle-core\.mjs.*electron-builder/, `${script} must bundle the Core first`);
-    }
-    bundleCore({ out: resolve(electronDir, coreDist.from), log: () => {} });
-    for (const item of extraResources) {
-      const src = resolve(electronDir, item.from);
-      const dst = resolve(dir, item.to);
+    const tauriDir = join(ROOT, "desktop", "tauri", "src-tauri");
+    const conf = JSON.parse(readFileSync(join(tauriDir, "tauri.conf.json"), "utf8"));
+    const resources = Object.entries(conf.bundle.resources as Record<string, string>);
+    // scripts/prepare-tauri.mjs bundles the Core before `tauri build`; do the same here.
+    const coreDist = resources.find(([, to]) => to === "core/core-dist/");
+    assert.ok(coreDist, "the Tauri installer must ship the pre-bundled Core (core/core-dist)");
+    bundleCore({ out: resolve(tauriDir, coreDist[0]), log: () => {} });
+    for (const [from, to] of resources) {
+      const dst = resolve(dir, to);
       mkdirSync(resolve(dst, ".."), { recursive: true });
-      cpSync(src, dst, { recursive: true });
+      cpSync(resolve(tauriDir, from), dst, { recursive: true });
     }
     const coreRoot = join(dir, "core");
     assert.equal(existsSync(join(coreRoot, "desktop")), false, "packaged core must stay self-contained without desktop/");
+    assert.equal(existsSync(join(coreRoot, "src")), false, "the Tauri installer runs the bundle, not the TypeScript sources");
     await verifyStagedCore(coreRoot, join(dir, "home"), "bundled");
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });

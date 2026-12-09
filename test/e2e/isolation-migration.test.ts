@@ -366,7 +366,7 @@ describe("F2: BotArk Import, URI import & leftovers of the removed Magpie integr
         assert.equal(accountsRes.status, 200);
         assert.ok(accountsRes.body.accounts.some((a) => a.source === "botark" && a.platformId === "hark"));
         for (const acc of accountsRes.body.accounts) {
-          assert.ok(acc.partition.startsWith(`${E2E_CONFIG.electronPartitionPrefix}account-`));
+          assert.ok(acc.partition.startsWith(`${E2E_CONFIG.partitionPrefix}account-`));
         }
 
         // BotArk platform accounts MUST NOT leak into the Code pool (/api/pool)
@@ -530,7 +530,7 @@ describe("F3: OAuth/Proxy/Partition Isolation & Zero UA Spoofing", () => {
         body: { id: "my-grok-1", name: "SafeGrok", presetId: "grok", transport: "webview" },
       });
       assert.equal(okRes.status, 201);
-      assert.equal(okRes.body.partition, `${E2E_CONFIG.electronPartitionPrefix}my-grok-1`);
+      assert.equal(okRes.body.partition, `${E2E_CONFIG.partitionPrefix}my-grok-1`);
     });
   });
 
@@ -711,8 +711,8 @@ describe("F3: OAuth/Proxy/Partition Isolation & Zero UA Spoofing", () => {
       const sessB1 = await core.fetchJson<{ partition: string }>("/api/bots/iso-bot-b/web-session", { token });
       assert.equal(sessA1.status, 200);
       assert.equal(sessB1.status, 200);
-      assert.equal(sessA1.body.partition, `${E2E_CONFIG.electronPartitionPrefix}iso-bot-a`);
-      assert.equal(sessB1.body.partition, `${E2E_CONFIG.electronPartitionPrefix}iso-bot-b`);
+      assert.equal(sessA1.body.partition, `${E2E_CONFIG.partitionPrefix}iso-bot-a`);
+      assert.equal(sessB1.body.partition, `${E2E_CONFIG.partitionPrefix}iso-bot-b`);
       assert.notEqual(sessA1.body.partition, sessB1.body.partition);
 
       const list1 = await core.fetchJson<{ bots: Array<{ id: string; webSessionKey?: string }> }>("/api/bots", { token });
@@ -742,10 +742,10 @@ describe("F3: OAuth/Proxy/Partition Isolation & Zero UA Spoofing", () => {
         token,
       });
       assert.equal(sessA2.status, 200);
-      assert.equal(sessA2.body.partition, `${E2E_CONFIG.electronPartitionPrefix}account-${accId}`);
+      assert.equal(sessA2.body.partition, `${E2E_CONFIG.partitionPrefix}account-${accId}`);
       assert.equal(sessA2.body.accountId, accId);
       assert.equal(sessB2.status, 200);
-      assert.equal(sessB2.body.partition, `${E2E_CONFIG.electronPartitionPrefix}iso-bot-b`);
+      assert.equal(sessB2.body.partition, `${E2E_CONFIG.partitionPrefix}iso-bot-b`);
       assert.equal(sessB2.body.accountId, undefined);
     });
   });

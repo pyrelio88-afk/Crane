@@ -1,5 +1,5 @@
 //! Bot web pages as native child webviews of the main window (Tauri multiwebview), one isolated
-//! browsing profile per Core partition. Port of desktop/electron/bot-views.mjs at reduced scope; the
+//! browsing profile per Core partition. Ported from the retired Electron shell at reduced scope; the
 //! gaps are listed in desktop/tauri/README.md.
 //!
 //! Isolation: every partition gets its own WebView data directory (Windows WebView2 environment,
@@ -21,7 +21,7 @@ use crate::core::{url_encode, Core};
 use crate::shell::{ShellState, MAIN};
 
 const ISOLATION_FAILURE: &str = "无法为这个 Bot 建立独立的网页会话，已停止加载（不会改用共享会话）。";
-const PROXY_UNSUPPORTED: &str = "此 Bot 使用专用代理。Tauri 桌面版暂时无法为内嵌网页应答代理认证，已停止加载（不会改用系统代理或本机网络）。请使用 Electron 版打开这个 Bot。";
+const PROXY_UNSUPPORTED: &str = "此 Bot 使用专用代理。桌面版暂不支持带专用代理的 Bot 网页（系统 WebView 无法应答代理认证），已停止加载，不会改用系统代理或本机网络。";
 const GOOGLE_HANDOFF: &str = "已打开系统默认浏览器。完成 Google 登录后，可将平台会话导入这个账号。";
 #[cfg(target_os = "macos")]
 const RENDERER_GONE: &str = "平台网页意外中断。重新打开后可继续使用。";

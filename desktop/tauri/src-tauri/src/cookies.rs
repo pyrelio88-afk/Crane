@@ -1,5 +1,5 @@
-//! Session import for one Bot / pool account. Rust port of parseSessionCookies in
-//! desktop/electron/bot-views.mjs: a `Cookie:` header, a Cookie-Editor / EditThisCookie JSON array,
+//! Session import for one Bot / pool account (the rules of the retired Electron shell's parseSessionCookies):
+//! a `Cookie:` header, a Cookie-Editor / EditThisCookie JSON array,
 //! or a Playwright storageState. Only cookies of the platform's own registrable site are kept.
 
 use cookie::{Cookie, SameSite};

@@ -1,10 +1,21 @@
 # Crane 桌面版（Tauri v2）/ Crane desktop on Tauri v2
 
-用系统 WebView（Windows WebView2、macOS WKWebView、Linux WebKitGTK）代替 Electron 自带的 Chromium。Core 不变：安装包带一个 Node 运行时（Tauri sidecar）运行预打包的 `core-dist/cli.mjs`。
-The system WebView replaces Electron's bundled Chromium. Core is unchanged: the installer ships a Node runtime (Tauri sidecar) that runs the pre-bundled `core-dist/cli.mjs`.
+Crane 唯一的正式桌面版。用系统 WebView（Windows WebView2、macOS WKWebView、Linux WebKitGTK）显示界面；Core 不变：安装包带一个 Node 运行时（Tauri sidecar）运行预打包的 `core-dist/cli.mjs`。
+Crane's only desktop app. It shows the UI in the system WebView; Core is unchanged: the installer ships a Node runtime (Tauri sidecar) that runs the pre-bundled `core-dist/cli.mjs`.
 
-在 Tauri 版达到功能对齐、三平台 CI 构建通过之前，`desktop/electron/` 保留为正式桌面版。下表是当前对齐情况。
-Until the Tauri shell reaches parity and builds on all three platforms in CI, `desktop/electron/` stays the shipping desktop app. The table below is the current state.
+原来的 Electron 版已移除（2026-12）。下面「功能现状」列出 Tauri 版还不支持、或做法不同的地方。
+The former Electron app has been removed (2026-12). "Status" below lists what the Tauri app does not support yet or does differently.
+
+## 从 Electron 版升级 / Upgrading from the Electron app
+
+- **Core 数据不用迁移**：配置、vault、状态、会话都在 `~/.crane`（或 `CRANE_HOME`），两版读写的是同一个目录。先退出 Electron 版再打开 Tauri 版（同一主目录同时只能跑一个 Core）。
+  Core data needs no migration: config, vault, state and sessions live in `~/.crane` (or `CRANE_HOME`) for both apps. Quit the Electron app before starting this one.
+- **桌面偏好一次性迁移**：Electron 版的 `desktop-preferences.json`（系统配置目录下的 `Crane/`）在 Tauri 版第一次启动时读入（原文件不改不删），「手机连接」开关随之保留；原来开着「手机连接加密 (HTTPS)」的，因 Tauri 版不支持 HTTPS，手机连接保持关闭，需要时手动打开（会看到 HTTP 提示）。见 `src-tauri/src/prefs.rs`。
+  Desktop preferences are migrated once (`src-tauri/src/prefs.rs`); the Electron file is left as is. Phone access that used HTTPS is left off.
+- **Bot 网页登录要重新登录一次**：Electron 版的 Bot 网页登录态存在 Chromium 分区里，系统 WebView 用自己的 Cookie 仓，无法无损搬过来。首次打开每个网页 Bot 时重新登录，或用「导入会话」粘贴 Cookie。
+  Bot web sign-ins live in Electron's Chromium partitions and cannot be carried over to the system WebView: sign in once more, or use session import.
+- 卸载 Electron 版不会删除 `~/.crane`。
+  Uninstalling the Electron app does not remove `~/.crane`.
 
 ## 构建 / Build
 
@@ -19,7 +30,7 @@ npm --prefix desktop/tauri run icons    # src-tauri/icons/ from ui/public/icon.p
 npm --prefix desktop/tauri run build    # src-tauri/target/release/bundle/
 ```
 
-CI：`.github/workflows/tauri.yml` 在 ubuntu / macos / windows 上跑 `cargo test`、`tauri build`，再真实启动构建出的应用做 e2e（见下节），并把 Tauri 与 Electron 安装包体积写进任务摘要。
+CI：`.github/workflows/tauri.yml` 在 ubuntu / macos / windows 上跑 `cargo test`、`tauri build`，再真实启动构建出的应用做 e2e（见下节），并把安装包体积写进任务摘要。
 CI: `.github/workflows/tauri.yml` runs `cargo test` and `tauri build` on the three platforms, then launches the built app for real (below), and writes installer sizes to the job summary.
 
 ## 真实运行测试 / E2E
@@ -34,18 +45,18 @@ Locally: `node desktop/tauri/e2e/smoke.mjs <built crane-desktop binary>` (under 
 
 ## 安装包体积 / Installer sizes
 
-2026-12-07 CI（`.github/workflows/tauri.yml`，commit 688e57a）同一提交、同一 Node 22 / UI 构建下的实测；两者都带完整 Core 与 UI。
-Measured in CI on the same commit; both ship the full Core and UI.
+CI（`.github/workflows/tauri.yml`）每次构建都把实测体积写进任务摘要。2026-12-07（commit 688e57a）同一提交下与当时的 Electron 版对比，两者都带完整 Core 与 UI：
+CI writes the measured sizes to the job summary on every build. Compared with the Electron app on the same commit (2026-12-07, 688e57a):
 
-| 平台 / Platform | Tauri | Electron |
+| 平台 / Platform | Tauri | Electron（已移除 / removed） |
 | :--- | ---: | ---: |
 | Windows x64（NSIS） | 28.3 MB | 113.7 MB |
 | macOS arm64（dmg） | 46.0 MB | 119.5 MB |
 | Linux x64（deb） | 51.5 MB | 101.4 MB |
 | Linux x64（AppImage） | 126.4 MB | 124.0 MB |
 
-Tauri 体积大头是随附的 Node 运行时；Linux AppImage 要把 WebKitGTK 一起打进去，所以不比 Electron 小，deb 依赖系统的 `libwebkit2gtk-4.1-0`。
-Most of the Tauri size is the bundled Node runtime; the AppImage carries WebKitGTK itself, while the deb depends on the system package.
+体积大头是随附的 Node 运行时；Linux AppImage 要把 WebKitGTK 一起打进去，所以比 deb 大得多，deb 依赖系统的 `libwebkit2gtk-4.1-0`。
+Most of the size is the bundled Node runtime; the AppImage carries WebKitGTK itself, while the deb depends on the system package.
 
 ## 结构 / Layout
 
@@ -54,16 +65,20 @@ Most of the Tauri size is the bundled Node runtime; the AppImage carries WebKitG
 | `src-tauri/src/core.rs` | 启动 Core sidecar；`desktop.json` + `/api/desktop/bootstrap` 握手；退出时 `/api/shutdown`，5 秒后强制结束 / Core sidecar, handshake, shutdown |
 | `src-tauri/src/shell.rs` | 主窗口、托盘、手机连接、主题、缩放、退出、终端桥接 / window, tray, phone access, theme, zoom, quit, terminals |
 | `src-tauri/src/bots.rs` | Bot 原生网页：多 webview，每个分区独立数据目录或数据仓 / Bot pages as child webviews, one isolated profile per partition |
-| `src-tauri/src/crane-desktop.js` | 注入主窗口的 `window.CraneDesktop`，形状同 `desktop/electron/preload.cjs` / the injected bridge |
+| `src-tauri/src/crane-desktop.js` | 注入主窗口的 `window.CraneDesktop`（界面调用的桌面桥）/ the injected bridge |
+| `src-tauri/src/prefs.rs` | 桌面偏好（手机连接开关）与从 Electron 版的一次性迁移 / shell preferences and the one-time Electron migration |
 | `src-tauri/capabilities/main.json` | 只允许主窗口在 `http://127.0.0.1` 上调用这些命令 / IPC only for the main webview on the loopback Core page |
-| `src-tauri/src/popup.rs` | Bot 页面与号池登录窗口的弹窗策略（同 Electron `decidePopup`），OAuth / 同站弹窗在同一隔离配置的子窗口打开 / popups on the opener's own profile |
+| `src-tauri/src/popup.rs` | Bot 页面与号池登录窗口的弹窗策略，OAuth / 同站弹窗在同一隔离配置的子窗口打开 / popups on the opener's own profile |
 | `src-tauri/src/watchdog.rs` | 主窗口页面无响应 / 渲染进程消失后的自动恢复 / main page recovery |
 | `src-tauri/src/job.rs` | Windows 作业对象：壳进程结束（含被强杀）时 Core 一起结束 / Windows job object for Core |
 | `src-tauri/src/smoke.rs` | `CRANE_DESKTOP_SMOKE_TEST=1` 冒烟模式 / smoke mode |
-| `src-tauri/src/cookies.rs`, `redact.rs` | 会话导入解析、日志脱敏（与 Electron 版同规则）/ session import parsing, log redaction |
+| `src-tauri/src/cookies.rs`, `redact.rs` | 会话导入解析、日志脱敏（同 `src/security/redact.ts` 规则）/ session import parsing, log redaction |
 | `e2e/` | 真实运行测试（见上）/ real-window tests |
 
-## 功能对齐 / Parity with Electron
+## 功能现状 / Status
+
+「已对齐」指与已移除的 Electron 版行为一致；「未对齐」「部分」「不支持」是 Electron 版有、Tauri 版还没有的——升级后会失去这些。
+"Aligned" means the behaviour of the removed Electron app; "not aligned" / "partial" / "not supported" is what it had and this app does not (yet).
 
 | 功能 / Feature | 状态 / Status | 说明 / Notes |
 | :--- | :--- | :--- |
@@ -80,7 +95,7 @@ Most of the Tauri size is the bundled Node runtime; the AppImage carries WebKitG
 | `pty.*` | 已对齐（换实现） | 改走 Core 自己的 `/api/terminals` 与 `/api/ports`（与 node-pty 宿主同形）；界面当前不调用 `pty.*` |
 | Bot 网页：挂载/隐藏/位置/导航/刷新/前进后退/固定/休眠 | 已对齐（部分） | `canGoBack` 由加载次数推断，`canGoForward` 恒为 false；加载失败显示 WebView 自带错误页，没有 Electron 的分类错误提示和「改用系统代理」建议 |
 | Bot 会话隔离 | 已对齐 | Windows / Linux：每个分区独立数据目录；macOS 14+：独立 `WKWebsiteDataStore`。**macOS 13 及更早不能隔离，拒绝打开（不回退到共享会话）** |
-| Bot 专用代理（network = proxy） | **未对齐，拒绝打开** | Core 的代理桥要求 Basic 认证，Tauri 不提供代理认证回调；为不改用系统代理或直连，直接拒绝并提示用 Electron 版 |
+| Bot 专用代理（network = proxy） | **不支持，拒绝打开** | Core 的代理桥要求 Basic 认证，系统 WebView 不提供代理认证回调。Bot 网页不改用系统代理或直连，直接停止加载并说明桌面版暂不支持；号池里带专用代理的平台账号的登录窗口同样拒绝。不做额外的代理中转。Code 侧（API / 智能体）的代理不受影响 |
 | 网络 direct / system | 部分 | Windows：direct 用 `--no-proxy-server`；macOS / Linux 的系统 WebView 总是跟随系统代理设置，direct 无法强制直连 |
 | 下载 | 已对齐（部分） | 存到 `下载/Crane Bots/<botId>/`，重名自动编号，「在文件夹中显示」可用；没有下载进度字节数（只有开始与完成） |
 | 权限（麦克风/摄像头/通知） | 已对齐（部分） | 已存「始终允许」和本页「允许一次」直接放行；新请求先拒绝并弹出权限条，用户允许后刷新页面让网页重新请求（系统 WebView 的权限回调是同步的，不能等待回答） |

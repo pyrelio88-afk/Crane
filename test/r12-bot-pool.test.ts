@@ -61,20 +61,12 @@ test("one account, one IP: the same proxy host:port cannot be bound twice; label
   assert.throws(() => store.bindProxy(b.id, "ftp://x:1"), /代理/);
 });
 
-test("fail-closed proxy policy: a configured proxy that cannot be acquired blocks; never direct", async () => {
+test("fail-closed proxy policy: a configured proxy that cannot be acquired blocks; never direct", () => {
   assert.deepEqual(decideMountProxy({ proxyConfigured: false }), { action: "direct" });
   assert.equal(decideMountProxy({ proxyConfigured: true, acquired: { proxyServerUri: "http://127.0.0.1:5000" } }).action, "proxy");
   for (const bad of [{ acquired: null }, { acquired: {} }, { error: new Error("refused") }, { acquired: { proxyServerUri: "http://x" }, error: new Error("late") }]) {
     assert.equal(decideMountProxy({ proxyConfigured: true, ...bad }).action, "block");
   }
-  const desktop = await import("../desktop/electron/proxy-policy.mjs");
-  const cases = [{ proxyConfigured: false }, { proxyConfigured: true, acquired: { proxyServerUri: "http://127.0.0.1:1" } }, { proxyConfigured: true, acquired: null },
-    { proxyConfigured: true, error: new Error("x") }, { proxyConfigured: true, acquired: { proxyServerUri: "http://a" }, error: 1 }];
-  for (const c of cases) assert.deepEqual(desktop.decideMountProxy(c), decideMountProxy(c), "desktop and core policies are identical");
-  const main = readFileSync(new URL("../desktop/electron/main.mjs", import.meta.url), "utf8");
-  assert.match(main, /decideMountProxy\(\{ proxyConfigured: true, acquired, error \}\)/, "bot view mount uses the fail-closed policy");
-  assert.doesNotMatch(main, /proxy-acquire`, "POST", desktopToken, \{\}\);\n\s*\} catch \{\}/, "old fail-open swallow is gone");
-  assert.match(main, /crane-desktop:bot-account-login/);
 });
 
 test("status reports are read-only health/quota; the pool never moves bots between accounts", () => {

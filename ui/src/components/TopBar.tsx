@@ -31,8 +31,8 @@ export function TopBar({ sseStatus }: { sseStatus?: "connecting" | "open" | "clo
     }).catch(() => {});
     return () => { current = false; };
   }, []);
-  // iter-1203: Electron draws its own min/max/close buttons over the bar (titleBarOverlay) on win32 AND linux, so both
-  // reserve room for them; macOS uses traffic lights on the left and the web build has none.
+  // iter-1203: a desktop shell that draws its min/max/close buttons over the bar (titleBarOverlay) on win32 / linux needs
+  // room reserved for them; macOS uses traffic lights on the left and the web build has none.
   const desktopPlatform = window.CraneDesktop?.isDesktopApp ? window.CraneDesktop?.platform : undefined;
   // The Tauri shell keeps the system title bar on Windows / Linux and says so with titleBarOverlay: false.
   const wcoDesktop = (desktopPlatform === "win32" || desktopPlatform === "linux") && window.CraneDesktop?.titleBarOverlay !== false;

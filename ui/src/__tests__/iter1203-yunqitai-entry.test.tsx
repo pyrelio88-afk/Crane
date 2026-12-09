@@ -85,9 +85,11 @@ describe("iter-1203 「云栖台」 is the merged 算力舱 + Bot 库 entry, not
     const manifest = JSON.parse(read(resolve(UI, "public/manifest.webmanifest")));
     expect(manifest.name).toBe("Crane");
     expect(manifest.short_name).toBe("Crane");
-    const main = read(resolve(ROOT, "desktop/electron/main.mjs"));
-    expect(main).toMatch(/const displayName = "Crane";/);
-    expect(main).not.toContain("云栖台");
+    const tauri = JSON.parse(read(resolve(ROOT, "desktop/tauri/src-tauri/tauri.conf.json")));
+    expect(tauri.productName).toBe("Crane");
+    const shell = read(resolve(ROOT, "desktop/tauri/src-tauri/src/shell.rs"));
+    expect(shell).toContain('.title("Crane")');
+    expect(shell).not.toContain("云栖台");
     expect(read(resolve(UI, "src/components/TopBar.tsx"))).toContain('<span className="crane-wordmark">Crane</span>');
     expect(read(resolve(ROOT, "README.md")).split("\n").find((l) => l.startsWith("# "))).toBe("# Crane");
   });

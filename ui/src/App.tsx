@@ -59,7 +59,7 @@ declare global {
     CraneDesktop?: {
       isDesktopApp?: boolean;
       platform?: string;
-      /** "tauri" for the Tauri shell; absent in the Electron shell. */
+      /** "tauri" for the desktop shell (the retired Electron shell left it unset). */
       shell?: string;
       /** False when the shell keeps the system title bar (Tauri on Windows / Linux): no room is reserved for overlay buttons. */
       titleBarOverlay?: boolean;

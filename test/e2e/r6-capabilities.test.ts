@@ -1338,7 +1338,7 @@ describe("F23: R6 Capabilities (Bot Appearance, Network, Web Perms, Pairing, Bac
       });
       assert.equal(s1.status, 200);
       assert.equal(s1.body.network, "direct");
-      assert.equal(s1.body.partition, `${E2E_CONFIG.electronPartitionPrefix}${b1.id}`);
+      assert.equal(s1.body.partition, `${E2E_CONFIG.partitionPrefix}${b1.id}`);
       assert.ok(s1.body.url.startsWith("https://"));
 
       const patchB2 = await core.fetchJson<BotView>(`/api/bots/${b2.id}`, {

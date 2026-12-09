@@ -1,6 +1,6 @@
 /**
  * A9 (spec §6 "必须真实测试"): features the spec lists as unverified that a Linux headless Core can verify
- * over real HTTP on an isolated temp home with synthetic data. Electron-only parts are out of scope here.
+ * over real HTTP on an isolated temp home with synthetic data. Desktop-shell parts are covered by cargo test in desktop/tauri.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";

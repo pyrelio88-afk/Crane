@@ -1,4 +1,4 @@
-//! Log redaction for the Tauri shell. Mirrors desktop/electron/redact.mjs (and src/security/redact.ts):
+//! Log redaction for the Tauri shell. Mirrors src/security/redact.ts (redactLogText):
 //! secrets become «secret:<rule>:<fp>», URLs lose credentials/query/hash, e-mail addresses become <account>.
 
 use regex::{Captures, Regex};

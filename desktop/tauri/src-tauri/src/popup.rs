@@ -1,5 +1,5 @@
-//! Popups (window.open) from Bot pages and pool sign-in windows. Same policy as `decidePopup` in
-//! desktop/electron/bot-views.mjs: OAuth / SSO popups and same-site popups open as a child window that
+//! Popups (window.open) from Bot pages and pool sign-in windows (the policy of the retired Electron
+//! shell's `decidePopup`): OAuth / SSO popups and same-site popups open as a child window that
 //! shares the opener's isolated profile (WebView2 environment, WebKitGTK related view, or macOS
 //! WKWebViewConfiguration, via `window_features`), so a sign-in finished in the popup lands in that
 //! Bot's own session and `window.opener` still works. Google sign-in goes to the system browser (Google
@@ -126,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn popup_policy_matches_electron() {
+    fn popup_policy() {
         let opener = u("https://chat.example.com/c/1");
         assert_eq!(decide(&u("https://login.microsoftonline.com/common/oauth2/authorize"), Some(&opener)), Popup::Child { auth: true });
         assert_eq!(decide(&u("https://id.other.org/oauth/authorize?x=1"), Some(&opener)), Popup::Child { auth: true });

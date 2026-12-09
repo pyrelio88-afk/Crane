@@ -250,9 +250,10 @@ npm start
 
 | Platform | Command | Output |
 | :--- | :--- | :--- |
-| **Windows** (Electron installer) | `cd desktop/electron && npm install && npm run dist:win` | `desktop/electron/dist/` |
-| **macOS / Linux** (Electron) | Same, with `npm run dist:mac` or `npm run dist:linux` | `desktop/electron/dist/` |
+| **Windows / macOS / Linux** (Tauri v2, system WebView) | `npm ci && npm --prefix ui ci && npm run build:ui && node scripts/prepare-tauri.mjs && npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons && npm --prefix desktop/tauri run build` (needs Rust, see [desktop/tauri/README.md](../../desktop/tauri/README.md)) | `desktop/tauri/src-tauri/target/release/bundle/` (NSIS / dmg / deb / AppImage) |
 | **Windows portable** | `node desktop/build.mjs` | `dist/Crane/Crane.exe` |
+
+The Tauri app is the only desktop build (the Electron app was removed in 0.11.x). What it does not support yet is listed in [desktop/tauri/README.md](../../desktop/tauri/README.md#功能现状--status); notably, **a Bot web page that uses a dedicated proxy cannot be opened in the desktop app yet**.
 
 ### 3. Connect your phone
 

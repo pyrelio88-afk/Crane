@@ -10,7 +10,7 @@ export interface E2EConfig {
   readonly secretEntropy: string;
   readonly secretFormat: string;
   readonly backupFormat: string;
-  readonly electronPartitionPrefix: string;
+  readonly partitionPrefix: string;
   readonly phase: E2EPhase;
 }
 
@@ -46,7 +46,7 @@ export function resolveE2EConfig(env: NodeJS.ProcessEnv = process.env): E2EConfi
     secretEntropy: nonEmpty(env.CRANE_E2E_SECRET_ENTROPY, "crane-secrets:v1:dpapi-current-user"),
     secretFormat: nonEmpty(env.CRANE_E2E_SECRET_FORMAT, "crane-secrets"),
     backupFormat: nonEmpty(env.CRANE_E2E_BACKUP_FORMAT, "crane-bot-workspace"),
-    electronPartitionPrefix: nonEmpty(env.CRANE_E2E_PARTITION_PREFIX, "persist:crane-bot-"),
+    partitionPrefix: nonEmpty(env.CRANE_E2E_PARTITION_PREFIX, "persist:crane-bot-"),
     phase: parsePhase(env.CRANE_E2E_TARGET_PHASE),
   };
 }

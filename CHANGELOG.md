@@ -5,6 +5,9 @@
 ## [Unreleased]
 
 ### Removed
+- **移除 Electron 桌面版**：删除 `desktop/electron/`（主进程、preload、Bot 原生网页、GPU 策略、node-pty 宿主、electron-builder 打包配置与依赖）、CI 的 Electron 体积对比作业、`scripts/desktop-startup-benchmark.mjs` 和只为 Electron 写的测试。**Tauri v2 版（`desktop/tauri/`）是唯一的正式桌面版**；Windows 便携版（`desktop/build.mjs`）不变。
+- **升级**：配置、vault、状态都在 `~/.crane`，Tauri 版直接读取，无需迁移；Electron 版的桌面偏好（手机连接开关）在 Tauri 版首次启动时一次性读入，原文件不改不删，原来开着 HTTPS 手机连接的保持关闭。Bot 网页登录态存在 Electron 的 Chromium 分区里，无法搬到系统 WebView，需要重新登录一次（或用「导入会话」）。
+- **随之失去的功能**（详见 `desktop/tauri/README.md`「功能现状」）：带专用代理的 Bot 网页在桌面版拒绝打开（Tauri 无法应答代理认证，不改走系统代理或直连，不做代理中转），提示改为如实说明暂不支持；手机连接加密（HTTPS）；macOS / Linux 外壳被强杀时 Core 会残留；Windows / Linux 上 Bot 网页崩溃不能自动发现；GPU 状态与玻璃材质检测；Bot 网页加载失败的分类提示、前进、下载进度和遮挡截图占位。
 - **移除 Magpie 集成**：删除 Magpie 渠道与 OAuth 插件账号的发现和导入（`GET /api/pool/discover-magpie`、`POST /api/pool/import-magpie`）、`usage.jsonl` 用量导入（`POST /api/usage/import-magpie`、`crane usage import-magpie`）、`magpie://` 导入链接、按端口识别 Magpie 本机网关，以及算力舱里的 Magpie 入口、用量来源筛选与 `crane usage --source`。`crane://import-provider` 链接照常可用。
 - **老数据兼容**：已有的 preset `magpie` 渠道（含 `x-magpie-account` / agent 账号）照常加载、标「已停用」、可删除，从不发请求；`state/magpie-usage-sync.json` 原样保留不读；旧版导入的用量记录仍计入统计；旧版迁移进来的 OAuth 插件账号（`magpie-oauth-*`）继续可用。
 - **不再按端口拦截**：用户自建、指向 `127.0.0.1:3425` 的普通渠道（非 preset `magpie`）不再被识别为 Magpie 网关而拦下，按普通渠道照常使用。

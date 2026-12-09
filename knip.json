@@ -2,9 +2,9 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["src/cli.ts!", "bin/crane.js!", "scripts/*.{ts,mjs}!", "scripts/frozen/run.mjs!", "desktop/*.mjs!", "desktop/electron/*.{mjs,cjs}!", "desktop/tauri/e2e/*.mjs!", "src/plugins/worker-runner.ts!", "src/qr.js!", "test/*.test.ts", "test/vitest/*.test.ts"],
+      "entry": ["src/cli.ts!", "bin/crane.js!", "scripts/*.{ts,mjs}!", "scripts/frozen/run.mjs!", "desktop/*.mjs!", "desktop/tauri/e2e/*.mjs!", "src/plugins/worker-runner.ts!", "src/qr.js!", "test/*.test.ts", "test/vitest/*.test.ts"],
       "project": ["src/**/*.{ts,js}!", "scripts/**/*.{ts,mjs}!", "bin/**/*.js!", "desktop/**/*.{mjs,cjs}!", "test/**/*.ts"],
-      "ignore": ["desktop/electron/node_modules/**", "scripts/frozen/app/**"]
+      "ignore": ["scripts/frozen/app/**"]
     },
     "ui": {
       "entry": ["src/main.tsx!", "index.html!", "scripts/*.mjs!", "vite.config.ts!", "src/modes/agent/diff.worker.ts!", "src/**/*.test.{ts,tsx}", "src/test-setup.ts", "vitest.config.ts"],

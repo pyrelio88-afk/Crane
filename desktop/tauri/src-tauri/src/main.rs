@@ -7,6 +7,7 @@ mod cookies;
 mod core;
 mod job;
 mod popup;
+mod prefs;
 mod redact;
 mod shell;
 mod smoke;

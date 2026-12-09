@@ -250,10 +250,10 @@ npm start
 
 | 平台 | 命令 | 产物 |
 | :--- | :--- | :--- |
-| **Windows**（Electron 安装包） | `cd desktop/electron && npm install && npm run dist:win` | `desktop/electron/dist/` |
-| **macOS / Linux**（Electron） | 同上，改用 `npm run dist:mac` 或 `npm run dist:linux` | `desktop/electron/dist/` |
+| **Windows / macOS / Linux**（Tauri v2，系统 WebView） | `npm ci && npm --prefix ui ci && npm run build:ui && node scripts/prepare-tauri.mjs && npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons && npm --prefix desktop/tauri run build`（需要 Rust，见 [desktop/tauri/README.md](desktop/tauri/README.md)） | `desktop/tauri/src-tauri/target/release/bundle/`（NSIS / dmg / deb / AppImage） |
 | **Windows 便携版** | `node desktop/build.mjs` | `dist/Crane/Crane.exe` |
-| **Tauri 版（预览，系统 WebView）** | 见 [desktop/tauri/README.md](desktop/tauri/README.md)：`node scripts/prepare-tauri.mjs && npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons && npm --prefix desktop/tauri run build` | `desktop/tauri/src-tauri/target/release/bundle/` |
+
+Tauri 版是唯一的正式桌面版（Electron 版已在 0.11.x 移除）。尚不支持的功能见 [desktop/tauri/README.md](desktop/tauri/README.md#功能现状--status)，其中**带专用代理的 Bot 网页暂不能在桌面版打开**。
 
 ### 3. 手机连接
 

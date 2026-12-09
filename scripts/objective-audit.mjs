@@ -16,7 +16,7 @@ import { PRESETS } from "../src/providers/presets.ts";
 import { resolveBrandSpec } from "../ui/src/lib/brand-resolver.ts";
 import { BRAND_ICONS } from "../ui/src/generated/brand-icons.ts";
 import { decodePNG } from "../desktop/png.mjs";
-import { readICO } from "../desktop/ico.mjs";
+import { icoFromPNG, readICO } from "../desktop/ico.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -79,12 +79,12 @@ export async function runObjectiveAudit(options = {}) {
   // GATE 1: Versioning, Zero Runtime Core Dependencies & Live ~/.crane Safety
   // =========================================================================
   const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  const deskPkg = JSON.parse(readFileSync(join(ROOT, "desktop", "electron", "package.json"), "utf8"));
+  const deskConf = JSON.parse(readFileSync(join(ROOT, "desktop", "tauri", "src-tauri", "tauri.conf.json"), "utf8"));
   check(
     "G1-CoreInvariants",
     "Unified version 0.11.0 across root and desktop",
-    rootPkg.version === "0.11.0" && deskPkg.version === "0.11.0",
-    `root=${rootPkg.version}, desktop=${deskPkg.version}`,
+    rootPkg.version === "0.11.0" && deskConf.version === "0.11.0",
+    `root=${rootPkg.version}, desktop=${deskConf.version}`,
   );
   const runtimeDepCount = Object.keys(rootPkg.dependencies || {}).length;
   check(
@@ -128,11 +128,11 @@ export async function runObjectiveAudit(options = {}) {
   }
 
   if (postBuild) {
-    const installerExe = join(ROOT, "desktop", "electron", "dist", "Crane-Desktop-0.11.0-win-x64.exe");
+    const installerExe = join(ROOT, "desktop", "tauri", "src-tauri", "target", "release", "bundle", "nsis", "Crane_0.11.0_x64-setup.exe");
     const portableZip = join(ROOT, "dist", "Crane-Portable-0.11.0-win-x64.zip");
     const exeSize = existsSync(installerExe) ? statSync(installerExe).size : 0;
     const zipSize = existsSync(portableZip) ? statSync(portableZip).size : 0;
-    check("G1-CoreInvariants", "Rebuilt Crane-Desktop-0.11.0-win-x64.exe deliverable exists (>50MB)", exeSize > 50 * 1024 * 1024, `bytes=${exeSize}`);
+    check("G1-CoreInvariants", "Rebuilt Crane_0.11.0_x64-setup.exe (Tauri NSIS) deliverable exists (>20MB)", exeSize > 20 * 1024 * 1024, `bytes=${exeSize}`);
     check("G1-CoreInvariants", "Rebuilt Crane-Portable-0.11.0-win-x64.zip deliverable exists (>20MB)", zipSize > 20 * 1024 * 1024, `bytes=${zipSize}`);
   }
 
@@ -182,22 +182,16 @@ export async function runObjectiveAudit(options = {}) {
   );
 
   // =========================================================================
-  // GATE 3: Electron Frameless Chrome, Theme IPC & Rounded Seal .ico
+  // GATE 3: Desktop (Tauri) chrome, theme bridge & rounded seal .ico
   // =========================================================================
-  const mainMjs = readFileSync(join(ROOT, "desktop", "electron", "main.mjs"), "utf8");
-  const preloadCjs = readFileSync(join(ROOT, "desktop", "electron", "preload.cjs"), "utf8");
-  check("G3-DesktopChrome", "Electron BrowserWindow uses hidden titleBarStyle + titleBarOverlay", /titleBarStyle:[\s\S]{0,60}"hidden"/.test(mainMjs) && /titleBarOverlay/.test(mainMjs), "titleBarStyle: hidden + titleBarOverlay");
-  check("G3-DesktopChrome", "Electron removes native File/Edit/View menu bar on Windows/Linux", /Menu\.setApplicationMenu\(null\)/.test(mainMjs), "Menu.setApplicationMenu(null)");
-  check("G3-DesktopChrome", "Electron dynamically syncs titleBarOverlay with theme via IPC", /crane-desktop:set-theme/.test(mainMjs) && /setTitleBarOverlay/.test(mainMjs) && /setTheme/.test(preloadCjs), "crane-desktop:set-theme -> setTitleBarOverlay");
+  const shellRs = readFileSync(join(ROOT, "desktop", "tauri", "src-tauri", "src", "shell.rs"), "utf8");
+  const bridgeJs = readFileSync(join(ROOT, "desktop", "tauri", "src-tauri", "src", "crane-desktop.js"), "utf8");
+  check("G3-DesktopChrome", "macOS window uses the overlay title bar (system title bar on Windows / Linux)", /TitleBarStyle::Overlay/.test(shellRs), "title_bar_style(Overlay) on macOS");
+  check("G3-DesktopChrome", "Theme is synced to the native window via the desktop bridge", /setTheme/.test(bridgeJs) && /fn crane_set_theme/.test(shellRs), "CraneDesktop.setTheme -> crane_set_theme");
 
-  const icoPath = join(ROOT, "desktop", "electron", ".generated", "crane.ico");
-  if (!existsSync(icoPath)) {
-    try {
-      await import(pathToFileURL(join(ROOT, "desktop", "electron", "prepare-icons.mjs")).href);
-    } catch {}
-  }
-  if (existsSync(icoPath)) {
-    const icoBuf = readFileSync(icoPath);
+  const iconPng = join(ROOT, "ui", "public", "icon.png");
+  if (existsSync(iconPng)) {
+    const icoBuf = icoFromPNG(readFileSync(iconPng));
     const icoEntries = readICO(icoBuf);
     const largest = icoEntries.find((e) => e.width === 256 && e.format === "png");
     let cornersTransparent = false;
@@ -214,7 +208,7 @@ export async function runObjectiveAudit(options = {}) {
     }
     check("G3-DesktopChrome", "Desktop .ico has transparent rounded seal corners", cornersTransparent, largest ? "256px PNG corners alpha=0, center alpha=255" : "missing 256px PNG frame");
   } else {
-    check("G3-DesktopChrome", "Desktop .ico generated", false, "missing desktop/electron/.generated/crane.ico");
+    check("G3-DesktopChrome", "Desktop icon source present", false, "missing ui/public/icon.png");
   }
 
   // =========================================================================

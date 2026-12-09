@@ -1,4 +1,4 @@
-// Crane Tauri shell: window.CraneDesktop for the Core page (same shape as desktop/electron/preload.cjs).
+// Crane Tauri shell: window.CraneDesktop for the Core page (the bridge the UI talks to, ui/src/App.tsx).
 // Injected with WebviewBuilder::initialization_script into the main window only. Bot web pages are
 // separate child webviews that never receive this script, and the capability that lets these calls
 // through is limited to http://127.0.0.1 (src-tauri/capabilities/main.json).
@@ -57,7 +57,7 @@
       pin: (botId, ttlMs) => call("crane_bot_view_pin", { botId: String(botId || ""), ttlMs: Number(ttlMs) || 300000 }),
       hibernate: (botId) => call("crane_bot_view_hibernate", { botId: String(botId || "") }),
     }),
-    // Same calls as the Electron shell; Tauri serves them from Core's own terminal API (/api/terminals, /api/ports).
+    // Tauri serves these from Core's own terminal API (/api/terminals, /api/ports).
     pty: Object.freeze({
       ensure: (id, opts) => call("crane_pty_ensure", { id: String(id || ""), opts: opts || {} }),
       write: (id, data) => call("crane_pty_write", { id: String(id || ""), data: String(data ?? "") }),

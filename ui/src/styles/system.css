@@ -296,7 +296,7 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 :is(.crane-topbar, .crane-thread-toolbar, .crane-composer-card) svg[data-icon] { shape-rendering: geometricPrecision; }
 
 /* ------------------------------------------------------------------ iter-1203: window-controls overlay (win32 + linux desktop)
-   Electron paints its min/max/close buttons over the right end of the bar (titleBarOverlay, ≈138 DIP). This rule must be
+   A desktop shell with titleBarOverlay paints its min/max/close buttons over the right end of the bar (≈138 DIP). This rule must be
    UNLAYERED and carry the same :root:not(#\#) weight as the padding-inline rule above, and sit after it, or that rule wins
    and the bar keeps only 24px on the right (the old layered win32-only 140px reserve in tokens.css lost exactly so).
    The reserve is the larger of 152px (138 + 14 breathing room) and the real overlay width the browser reports through the

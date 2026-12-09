@@ -18,7 +18,7 @@ const bugRules = {
 };
 
 export default [
-  { ignores: ["node_modules/**", "dist/**", "ui/dist/**", "ui/node_modules/**", "android/**", "desktop/electron/.generated/**", "**/*.min.js"] },
+  { ignores: ["node_modules/**", "dist/**", "ui/dist/**", "ui/node_modules/**", "android/**", "**/*.min.js"] },
   {
     files: ["scripts/**/*.mjs", "desktop/**/*.mjs", "bin/**/*.js"],
     ...js.configs.recommended,

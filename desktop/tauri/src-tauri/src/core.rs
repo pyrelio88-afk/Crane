@@ -1,5 +1,5 @@
 //! Crane Core as a sidecar: a bundled Node runtime runs `core-dist/cli.mjs serve --desktop`.
-//! Same handshake as desktop/electron/main.mjs: a one-time secret in CRANE_DESKTOP_SECRET, poll
+//! Desktop handshake (src/server.ts): a one-time secret in CRANE_DESKTOP_SECRET, poll
 //! $CRANE_HOME/state/desktop.json for {pid, port}, POST /api/desktop/bootstrap {secret} -> desktop token,
 //! POST /api/devices/pair {local:true} -> one-time window pairing code. The long-lived token never
 //! leaves this process (not in a URL, a command line or a log).

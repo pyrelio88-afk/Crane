@@ -2,9 +2,8 @@
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { PersistentPtyHost as CoreHost } from "../../src/pty-host.ts";
-import { PersistentPtyHost as DesktopHost } from "../../desktop/electron/pty-host.mjs";
 
-describe.each([CoreHost, DesktopHost])("persistent shell host %#", (Host) => {
+describe.each([CoreHost])("persistent shell host %#", (Host) => {
   it("retains UTF-8 bytes across stream chunks and publishes the exit status", async () => {
     const host = new Host();
     try {

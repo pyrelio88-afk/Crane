@@ -1,4 +1,4 @@
-// R1-A · B02/B42: a terminal with a missing cwd or shell never takes Core (or the Electron main process) down.
+// R1-A · B02/B42: a terminal with a missing cwd or shell never takes Core down.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -15,26 +15,20 @@ const waitFor = async (fn: () => boolean, ms = 3000) => {
   while (!fn()) { if (Date.now() > end) throw new Error("timeout"); await new Promise((r) => setTimeout(r, 20)); }
 };
 
-for (const [name, load] of [
-  ["core", async () => PersistentPtyHost],
-  ["electron", async () => (await import("../desktop/electron/pty-host.mjs")).PersistentPtyHost],
-] as const) {
-  test(`B02 ${name} pty-host: missing cwd is a 400, missing shell is a system line, never a crash`, async (t) => {
-    const Host = await load();
-    const host = new Host();
-    t.after(() => host.closeAll());
-    assert.throws(() => host.ensure("a", { cwd: "/definitely/not/here" }), (e: any) => e.status === 400);
-    const file = join(mkdtempSync(join(tmpdir(), "crane-pty-")), "x");
-    assert.throws(() => host.ensure("b", { cwd: file }), (e: any) => e.status === 400);
-    const snap = host.ensure("c", { cwd: tmpdir(), command: "/definitely/not/a/shell-binary" });
-    assert.equal(snap.id, "c");
-    await waitFor(() => host.read("c")!.running === false);
-    const after = host.read("c")!;
-    assert.equal(after.exitCode, -1);
-    assert.ok(after.lines.some((l: any) => l.stream === "system" && /spawn failed/.test(l.text)), JSON.stringify(after.lines));
-    assert.equal(host.write("c", "echo hi\n"), false);
-  });
-}
+test("B02 core pty-host: missing cwd is a 400, missing shell is a system line, never a crash", async (t) => {
+  const host = new PersistentPtyHost();
+  t.after(() => host.closeAll());
+  assert.throws(() => host.ensure("a", { cwd: "/definitely/not/here" }), (e: any) => e.status === 400);
+  const file = join(mkdtempSync(join(tmpdir(), "crane-pty-")), "x");
+  assert.throws(() => host.ensure("b", { cwd: file }), (e: any) => e.status === 400);
+  const snap = host.ensure("c", { cwd: tmpdir(), command: "/definitely/not/a/shell-binary" });
+  assert.equal(snap.id, "c");
+  await waitFor(() => host.read("c")!.running === false);
+  const after = host.read("c")!;
+  assert.equal(after.exitCode, -1);
+  assert.ok(after.lines.some((l: any) => l.stream === "system" && /spawn failed/.test(l.text)), JSON.stringify(after.lines));
+  assert.equal(host.write("c", "echo hi\n"), false);
+});
 
 test("B02 POST /api/terminals with a missing cwd returns 400 and Core keeps serving", async (t) => {
   const crane = new Crane(tempHome([]));

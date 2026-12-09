@@ -204,7 +204,7 @@ export interface ServerOptions {
   desktopSecret?: string;
   /** Called after POST /api/shutdown has closed the server (the CLI exits the process here). */
   onShutdown?: () => void;
-  /** `crane serve`: SIGTERM / SIGINT run shutdown() (BX-S04). Off for embedded servers (tests, Electron in-process). */
+  /** `crane serve`: SIGTERM / SIGINT run shutdown() (BX-S04). Off for embedded servers (tests). */
   handleSignals?: boolean;
   /** Serve HTTPS with this key/certificate (`--tls`). */
   tls?: { key: string; cert: string; fingerprint256?: string };

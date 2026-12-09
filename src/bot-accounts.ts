@@ -39,7 +39,7 @@ export interface BotAccount {
   proxyFailClosed: boolean;
   /**
    * How this account's shared session reaches the network when it has no bound proxy. Every Bot bound to
-   * the account uses this one mode (they share one Electron session, so per-Bot modes would flip each
+   * the account uses this one mode (they share one browsing profile, so per-Bot modes would flip each
    * other's live session). Absent = the global Bot default.
    */
   networkMode?: "system" | "direct";
@@ -66,7 +66,7 @@ const SAFE_ACCOUNT_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * BotArk partitionForAccount, under Crane's own prefix so Code-pool CLIs never share it.
  * Ids made only of [A-Za-z0-9_-] (every id Crane mints: bacc_<hex>) keep their historic partition.
  * Any other id is encoded injectively as ".<sha256 hex>": "." never occurs in a safe id, so "a.b"
- * and "a_b" can no longer land in the same cookie jar. Mirrored by desktop/electron/bot-views.mjs.
+ * and "a_b" can no longer land in the same cookie jar. Mirrored by desktop/tauri/src-tauri/src/bots.rs.
  */
 export function partitionForBotAccount(accountId: string): string {
   if (SAFE_ACCOUNT_ID.test(accountId)) return `persist:crane-bot-account-${accountId}`;
@@ -352,8 +352,8 @@ export class BotAccountStore {
 
 /**
  * Fail-closed proxy decision for a Bot view / login window. A configured proxy that cannot be acquired means:
- * do not load the page at all, never fall back to the real IP. The Electron main process runs the same rule from
- * desktop/electron/proxy-policy.mjs (core cannot import desktop/ in packaged layouts); a test keeps them identical.
+ * do not load the page at all, never fall back to the real IP. The Tauri shell is stricter still: it refuses every
+ * proxied Bot page (desktop/tauri/src-tauri/src/bots.rs) because the system WebView cannot answer proxy auth.
  */
 export function decideMountProxy(input: { proxyConfigured: boolean; acquired?: { proxyServerUri?: string } | null; error?: unknown }):
   { action: "direct" } | { action: "proxy"; proxyServerUri: string } | { action: "block"; reason: string } {

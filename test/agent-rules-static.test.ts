@@ -11,7 +11,7 @@ const files = shippedSources(ROOT);
 
 test("shipped sources are found (src, desktop, bin)", () => {
   assert.ok(files.some((f) => f.rel === "src/providers/sse.ts"));
-  assert.ok(files.some((f) => f.rel === "desktop/electron/main.mjs"));
+  assert.ok(files.some((f) => f.rel === "desktop/tauri/src-tauri/src/crane-desktop.js"));
   assert.ok(files.some((f) => f.rel === "bin/crane.js"));
 });
 

@@ -24,7 +24,7 @@ Crane 不再区分 Code / Bot 模式：视图跟着侧栏选中的东西走，�
 
 ```text
   Windows / macOS / Linux 原生桌面端        Android 原生客户端 (Keystore + TLS Pinning)        终端 CLI
-  (Electron 独立壳 / C# 便携启动器)          (Wi-Fi 局域网 / Tailscale CGNAT / 自有 HTTPS)    (crane chat)
+  (Tauri 独立壳 / C# 便携启动器)             (Wi-Fi 局域网 / Tailscale CGNAT / 自有 HTTPS)    (crane chat)
                  │                                          │                                    │
                  └──────────────────────────────────────────┼────────────────────────────────────┘
                                                             │ Bearer 设备令牌 · REST + 可续传 SSE (?since=)
@@ -73,11 +73,12 @@ npm start
 
 Crane 交付真正的原生桌面与移动客户端，而非套壳网页：
 
-- **Electron 跨平台桌面端**（内嵌本地 Core 生命周期管理、系统托盘实时状态与单次安全自举，支持 Windows NSIS / macOS DMG / Linux AppImage & deb）：
+- **Tauri v2 跨平台桌面端**（唯一的正式桌面版；系统 WebView，内嵌本地 Core 生命周期管理、系统托盘与单次安全自举，支持 Windows NSIS / macOS DMG / Linux AppImage & deb；需要 Rust，未支持的功能见 `desktop/tauri/README.md`）：
   ```bash
-  cd desktop/electron
-  npm install
-  npm run dist:win      # 产物位于 desktop/electron/dist/Crane-Desktop-0.11.0-win-x64.exe
+  npm ci && npm --prefix ui ci && npm run build:ui
+  node scripts/prepare-tauri.mjs
+  npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons
+  npm --prefix desktop/tauri run build   # 产物位于 desktop/tauri/src-tauri/target/release/bundle/
   ```
 - **Windows 零依赖便携版**（使用系统自带 `.NET Framework` `csc.exe` 编译原生托盘启动器并打包运行时）：
   ```bash
@@ -246,7 +247,7 @@ src/
   botark-migrator.ts · bots.ts · quota-aggregator.ts # 零依赖 BotArk LevelDB 迁移、双模式 Bot 名册与统一多源额度池
   providers/ · runtimes/ · tools/ · security/     # 模型协议适配、内置/外部 Runtime、工具集（含 Zotero/Guard）、安全基线
 ui/                                               # React 19 + Vite + Tailwind v4 双模式工作台（84 品牌矢量图标与灵动 Bot 造型）
-desktop/                                          # Electron 跨平台桌面壳 (desktop/electron/) 与 Windows C# 启动器
+desktop/                                          # Tauri v2 跨平台桌面壳 (desktop/tauri/) 与 Windows C# 启动器
 android/                                          # Android 10+ 原生客户端（Keystore 加密 + 证书指纹钉扎）
 roles/ · docs/ · test/                            # 内置角色卡、架构边界文档与 2000+ 本地假服务器回归测试（core + UI）
 ```

@@ -35,8 +35,8 @@ export const STATUS_COPY: Record<BotAccountStatus, string> = {
 export function fetchBotPool() { return apiFetch<BotPoolData>("/api/bot-accounts"); }
 
 /**
- * How a platform login window is opened. Desktop: Electron BrowserWindow in the account's own
- * persist partition (main.mjs `crane-desktop:bot-account-login`). Browser/headless: no window can
+ * How a platform login window is opened. Desktop: a shell window on the account's own isolated
+ * profile (desktop/tauri/src-tauri/src/bots.rs, `crane_bot_account_login`). Browser/headless: no window can
  * share a partition, so the driver reports "unsupported" and the UI offers paste-import instead.
  * Tests inject a mock driver.
  */
