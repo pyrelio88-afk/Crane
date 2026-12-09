@@ -22,7 +22,7 @@ const LAYERS = [
     id: "L1",
     name: "存储/领域",
     paths: [
-      f("session.ts"), f("session-recovery-index.ts"), f("memory.ts"), f("settings.ts"), f("vault.ts"), f("vault-bots.ts"), f("vault-pins.ts"), f("bots.ts"), f("bot-accounts.ts"),
+      f("session.ts"), f("session-recovery-index.ts"), f("memory.ts"), f("settings.ts"), f("vault.ts"), f("vault-file.ts"), f("vault-bots.ts"), f("vault-pins.ts"), f("bots.ts"), f("bot-accounts.ts"),
       f("bot-delivery.ts"), f("bot-compute.ts"), f("projects.ts"), f("role.ts"), f("role-cards.ts"), f("permissions.ts"), f("usage.ts"),
       f("quota-store.ts"), f("provider-instances.ts"), f("profiles.ts"), f("automations.ts"), f("snapshots.ts"), f("worktrees.ts"),
       f("auth.ts"), f("home-init.ts"), f("home-lease.ts"),

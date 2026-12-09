@@ -1,5 +1,6 @@
-import { BOT_ALLOW_RE, ROLE_ONLY_RE, splitPinnedUse } from "./vault-pins.ts";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { ROLE_ONLY_RE, splitPinnedUse } from "./vault-pins.ts";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { FileMemo, fileSig, vaultShapeOk, type VaultShapeRules } from "./vault-file.ts";
 import { mergeVisionFlags, visionGuess } from "./vision.ts";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -9,7 +10,7 @@ import { LOCKED_CREDENTIALS, SecretStoreError, readSecrets, writeSecrets } from 
 import { registerPoolSecrets } from "./security/redact.ts";
 import { probeErrorText } from "./vendor-error.ts";
 import { CONTEXT_WINDOW_RULE, isContextWindow } from "./context-window.ts";
-import { assertNoPurposeInPatch, crossPurposeError, optionalPurpose, purposeFieldsValid, purposeLockedError, purposeOf, purposeStamp, type PoolConsumer, type PoolPurpose, type PurposeNote } from "./pool-purpose.ts";
+import { assertNoPurposeInPatch, crossPurposeError, optionalPurpose, purposeLockedError, purposeOf, purposeStamp, type PoolConsumer, type PoolPurpose, type PurposeNote } from "./pool-purpose.ts";
 import { getPreset, PRESETS } from "./providers/presets.ts";
 import {
   AFFINITY_MODES, effectiveRateAt, parseBatchCredentials, parseProviderImportUri,
@@ -146,6 +147,10 @@ export interface VaultAccount {
   expiresAt?: string;
   note?: string;
 }
+const SHAPE_RULES: VaultShapeRules = {
+  idRe: ID_RE, pickModes: PICK_MODES, affinityModes: AFFINITY_MODES, checkBase: (u) => baseAddress(u),
+  modelMapErrors: (v) => validateModelMap(v as any), rateWindowErrors: (v) => validateRateWindows(v as any),
+};
 const PROXY_SECRET_PREFIX = "__proxies__:";
 const proxySecretKey = (providerId: string) => `${PROXY_SECRET_PREFIX}${providerId}`;
 
@@ -286,25 +291,14 @@ export class ProviderVault {
   private draft?: { data: VaultFile; dirty: boolean; secrets?: Record<string, string>; secretsDirty: boolean };
 
   /**
-   * Parsed providers.json / decrypted keys.json, reused while the file is byte-for-byte the same one (inode, size, mtime and
-   * ctime in ns; every write here is an atomic rename). Without it a "*" role or /api/pool re-read and re-decrypted the whole
-   * store once per channel: O(N²) in the number of channels (300 channels: cold start 0.25 s → 2.9 s).
+   * Parsed providers.json / decrypted keys.json, reused while the files are the same ones (vault-file.ts fileSig). Without it a
+   * "*" role or /api/pool re-read and re-decrypted the whole store once per channel: O(N²) in the number of channels.
    */
-  private memo?: { sig: string; data: VaultFile };
-  private secretsMemo?: { sig: string; secrets: Record<string, string> };
-  private static sig(...files: string[]): string {
-    return files.map((f) => { try { const st = statSync(f, { bigint: true }); return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`; } catch { return "-"; } }).join("|");
-  }
+  private memo = new FileMemo<VaultFile>();
+  private secretsMemo = new FileMemo<Record<string, string>>();
 
   /** The current store, shared and never to be modified: the draft, the memo, or a fresh read that becomes the memo. */
-  private peek(): VaultFile {
-    if (this.draft) return this.draft.data;
-    const sig = ProviderVault.sig(this.file);
-    if (this.memo?.sig === sig) return this.memo.data;
-    const d = this.readFresh();
-    if (sig !== "-") this.memo = { sig, data: d };
-    return d;
-  }
+  private peek(): VaultFile { return this.draft ? this.draft.data : this.memo.get(fileSig(this.file), () => this.readFresh()); }
   /** A private copy the caller may change. */
   private read(): VaultFile { return structuredClone(this.peek()); }
 
@@ -315,71 +309,18 @@ export class ProviderVault {
       if (e.code === "ENOENT") return { version: 1, providers: [] };
       throw new Error("Cannot read provider metadata; data was not changed");
     }
-    try {
-      const d = JSON.parse(text);
-      const ids = new Set<string>(), keys = new Set<string>();
-      if (d?.version !== 1 || !Array.isArray(d.providers)) throw new Error();
-      for (const p of d.providers) {
-        if (!p || typeof p.id !== "string" || !ID_RE.test(p.id) || ids.has(p.id)
-          || typeof p.name !== "string" || typeof p.baseUrl !== "string" || !["openai", "anthropic", "openai-responses"].includes(p.protocol)
-          || (p.apiKeyAuth !== undefined && !["x-api-key", "bearer", "api-key"].includes(p.apiKeyAuth))
-          || typeof p.enabled !== "boolean" || !PICK_MODES.includes(p.mode)
-          || !Array.isArray(p.models) || p.models.some((m: any) => typeof m !== "string") || !Array.isArray(p.keys)
-          || (p.defaultModel !== undefined && typeof p.defaultModel !== "string")
-          || (p.owner !== undefined && typeof p.owner !== "string")
-          || (p.autoCooldown !== undefined && typeof p.autoCooldown !== "boolean")
-          || (p.useFirst !== undefined && typeof p.useFirst !== "boolean")
-          || (p.noStandIn !== undefined && typeof p.noStandIn !== "boolean")
-          || (p.maxImages !== undefined && !(Number.isInteger(p.maxImages) && p.maxImages >= 0 && p.maxImages <= 64))
-          || (p.contextWindow !== undefined && !isContextWindow(p.contextWindow))
-          || (p.autoDisableAfter !== undefined && !(Number.isInteger(p.autoDisableAfter) && p.autoDisableAfter >= 2 && p.autoDisableAfter <= 20))
-          || (p.modelMap !== undefined && validateModelMap(p.modelMap).length > 0)
-          || (p.rateWindows !== undefined && validateRateWindows(p.rateWindows).length > 0)
-          || (p.proxiesRedacted !== undefined && (!Array.isArray(p.proxiesRedacted) || p.proxiesRedacted.some((x: any) => typeof x !== "string")))
-          || (p.proxyBindings !== undefined && (!p.proxyBindings || typeof p.proxyBindings !== "object" || Array.isArray(p.proxyBindings)))
-          || (p.tags !== undefined && (!Array.isArray(p.tags) || p.tags.length > 16 || p.tags.some((x: any) => typeof x !== "string")))
-          || (p.affinity !== undefined && !AFFINITY_MODES.includes(p.affinity))
-          || (p.botAllow !== undefined && (!Array.isArray(p.botAllow) || p.botAllow.length > 256 || p.botAllow.some((x: any) => typeof x !== "string" || !BOT_ALLOW_RE.test(x)))) || !purposeFieldsValid(p) || p.purposeNote === "migrated-bot-profile") throw new Error();
-        baseAddress(p.baseUrl);
-        ids.add(p.id);
-        if (p.accounts !== undefined && (!Array.isArray(p.accounts) || p.accounts.some((a: any) =>
-          !a || typeof a.id !== "string" || !a.id || typeof a.name !== "string" || typeof a.enabled !== "boolean"
-          || (a.plan !== undefined && typeof a.plan !== "string")
-          || (a.header !== undefined && (typeof a.header !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/i.test(a.header)))
-          || (a.value !== undefined && typeof a.value !== "string")
-          || (a.agent !== undefined && typeof a.agent !== "string")
-          || (a.ref !== undefined && typeof a.ref !== "string")
-          || (a.alias !== undefined && typeof a.alias !== "string")
-          || (a.chatgpt !== undefined && (typeof a.chatgpt !== "string" || !/^cg[a-z0-9]{4,40}$/.test(a.chatgpt)))
-          || (a.plugin !== undefined && (!a.plugin || typeof a.plugin !== "object" || typeof a.plugin.id !== "string" || !a.plugin.id || typeof a.plugin.handle !== "string" || !/^ph_[0-9a-f]{12,40}$/.test(a.plugin.handle) || (a.plugin.fp !== undefined && typeof a.plugin.fp !== "string")))
-          || (a.weight !== undefined && !(typeof a.weight === "number" && Number.isFinite(a.weight) && a.weight >= 1 && a.weight <= 100))
-          || (a.expiresAt !== undefined && typeof a.expiresAt !== "string")
-          || (a.note !== undefined && typeof a.note !== "string")
-          || (a.only !== undefined && (typeof a.only !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(a.only)))))) throw new Error();
-        for (const k of p.keys) {
-          if (!k || typeof k.id !== "string" || !k.id || keys.has(k.id) || typeof k.name !== "string"
-            || typeof k.fp !== "string" || typeof k.hint !== "string" || typeof k.enabled !== "boolean"
-            || (k.weight !== undefined && !(typeof k.weight === "number" && Number.isFinite(k.weight) && k.weight >= 1 && k.weight <= 100))
-            || (k.models !== undefined && (!Array.isArray(k.models) || k.models.some((m: any) => typeof m !== "string")))
-            || (k.expiresAt !== undefined && typeof k.expiresAt !== "string")
-            || (k.note !== undefined && typeof k.note !== "string")
-            || (k.only !== undefined && (typeof k.only !== "string" || !ROLE_ONLY_RE.test(k.only)))) throw new Error();
-          keys.add(k.id);
-        }
-      }
-      return d;
-    } catch { throw new Error(`Invalid provider metadata in ${this.file}; data was not changed`); }
+    try { const d = JSON.parse(text); if (vaultShapeOk(d, SHAPE_RULES)) return d; } catch { /* invalid below */ }
+    throw new Error(`Invalid provider metadata in ${this.file}; data was not changed`);
   }
   private write(d: VaultFile) {
     if (this.draft) { this.draft.data = JSON.parse(JSON.stringify(d)); this.draft.dirty = true; return; }
-    this.memo = undefined; mkdirSync(join(this.file, ".."), { recursive: true }); writeJsonAtomic(this.file, d);
+    this.memo.clear(); mkdirSync(join(this.file, ".."), { recursive: true }); writeJsonAtomic(this.file, d);
   }
   /** The decrypted keys, shared and never to be modified (read paths); mutableSecrets() for a copy to change and write back. */
   private secrets(): Readonly<Record<string, string>> {
     if (this.draft) { const s = (this.draft.secrets ??= readSecrets(this.secretsFile)); registerPoolSecrets(s); return s; }
-    const sig = ProviderVault.sig(this.secretsFile, join(dirname(this.secretsFile), "master.key"));
-    if (this.secretsMemo?.sig !== sig) { const s = readSecrets(this.secretsFile); registerPoolSecrets(s); this.secretsMemo = { sig, secrets: s }; }
-    return this.secretsMemo.secrets;
+    const sig = fileSig(this.secretsFile, join(dirname(this.secretsFile), "master.key"));
+    return this.secretsMemo.get(sig, () => { const s = readSecrets(this.secretsFile); registerPoolSecrets(s); return s; });
   }
   private mutableSecrets(): Record<string, string> { return { ...this.secrets() }; }
   /** Read paths keep working when the store cannot be decrypted here; writes still refuse to replace it. */
@@ -393,7 +334,7 @@ export class ProviderVault {
   private writeSecrets(s: Record<string, string>) {
     registerPoolSecrets(s); // a new or changed key is redacted from the moment it is saved (BC-22)
     if (this.draft) { this.draft.secrets = { ...s }; this.draft.secretsDirty = true; return; }
-    this.secretsMemo = undefined; writeSecrets(this.secretsFile, s);
+    this.secretsMemo.clear(); writeSecrets(this.secretsFile, s);
   }
 
   /** Synchronous, memory-only candidate. Validate roles and busy guards before commit. */
