@@ -1998,7 +1998,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         botTurns.set(turnKey, ac);
         broadcastEvent("bots_updated", { botId, sessionId: session.id, running: true });
         void crane.runStandaloneBotTurn(botId, fullPrompt, undefined, ac.signal, {
-          scope: session.scope,
+          vaultFrom: prompt, scope: session.scope, // only the user's question may pull Vault files in, never the Code context
           sessionId: session.id,
         }).catch((e: any) => {
           const errMsg = redactText(String(e?.message ?? e ?? "Bot 运行失败"));

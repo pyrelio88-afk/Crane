@@ -431,10 +431,10 @@ export class Rooms {
     const others = meta.members.filter((m) => m !== role).map(name).join("、");
     // a teammate's line addressed to this member is marked, so it knows it is being asked; LV-R01: 「你（名字）」 tells it who it is
     const toYou = (e: RoomEntry) => e.from !== "user" && e.to?.includes(role) ? "（对你）" : "";
-    const lines = this.unheard(meta, role).map((e) => `${name(e.from)}${toYou(e)}：${e.text}`);
-    const expanded = this.crane.workspaceVault
-      ? this.crane.workspaceVault.expandVaultMentions(lines.join("\n\n"), meta.vaultMountIds ?? []).expandedText
-      : lines.join("\n\n");
+    const heard = this.unheard(meta, role), asked = heard.filter((e) => e.from === "user").map((e) => e.text).join("\n\n");
+    // Only what the user wrote may pull Vault files in: a member's "@file:" is a model's output and stays plain text.
+    const expanded = heard.map((e) => `${name(e.from)}${toYou(e)}：${e.text}`).join("\n\n")
+      + (this.crane.workspaceVault && asked ? this.crane.workspaceVault.expandVaultMentions(asked, meta.vaultMountIds ?? []).expandedText.slice(asked.length) : "");
     return `[群聊「${meta.title}」，成员：你（${name(role)}）、${others}。下面是你上次发言之后群里的消息，最后一条是轮到你回答的原因。只代表你自己回答，不要替其他角色发言。需要某位成员接手时写 @名字；达成最终共识交付物时以 [FINAL] 标题 开头；没有要补充的就只回复 (pass)。]\n\n${expanded}`;
   }
 

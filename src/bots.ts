@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { insideDir, isSensitiveVaultRelPath } from "./security/vault-paths.ts";
 import { writeJsonAtomic } from "./fs/atomic.ts";
 import { assertStoreWritable, loadJsonStore, type CorruptStore } from "./store-guard.ts";
 import { applyFiling } from "./filing.ts";
@@ -928,8 +929,6 @@ export interface VaultMount {
   addedAt: number;
 }
 
-const SENSITIVE_NAME_RE = /^(\.env(\..+)?|id_rsa.*|id_ed25519.*|.*\.pem|.*\.key|.*\.p12|.*\.pfx|credentials\.json)$/i;
-const BLOCKED_SEGMENTS = new Set([".ssh", ".gnupg", ".aws", ".crane", ".git"]);
 const VAULT_MIME: Record<string, string> = {
   ".md": "text/markdown; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
@@ -946,15 +945,6 @@ const VAULT_MIME: Record<string, string> = {
   ".mp4": "video/mp4",
   ".webm": "video/webm",
 };
-
-export function isSensitiveVaultRelPath(rel: string): boolean {
-  const segs = rel.split(/[\\/]/).filter(Boolean);
-  for (const seg of segs) {
-    if (BLOCKED_SEGMENTS.has(seg.toLowerCase())) return true;
-  }
-  const base = segs.at(-1) ?? "";
-  return SENSITIVE_NAME_RE.test(base);
-}
 
 export class WorkspaceVault {
   home: string;
@@ -989,12 +979,16 @@ export class WorkspaceVault {
     return [...this.mounts.values()].map((m) => structuredClone(m));
   }
 
+  /** Crane's own data directory (keys, sign-ins, logs) is never part of a Vault, whatever it is called and wherever it lives. */
+  private inCraneHome = (real: string) => insideDir(this.home, real);
+
   addMount(rootPath: string, label?: string): VaultMount {
     const resolved = resolve(rootPath.trim());
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
       throw Object.assign(new Error(`Vault root directory does not exist: ${rootPath}`), { status: 400 });
     }
     const real = realpathSync(resolved);
+    if (this.inCraneHome(real)) throw Object.assign(new Error("Crane 自己的数据目录不能挂成 Vault"), { status: 400 });
     const id = `vlt-${randomUUID().slice(0, 8)}`;
     const rec: VaultMount = { id, label: label?.trim() || basename(real), rootPath: real, addedAt: Date.now() };
     this.mounts.set(id, rec);
@@ -1022,7 +1016,7 @@ export class WorkspaceVault {
     if (relFromRoot.startsWith("..")) {
       throw Object.assign(new Error("Symlink target escapes vault root"), { status: 403 });
     }
-    if (isSensitiveVaultRelPath(relFromRoot)) {
+    if (isSensitiveVaultRelPath(relFromRoot) || this.inCraneHome(fullReal)) {
       throw Object.assign(new Error(`Access denied for sensitive path: ${relFromRoot}`), { status: 403 });
     }
     return { mount, fullPath: fullReal, rel: relFromRoot.replace(/\\/g, "/") };
@@ -1039,7 +1033,7 @@ export class WorkspaceVault {
       let realChild: string;
       try { realChild = realpathSync(child); } catch { continue; }
       const rel = relative(rootReal, realChild).replace(/\\/g, "/");
-      if (rel.startsWith("..") || isSensitiveVaultRelPath(rel)) continue;
+      if (rel.startsWith("..") || isSensitiveVaultRelPath(rel) || this.inCraneHome(realChild)) continue;
       const st = statSync(realChild);
       out.push({ name: ent.name, rel, dir: ent.isDirectory(), size: st.size });
     }

@@ -1949,6 +1949,12 @@ export class Crane {
     return mem;
   }
 
+  /** The prompt plus the Vault files cited in `asked` (the user's own words; the whole prompt when unset). */
+  private withVault(prompt: string, asked: string | undefined, mountIds: string[]): string {
+    const src = asked ?? prompt;
+    return prompt + this.workspaceVault.expandVaultMentions(src, mountIds).expandedText.slice(src.length);
+  }
+
   /**
    * Execute a streaming turn for a standalone native Bot using ONLY its own isolated resources
    * (Hermes gateway, direct HTTP endpoint, Bot subscription CLI, Bot-only API key, or computeHost gateway).
@@ -1960,7 +1966,9 @@ export class Crane {
     onDelta?: (d: { type: "text" | "reasoning"; text: string }) => void,
     signal?: AbortSignal,
     turnOpts: { model?: string; injectPersona?: boolean; personaRoleId?: string; roleCardId?: string | null;
-      scope?: string; sessionId?: string; emit?: (event: Record<string, unknown>) => void; requestId?: string } = {},
+      scope?: string; sessionId?: string; emit?: (event: Record<string, unknown>) => void; requestId?: string;
+      /** The part of the prompt the user wrote themselves: only its "@file:" mentions are expanded (default: the whole prompt). */
+      vaultFrom?: string } = {},
   ): Promise<string> {
     const bot = this.bots.get(botId);
     if (!bot) throw Object.assign(new Error(`No such bot: ${botId}`), { status: 404 });
@@ -1973,9 +1981,7 @@ export class Crane {
     const isRoomTurn = Boolean(turnOpts.scope?.startsWith("room:"));
 
     if (bot.presetId === "hermes" && this.hermesBots.isConfigured(bot.id)) {
-      const expanded = isRoomTurn
-        ? prompt
-        : this.workspaceVault.expandVaultMentions(prompt, bot.vaultMountIds ?? []).expandedText;
+      const expanded = isRoomTurn ? prompt : this.withVault(prompt, turnOpts.vaultFrom, bot.vaultMountIds ?? []);
       const text = await this.hermesBots.send(bot.id, [roleCard?.prompt, expanded].filter(Boolean).join("\n\n"), {
         model: turnOpts.model, scope: turnOpts.scope, sessionId: turnOpts.sessionId, signal,
         emit: (event) => {
@@ -1992,9 +1998,7 @@ export class Crane {
       ? (turnOpts.personaRoleId?.trim() || bot.personaRoleId?.trim() || bot.roleId)
       : undefined;
 
-    const expanded = isRoomTurn
-      ? prompt
-      : this.workspaceVault.expandVaultMentions(prompt, bot.vaultMountIds ?? []).expandedText;
+    const expanded = isRoomTurn ? prompt : this.withVault(prompt, turnOpts.vaultFrom, bot.vaultMountIds ?? []);
     let systemPromptText = `你是 ${bot.name}，请直接、准确地回应用户。`;
     if (!effectiveInject) {
       systemPromptText = "You are a helpful, direct AI assistant. Answer clearly and accurately without roleplay framing.";
