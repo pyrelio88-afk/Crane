@@ -11,6 +11,7 @@
 //! - [`bus`]: `/api/events` global event bus with back-off reconnect.
 //! - [`redact`]: log redaction (port of `src/security/redact.ts` via the Tauri shell's `redact.rs`).
 //! - [`pool`]: the account-pool purpose rule (pick Code or Bot on create, locked afterwards).
+//! - [`proxy`]: a web Bot's dedicated proxy for its own WebKitGTK network session (no relay, no fallback).
 
 pub mod bus;
 pub mod client;
@@ -18,6 +19,7 @@ pub mod host;
 pub mod http;
 pub mod models;
 pub mod pool;
+pub mod proxy;
 pub mod redact;
 pub mod sse;
 pub mod sync;

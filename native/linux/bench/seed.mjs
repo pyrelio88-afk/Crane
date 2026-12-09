@@ -40,7 +40,9 @@ const api = async (path, init = {}) => {
   if (!res.ok) throw new Error(`${init.method ?? "GET"} ${path} → ${res.status} ${text.slice(0, 200)}`);
   try { return JSON.parse(text); } catch { return text; }
 };
+const lastText = {};
 const send = async (sid, text) => {
+  lastText[sid] = text;
   const res = await fetch(`${base}/api/roles/coder/sessions/${sid}/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ text }) });
   if (!res.ok) throw new Error(`messages ${res.status} ${await res.text()}`);
   await res.text();
@@ -75,7 +77,14 @@ for (;;) {
   if (events >= TARGET) break;
 }
 const bEvents = await countEvents(b);
-const info = { a: { id: a, title: "长会话 12500", turns, events }, b: { id: b, title: "切换对照 B", turns: B_TURNS, events: bEvents }, seedMs: Math.round(performance.now() - t0) };
+const threads = await api("/api/threads");
+const titleOf = (id) => threads.find((t) => t.id === id)?.title ?? null;
+const info = {
+  a: { id: a, title: titleOf(a), turns, events, lastUserText: lastText[a] },
+  b: { id: b, title: titleOf(b), turns: B_TURNS, events: bEvents, lastUserText: lastText[b] },
+  seedMs: Math.round(performance.now() - t0),
+};
+if (!info.a.title || !info.b.title) throw new Error("seeded sessions have no title: " + JSON.stringify(threads.slice(0, 3)));
 writeFileSync(join(home, "bench-seed.json"), JSON.stringify(info, null, 2));
 console.log("SEED " + JSON.stringify(info));
 child.kill("SIGTERM");
