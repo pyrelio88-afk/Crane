@@ -46,7 +46,8 @@ class ClientTest {
         val api = CoreApi(CoreClient(record(base)))
         assertEquals("coder", api.roles().single().str("id"))
         assertTrue(isBlankCard(api.roles().single()))
-        val err = assertThrows(ApiError::class.java) { api.client.patch("/api/pool/x", json("name" to "n")) }
+        // JVM 的 HttpURLConnection 不支持 PATCH（Android 的实现支持），PATCH 在模拟器上对真实 Core 测
+        val err = assertThrows(ApiError::class.java) { api.client.post("/api/pool/x", json("name" to "n")) }
         assertEquals(409, err.status); assertEquals("purpose_locked", err.error)
         assertEquals("Bearer crd_SYNTHETIC|-", seen.first())
         assertThrows(IllegalArgumentException::class.java) { api.patchChannel("x", json("purpose" to "bot")) }

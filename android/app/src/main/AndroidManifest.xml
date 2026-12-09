@@ -9,7 +9,7 @@
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
@@ -24,5 +24,10 @@
                 <data android:scheme="crane" android:host="pair" />
             </intent-filter>
         </activity>
+        <!-- 网页 Bot：每种代理配置一个进程槽（ProxyController 按进程生效） -->
+        <activity android:name=".BotWebSlot0" android:process=":web0" android:exported="false" android:taskAffinity="ai.crane.android.web0" />
+        <activity android:name=".BotWebSlot1" android:process=":web1" android:exported="false" android:taskAffinity="ai.crane.android.web1" />
+        <activity android:name=".BotWebSlot2" android:process=":web2" android:exported="false" android:taskAffinity="ai.crane.android.web2" />
+        <activity android:name=".BotWebSlot3" android:process=":web3" android:exported="false" android:taskAffinity="ai.crane.android.web3" />
     </application>
 </manifest>

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 在已启动的模拟器上测冷启动与首屏内存，只报实测值。
-# 用法：ci/measure-startup.sh <输出 JSON> [次数，默认 10] [标签，默认 current]
+# 在已启动的模拟器上测冷启动与首屏内存，只报实测值（已安装的 ai.crane.android）。
+# 用法：ci/measure-startup.sh <输出 JSON> [次数，默认 10] [标签，默认 current] [编译说明]
 set -euo pipefail
-OUT="${1:?输出路径}"; RUNS="${2:-10}"; LABEL="${3:-current}"
+OUT="${1:?输出路径}"; RUNS="${2:-10}"; LABEL="${3:-current}"; COMPILE="${4:-}"
 PKG=ai.crane.android
 ACT="$PKG/.MainActivity"
 mkdir -p "$(dirname "$OUT")"
@@ -18,14 +18,14 @@ done
 sleep 3
 pss=$(adb shell dumpsys meminfo "$PKG" | tr -d '\r' | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL /{print $2; exit}')
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
-python3 - "$OUT" "$LABEL" "$api" "${pss:-0}" "${times[@]}" <<'PY'
+python3 - "$OUT" "$LABEL" "$api" "${pss:-0}" "$COMPILE" "${times[@]}" <<'PY'
 import json, statistics, sys
-out, label, api, pss, *ts = sys.argv[1:]
+out, label, api, pss, compile_, *ts = sys.argv[1:]
 ts = [int(t) for t in ts]
 warm = ts[1:] if len(ts) > 1 else ts
 r = {"label": label, "apiLevel": int(api), "coldStartTotalTimeMs": ts,
      "coldStartMedianMs": statistics.median(warm), "coldStartFirstRunMs": ts[0],
-     "firstScreenPssKb": int(pss)}
+     "firstScreenPssKb": int(pss), "compile": compile_}
 json.dump(r, open(out, "w"), ensure_ascii=False, indent=2)
 print(json.dumps(r, ensure_ascii=False))
 PY

@@ -1,5 +1,6 @@
 name: android
-# Android 客户端：构建 assembleDebug、JVM 单测、模拟器上的 instrumented/UI 测试（含连真实 Core 的配对协议测试）与冷启动/内存实测。
+# Android 客户端（Kotlin + Compose）：构建、JVM 单测（连接层 :core）、模拟器上的 instrumented / Compose UI 测试（连真实 Core），
+# 三层迁移验证（JVM 编解码 / 模拟器老版 SecureStore 写新版读 / 装老版 APK 再覆盖安装新版），以及对话区性能门槛实测（与老版 Java 版同机对比）。
 on:
   push:
     branches: [main, "feat/native-android"]
@@ -29,7 +30,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest :core:test
+      - run: ./gradlew --no-daemon assembleDebug assembleBenchmark testDebugUnitTest :core:test :perfdriver:assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk
@@ -45,16 +46,18 @@ jobs:
           if-no-files-found: ignore
 
   instrumented:
-    name: 模拟器 instrumented/UI 测试 + 实测
+    name: 模拟器 instrumented/UI 测试 + 迁移 + 性能门槛
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         api-level: [34]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 真升级测试要构建老版（5270903）
       - name: 启用 KVM
         working-directory: .
         run: |
@@ -80,6 +83,16 @@ jobs:
           for i in $(seq 1 60); do [ -f android/build/ci-core.json ] && break; sleep 1; done
           test -f android/build/ci-core.json || { cat android/build/ci-core.log; exit 1; }
           grep -v token android/build/ci-core.log | tail -5
+      - name: 灌长会话（4 × 12,500 事件）并起网页 Bot 测试代理
+        working-directory: .
+        run: |
+          node android/ci/seed-long-sessions.mjs
+          nohup node android/ci/test-proxies.mjs > android/build/test-proxies.log 2>&1 &
+          sleep 1; cat android/build/test-proxies.log
+      - name: 构建新版（debug / benchmark / 测试 / 性能驱动）与老版 APK（同一 debug 签名）
+        run: |
+          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleBenchmark :perfdriver:assembleDebug :perfdriver:assembleDebugAndroidTest
+          bash ci/build-legacy.sh
       - name: AVD 缓存
         uses: actions/cache@v4
         id: avd-cache
@@ -114,9 +127,8 @@ jobs:
       - name: 实测数据写入摘要
         if: always()
         run: |
-          if [ -f build/metrics/startup.json ]; then
-            { echo '### Android 实测（模拟器 API ${{ matrix.api-level }}，GitHub ubuntu runner）'; echo '```json'; cat build/metrics/startup.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
+          if [ -f build/metrics/gate.md ]; then cat build/metrics/gate.md >> "$GITHUB_STEP_SUMMARY"; fi
+          for f in build/metrics/*.json; do [ -f "$f" ] && { echo "<details><summary>$f</summary>"; echo; echo '```json'; cat "$f"; echo '```'; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"; done
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -126,4 +138,5 @@ jobs:
             android/app/build/outputs/androidTest-results/
             android/build/metrics/
             android/build/ci-core.log
+            android/build/test-proxies.log
           if-no-files-found: ignore

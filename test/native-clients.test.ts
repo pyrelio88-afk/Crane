@@ -161,16 +161,26 @@ test("Tauri desktop and Android native client contracts are valid", () => {
   }
   assert.deepEqual(conf.bundle.externalBin, ["binaries/node"]);
 
-  const java = readFileSync(join(ROOT, "android/app/src/main/java/ai/crane/android/MainActivity.java"), "utf8");
-  assert.match(java, /b0 == 100 && b1 >= 64 && b1 <= 127/, "Tailscale CGNAT allowed");
-  assert.match(java, /cert256/, "TLS certificate pin parsed");
-  assert.match(java, /MessageDigest\.getInstance\("SHA-256"\)/);
-  assert.match(java, /\/api\/events/);
-  assert.match(java, /\/mode/);
-  assert.match(java, /\/checkpoints/);
-  assert.match(java, /\/approvals\//);
-  assert.match(java, /\/video\/projects/);
-  assert.match(java, /card-placeholder/);
+  // Android 客户端已改为 Kotlin（连接层在 android/core，界面在 android/app）；以下断言逐条对应原先针对 MainActivity.java 的检查，
+  // 每条都指向实现该行为的那个文件。
+  const kt = (p: string) => readFileSync(join(ROOT, "android", p), "utf8");
+  const origin = kt("core/src/main/kotlin/ai/crane/core/Origin.kt");
+  const record = kt("core/src/main/kotlin/ai/crane/core/SecureStoreFormat.kt");
+  const http = kt("core/src/main/kotlin/ai/crane/core/Http.kt");
+  const streams = kt("core/src/main/kotlin/ai/crane/core/Streams.kt");
+  const coreApi = kt("core/src/main/kotlin/ai/crane/core/CoreApi.kt");
+  assert.match(origin, /b0 == 100 && b1 >= 64 && b1 <= 127/, "Tailscale CGNAT allowed");
+  assert.match(record, /cert256/, "TLS certificate pin parsed");
+  assert.match(http, /cert256/, "TLS certificate pin applied to connections");
+  assert.match(origin, /MessageDigest\.getInstance\("SHA-256"\)/);
+  assert.match(http, /Origins\.certSha256\(chain\[0\]\.encoded\)/, "leaf certificate SHA-256 compared against the pin");
+  assert.match(streams, /\/api\/events/);
+  assert.match(coreApi, /\/mode/);
+  assert.match(coreApi, /\/checkpoints/);
+  assert.match(coreApi, /\/approvals\//);
+  assert.match(coreApi, /\/video\/projects/);
+  assert.match(coreApi, /card-placeholder/);
+  assert.ok(!existsSync(join(ROOT, "android/app/src/main/java/ai/crane/android/MainActivity.java")), "Java UI replaced by the Kotlin one");
   assert.ok(existsSync(join(ROOT, "android/gradle/wrapper/gradle-wrapper.properties")));
 });
 
@@ -217,18 +227,25 @@ test("video director card, OpenDyslexic asset, and corrupt-data resilience", asy
 test("android: the phone shows the pairing check code and derives it exactly as the server does", async () => {
   const { createHash } = await import("node:crypto");
   const { pairCheckCode } = await import("../src/auth.ts");
-  const java = readFileSync(join(ROOT, "android/app/src/main/java/ai/crane/android/MainActivity.java"), "utf8");
-  const fn = java.slice(java.indexOf("static String pairCheckCode("), java.indexOf("private void showPairCheck("));
-  // replay the Java steps with the regexes and prefix read from the Java source itself
-  const res = [...fn.matchAll(/replaceAll\("([^"]+)", ""\)/g)].map((m) => new RegExp(m[1].replace(/\\\\/g, "\\"), "g"));
+  const pairing = readFileSync(join(ROOT, "android/core/src/main/kotlin/ai/crane/core/Pairing.kt"), "utf8");
+  const ui = readFileSync(join(ROOT, "android/app/src/main/java/ai/crane/android/MainActivity.kt"), "utf8");
+  const model = readFileSync(join(ROOT, "android/app/src/main/java/ai/crane/android/AppModel.kt"), "utf8");
+  const fn = pairing.slice(pairing.indexOf("fun pairCheckCode("), pairing.indexOf("fun pair(rawOrigin"));
+  // replay the Kotlin steps with the regexes and prefix read from the Kotlin source itself
+  const res = [...fn.matchAll(/replace\(Regex\("([^"]+)"\), ""\)/g)].map((m) => new RegExp(m[1].replace(/\\\\/g, "\\"), "g"));
   const prefix = /\("(crane-pair-check\|)" \+ norm \+ "\|" \+ tls\)/.exec(fn);
   assert.equal(res.length, 2); assert.ok(prefix);
-  const javaCheck = (code: string, cert: string) => {
+  const ktCheck = (code: string, cert: string) => {
     const h = createHash("sha256").update(`${prefix![1]}${code.replace(res[0], "").toUpperCase()}|${cert.replace(res[1], "").toUpperCase()}`).digest("hex").toUpperCase();
     return `${h.slice(0, 4)}-${h.slice(4, 8)}`;
   };
-  for (const [code, cert] of [["ab12-cd34", ""], ["X9Y8Z7", "aa:bb:cc:dd:ee"], ["123 456", "AB CD EF 01"]]) assert.equal(javaCheck(code, cert), pairCheckCode(code, cert), `${code} / ${cert}`);
-  assert.match(java, /String serverCheck = result\.optString\("check", ""\);/);
-  assert.match(java, /showPairCheck\(shownCheck, mismatch\)/);
-  assert.match(java, /tr\("核对码不一致", "Check codes differ"\)/);
+  for (const [code, cert] of [["ab12-cd34", ""], ["X9Y8Z7", "aa:bb:cc:dd:ee"], ["123 456", "AB CD EF 01"]]) assert.equal(ktCheck(code, cert), pairCheckCode(code, cert), `${code} / ${cert}`);
+  assert.match(fn, /for \(i in 0 until 4\)/, "first four bytes → eight hex digits");
+  assert.match(fn, /hex\.substring\(0, 4\) \+ "-" \+ hex\.substring\(4, 8\)/, "shown as XXXX-XXXX");
+  assert.match(pairing, /val serverCheck = result\.string\("check"\)/);
+  assert.match(pairing, /val shownCheck = serverCheck\.ifEmpty \{ localCheck \}/);
+  assert.match(pairing, /val mismatch = serverCheck\.isNotEmpty\(\) && serverCheck != localCheck && \(normalizedCert\.isNotEmpty\(\) \|\| base\.startsWith\("http:\/\/"\)\)/);
+  assert.match(model, /pairCheck = result/, "the pairing result's check code is shown after pairing");
+  assert.match(ui, /PairCheckDialog\(model, it\.shownCheck, it\.mismatch\)/);
+  assert.match(ui, /tr\("核对码不一致", "Check codes differ"\)/);
 });
