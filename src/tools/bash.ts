@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeJsonAtomic } from "../fs/atomic.ts";
+import { isPlainObject } from "../http-status.ts";
+import { loadStateFile } from "../store-guard.ts";
 import type { ToolSpec } from "../types.ts";
 import { scrubbedEnv } from "../security/env.ts";
 import { instrumentChecks, annotateSegments } from "../roles/coder.ts";
@@ -36,10 +38,12 @@ const JOB_OWNER = randomUUID();
 interface JobEntry { pgid: number; owner: string; ownerPid: number; at: number }
 let jobFile: string | undefined;
 const registered = new Map<number, number>(); // pgid → registered at
+const validJobs = (raw: any): JobEntry[] =>
+  (Array.isArray(raw?.jobs) ? raw.jobs : []).filter((j: any) => Number.isSafeInteger(j?.pgid) && j.pgid > 1 && typeof j.owner === "string" && Number.isSafeInteger(j.ownerPid));
 function readJobs(file: string): JobEntry[] {
   try {
     const raw = JSON.parse(readFileSync(file, "utf8"));
-    return (Array.isArray(raw?.jobs) ? raw.jobs : []).filter((j: any) => Number.isSafeInteger(j?.pgid) && j.pgid > 1 && typeof j.owner === "string" && Number.isSafeInteger(j.ownerPid));
+    return validJobs(raw);
   } catch { return []; }
 }
 function writeJobs(file: string, jobs: JobEntry[]) {
@@ -75,11 +79,14 @@ function groupMarked(pgid: number, owner: string): boolean {
  * Entries of an owner that is still running are kept; entries whose group is gone are dropped.
  */
 export function useJobRegistry(file: string): { reaped: number; kept: number } {
-  jobFile = file;
-  if (process.platform === "win32") return { reaped: 0, kept: 0 };
+  // A truncated / hand-broken registry is kept as bash-jobs.json.corrupt-<time> and rebuilt; if it cannot be moved
+  // aside it is never written over (jobs are then tracked in memory only).
+  const loaded = loadStateFile(file, (v) => isPlainObject(v) && Array.isArray(v.jobs));
+  jobFile = loaded.persist ? file : undefined;
+  if (process.platform === "win32" || !jobFile) return { reaped: 0, kept: 0 };
   let reaped = 0;
   const kept: JobEntry[] = [];
-  for (const job of readJobs(file)) {
+  for (const job of validJobs(loaded.value)) {
     if (job.owner === JOB_OWNER) continue; // our own are rewritten from memory below
     if (!groupAlive(job.pgid)) continue;
     if (job.ownerPid !== process.pid && pidAlive(job.ownerPid)) { kept.push(job); continue; }

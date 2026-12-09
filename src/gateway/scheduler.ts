@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeJsonAtomic } from "../fs/atomic.ts";
+import { isPlainObject } from "../http-status.ts";
+import { loadStateFile } from "../store-guard.ts";
 
 export type ScheduledTaskKind = "quota" | "checkin" | "warmup";
 
@@ -45,6 +47,8 @@ export class GatewayScheduler {
   private timer: ReturnType<typeof setInterval> | undefined;
   private onPauseNotice?: (task: ScheduledTaskRecord) => void;
   private random: () => number;
+  /** False after a corrupt scheduler.json could not be moved aside: run in memory, never write over it. */
+  private persist = true;
 
   constructor(home: string, opts: { onPauseNotice?: (task: ScheduledTaskRecord) => void; random?: () => number } = {}) {
     this.file = join(home, "state", "scheduler.json");
@@ -55,29 +59,30 @@ export class GatewayScheduler {
 
   private load() {
     this.tasks.clear();
-    if (!existsSync(this.file)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.file, "utf8"));
-      if (raw?.version !== 1 || !raw.tasks || typeof raw.tasks !== "object") return;
-      for (const [id, t] of Object.entries<any>(raw.tasks)) {
-        if (!t || typeof t !== "object" || typeof t.taskId !== "string") continue;
-        this.tasks.set(id, {
-          taskId: t.taskId,
-          kind: t.kind === "checkin" || t.kind === "warmup" ? t.kind : "quota",
-          targetId: String(t.targetId ?? ""),
-          intervalMs: Math.max(5_000, Number(t.intervalMs) || 300_000),
-          ...(typeof t.lastRunAt === "number" ? { lastRunAt: t.lastRunAt } : {}),
-          nextRunAt: typeof t.nextRunAt === "number" ? t.nextRunAt : Date.now() + 60_000,
-          consecutiveFailures: Number.isInteger(t.consecutiveFailures) ? t.consecutiveFailures : 0,
-          paused: t.paused === true,
-          ...(typeof t.lastError === "string" ? { lastError: t.lastError } : {}),
-          ...(typeof t.lastResult === "string" ? { lastResult: t.lastResult } : {}),
-        });
-      }
-    } catch {}
+    // Truncated / hand-broken / unknown version: kept as scheduler.json.corrupt-<time>, then rebuilt from the registrations.
+    const loaded = loadStateFile(this.file, (v) => isPlainObject(v) && v.version === 1 && isPlainObject(v.tasks));
+    this.persist = loaded.persist;
+    const raw = loaded.value as { tasks: Record<string, unknown> } | undefined;
+    if (!raw) return;
+    for (const [id, t] of Object.entries<any>(raw.tasks)) {
+      if (!t || typeof t !== "object" || typeof t.taskId !== "string") continue;
+      this.tasks.set(id, {
+        taskId: t.taskId,
+        kind: t.kind === "checkin" || t.kind === "warmup" ? t.kind : "quota",
+        targetId: String(t.targetId ?? ""),
+        intervalMs: Math.max(5_000, Number(t.intervalMs) || 300_000),
+        ...(typeof t.lastRunAt === "number" ? { lastRunAt: t.lastRunAt } : {}),
+        nextRunAt: typeof t.nextRunAt === "number" ? t.nextRunAt : Date.now() + 60_000,
+        consecutiveFailures: Number.isInteger(t.consecutiveFailures) ? t.consecutiveFailures : 0,
+        paused: t.paused === true,
+        ...(typeof t.lastError === "string" ? { lastError: t.lastError } : {}),
+        ...(typeof t.lastResult === "string" ? { lastResult: t.lastResult } : {}),
+      });
+    }
   }
 
   private save() {
+    if (!this.persist) return;
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     const payload: SchedulerStateFile = {
       version: 1,
