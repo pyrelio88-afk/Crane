@@ -18,12 +18,12 @@ public enum TimelineSyncError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Reads a session's logged events page by page (150 per page), the same contract as `syncSessionTimeline`:
+/// Reads a session's logged events page by page (200 per page, Core's max), the same contract as `syncSessionTimeline`:
 /// a 409 `cursor_reset` (Core restarted, log replaced) restarts from 0 once and tells the caller to replace what it has.
 public struct TimelineSync {
     public typealias Fetch = (_ path: String) async throws -> SessionEventPage
 
-    public static let pageSize = 150
+    public static let pageSize = 200
 
     public static func pagePath(sessionPath: String, cursor: SessionCursor) -> String {
         var q = "stream=0&since=\(cursor.id)&limit=\(pageSize)"

@@ -63,11 +63,18 @@ final class PoolViewController: NSViewController, NSTableViewDataSource, NSTable
         status.lineBreakMode = .byWordWrapping
         status.maximumNumberOfLines = 3
 
-        let form = NSStackView(views: [purpose, hint, nameField, urlField, modelField, keyField, addButton, status])
+        // Add sits beside the purpose picker (above the key field). macOS password AutoFill pops up next to
+        // NSSecureTextField and was covering 「添加渠道」 in XCUITest — the click never reached the button.
+        let purposeRow = NSStackView(views: [purpose, addButton])
+        purposeRow.orientation = .horizontal
+        purposeRow.alignment = .centerY
+        purposeRow.spacing = 12
+        let form = NSStackView(views: [purposeRow, hint, nameField, urlField, modelField, keyField, status])
         form.orientation = .vertical
         form.alignment = .leading
         form.spacing = 8
         for f in [nameField, urlField, modelField, keyField] { f.widthAnchor.constraint(equalToConstant: 360).isActive = true }
+        addButton.keyEquivalent = "\r"
         for v in [scroll, form] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
@@ -105,9 +112,11 @@ final class PoolViewController: NSViewController, NSTableViewDataSource, NSTable
 
     @objc private func addClicked() {
         guard let p = chosenPurpose else { status.stringValue = "先选这个渠道给谁用"; return }
+        view.window?.makeFirstResponder(nil)   // dismiss password AutoFill before the request
         let c = NewChannel(purpose: p, name: nameField.stringValue, key: keyField.stringValue, baseUrl: urlField.stringValue,
                            defaultModel: modelField.stringValue)
         addButton.isEnabled = false
+        status.stringValue = "正在添加…"
         Task {
             do {
                 _ = try await model.client.addChannel(c)

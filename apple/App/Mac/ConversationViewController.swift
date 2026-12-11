@@ -194,6 +194,7 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         openToken += 1
         let token = openToken
         titleLabel.stringValue = title
+        titleLabel.setAccessibilityValue(title)
         statusLabel.stringValue = state?.path == path ? "" : "正在载入…"
         let s = try await model.open(path: path)
         guard token == openToken else { return }

@@ -10,7 +10,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let c = UISceneConfiguration(name: "Default", sessionRole: connectingSceneSession.role)
+        let c = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
         c.delegateClass = SceneDelegate.self
         return c
     }
@@ -51,7 +51,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     endpoint = saved
                 } else {
                     let p = PairingViewController()
-                    p.onPaired = { [weak self] ep in Task { @MainActor in try? await self?.start(endpoint: ep, perf: nil) } }
+                    p.onPaired = { [weak self] ep in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            // Swap to the status screen first so PairingViewController is gone before we build the split
+                            // (UISearchController on a sidebar that is not yet in a nav stack was crashing the XCUITest run).
+                            self.status.message = "正在连接 Crane Core…"
+                            self.window?.rootViewController = self.status
+                            do { try await self.start(endpoint: ep, perf: nil) }
+                            catch {
+                                self.window?.rootViewController = self.status
+                                self.status.message = "无法连接 Crane Core：\(error.localizedDescription)"
+                            }
+                        }
+                    }
                     window?.rootViewController = p
                     return
                 }
@@ -112,14 +125,20 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
         conversation = ConversationViewController(model: model)
         super.init()
         split.preferredDisplayMode = .oneBesideSecondary
-        split.setViewController(sidebar, for: .primary)
-        split.setViewController(conversation, for: .secondary)
+        // Nav stacks are required: the sidebar's search / 新会话 / Bot buttons live on navigationItem, and
+        // UISearchController without a UINavigationController was terminating the app under XCUITest.
+        split.setViewController(UINavigationController(rootViewController: sidebar), for: .primary)
+        split.setViewController(UINavigationController(rootViewController: conversation), for: .secondary)
         split.delegate = self
         model.onThreadsChanged = { [weak self] in self?.sidebar.reload() }
         model.onTimelineChanged = { [weak self] s, c in self?.conversation.timelineChanged(s, c) }
         model.onApprovalsChanged = { [weak self] in self?.conversation.approvalsChanged() }
         sidebar.onSelect = { [weak self] t in self?.open(t) }
         sidebar.onNewSession = { [weak self] in self?.newSession() }
+        sidebar.onDeleted = { [weak self] t in
+            guard let self, let path = t.sessionPath, self.conversation.state?.path == path else { return }
+            self.split.show(.primary)
+        }
     }
 
     /// On iPhone start on the list, not on an empty conversation.
@@ -135,10 +154,22 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
 
     func newSession() {
         Task {
-            let role = model.roles.first?.id ?? "coder"
-            guard let path = try? await model.newSession(role: role) else { return }
-            sidebar.reload()
-            if let t = sidebar.select(path: path) { open(t) }
+            do {
+                if model.roles.isEmpty { try await model.loadRoles() }
+                guard let role = model.roles.first?.id else {
+                    let a = UIAlertController(title: "还没有角色", message: "连上 Core 之后才能新建会话。", preferredStyle: .alert)
+                    a.addAction(UIAlertAction(title: "好", style: .default))
+                    sidebar.present(a, animated: true)
+                    return
+                }
+                let path = try await model.newSession(role: role)
+                sidebar.reload()
+                if let t = sidebar.select(path: path) { open(t) }
+            } catch {
+                let a = UIAlertController(title: "新建会话失败", message: error.localizedDescription, preferredStyle: .alert)
+                a.addAction(UIAlertAction(title: "好", style: .default))
+                sidebar.present(a, animated: true)
+            }
         }
     }
 

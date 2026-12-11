@@ -129,8 +129,13 @@ final class FirstRunAndPoolTests: XCTestCase {
          {"kind":"room","key":"room/r1","id":"r1","title":"","members":["a","b"],"updated":4,"running":false,"pendingApprovals":0,"last":{"from":"a","text":"hi"}}]
         """#.utf8))
         XCTAssertEqual(threads[0].sessionPath, "/api/roles/coder/sessions/s1")
+        XCTAssertEqual(threads[0].displayTitle, "修 bug")
         XCTAssertEqual(threads[1].displayTitle, "未命名群聊")
         XCTAssertNil(threads[1].sessionPath)
+        let untitled = try JSONDecoder().decode(ThreadRow.self, from: Data(#"""
+        {"kind":"dm","key":"coder/1796961126177-d662a8ee","role":"coder","id":"1796961126177-d662a8ee","title":"1796961126177-d662a8ee","updated":1}
+        """#.utf8))
+        XCTAssertEqual(untitled.displayTitle, "新会话")
         let pool = try JSONDecoder().decode(PoolSnapshot.self, from: Data(#"""
         {"providers":[{"id":"p1","name":"假模型","protocol":"openai","baseUrl":"http://m/v1","enabled":true,"mode":"rotate","models":["m"],"added":1,"purpose":"code",
           "keys":[{"id":"k1","name":"默认","fp":"ab","hint":"0000","enabled":true,"added":1,"credential":"present","live":{"state":"rest","reason":"quota","cooldownMs":1000},"usage":null}]}],

@@ -203,9 +203,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w = NSWindow(contentViewController: BotsViewController(model: model))
             w.title = "Bot"
             w.identifier = .init("bots-window")
+            w.setContentSize(NSSize(width: 520, height: 420))
             botsWindow = NSWindowController(window: w)
         }
+        // Bring the list above any Bot page windows so Cmd+Shift+B (and the UI test) can click it again.
         botsWindow?.showWindow(nil)
+        botsWindow?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -257,11 +261,26 @@ final class MainCoordinator: PerfDriver {
 
     func newSession() {
         Task {
-            let role = model.roles.first?.id ?? "coder"
-            guard let path = try? await model.newSession(role: role) else { return }
-            sidebar.reload()
-            if let t = sidebar.select(path: path) { open(t) }
+            do {
+                if model.roles.isEmpty { try await model.loadRoles() }
+                guard let role = model.roles.first?.id else {
+                    Self.alert("还没有角色", "连上 Core 之后才能新建会话。")
+                    return
+                }
+                let path = try await model.newSession(role: role)
+                sidebar.reload()
+                if let t = sidebar.select(path: path) { open(t) }
+            } catch {
+                Self.alert("新建会话失败", error.localizedDescription)
+            }
         }
+    }
+
+    private static func alert(_ title: String, _ info: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = info
+        a.runModal()
     }
 
     // MARK: PerfDriver

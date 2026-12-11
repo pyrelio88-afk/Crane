@@ -47,6 +47,7 @@ final class BotsViewController: NSViewController, NSTableViewDataSource, NSTable
         status.lineBreakMode = .byWordWrapping
         status.maximumNumberOfLines = 3
         status.setAccessibilityIdentifier("bot-status")
+        status.setAccessibilityElement(true)
         for v in [scroll, open, reload, status] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
@@ -130,6 +131,13 @@ enum BotPage {
         window.title = bot.displayName
         window.setContentSize(NSSize(width: 1100, height: 760))
         window.identifier = .init("bot-window-\(bot.id)")
+        // Keep the Bot list hittable: park the page to the right of the list window instead of on top of it.
+        if let list = NSApp.windows.first(where: { $0.identifier?.rawValue == "bots-window" }) {
+            var origin = list.frame.origin
+            origin.x += list.frame.width + 24
+            origin.y = max(40, origin.y - 24)
+            window.setFrameOrigin(origin)
+        }
         web.load(URLRequest(url: url))
         return NSWindowController(window: window)
     }

@@ -111,8 +111,8 @@ final class TimelineSyncTests: XCTestCase {
         let r = try await TimelineSync.run(sessionPath: "/api/roles/coder/sessions/s1", from: SessionCursor(), fetch: { path in
             asked.append(path); return pages.removeFirst()
         }, apply: { evs, _, replace in applied.append(evs.compactMap(\.id)); XCTAssertFalse(replace) })
-        XCTAssertEqual(asked, ["/api/roles/coder/sessions/s1/events?stream=0&since=0&limit=150",
-                               "/api/roles/coder/sessions/s1/events?stream=0&since=2&limit=150&epoch=E1"])
+        XCTAssertEqual(asked, ["/api/roles/coder/sessions/s1/events?stream=0&since=0&limit=200",
+                               "/api/roles/coder/sessions/s1/events?stream=0&since=2&limit=200&epoch=E1"])
         XCTAssertEqual(applied, [[1, 2], [3]])
         XCTAssertEqual(r.cursor, SessionCursor(id: 3, epoch: "E1"))
         XCTAssertTrue(r.running)

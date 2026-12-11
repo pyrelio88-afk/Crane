@@ -33,9 +33,12 @@ public struct ThreadRow: Decodable, Hashable, Sendable {
 
     public var isRoom: Bool { kind == "room" }
     public var isRunning: Bool { running == true }
-    /// What the list shows: the title, else a placeholder by kind.
+    /// What the list shows: a real title, else a placeholder by kind.
+    /// Core's thread list uses `log.title() || id`, so a brand-new session's title is its id until the user
+    /// names it or sends a message — treat that the same as empty so the sidebar and conversation header say
+    /// 「新会话」 instead of a raw id.
     public var displayTitle: String {
-        if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+        if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t != id { return t }
         return isRoom ? "未命名群聊" : "新会话"
     }
     /// `roles/:rid/sessions/:sid` for a dm; nil for a room.
