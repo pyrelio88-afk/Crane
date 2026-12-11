@@ -84,6 +84,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             let c = MobileCoordinator(model: model)
             coordinator = c
             window?.rootViewController = c.split
+            // iPhone starts collapsed; without an explicit show(.primary) XCUITest sometimes lands on the
+            // empty conversation column and never sees sidebar cells (dump only shows the application).
+            c.split.show(.primary)
             c.sidebar.reload()
             window?.layoutIfNeeded()
             c.sidebar.tableView.layoutIfNeeded()
@@ -125,11 +128,14 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
         conversation = ConversationViewController(model: model)
         super.init()
         split.preferredDisplayMode = .oneBesideSecondary
+        split.preferredSplitBehavior = .tile
         // Nav stacks are required: the sidebar's search / 新会话 / Bot buttons live on navigationItem, and
         // UISearchController without a UINavigationController was terminating the app under XCUITest.
         split.setViewController(UINavigationController(rootViewController: sidebar), for: .primary)
         split.setViewController(UINavigationController(rootViewController: conversation), for: .secondary)
         split.delegate = self
+        // Prefer the list when the columns first appear (iPhone compact width).
+        split.preferredPrimaryColumnWidthFraction = 0.35
         model.onThreadsChanged = { [weak self] in self?.sidebar.reload() }
         model.onTimelineChanged = { [weak self] s, c in self?.conversation.timelineChanged(s, c) }
         model.onApprovalsChanged = { [weak self] in self?.conversation.approvalsChanged() }
