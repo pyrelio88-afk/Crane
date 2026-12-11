@@ -5,18 +5,17 @@ import {
   Download,
   KeyRound,
   Keyboard,
-  Play,
   Plus,
   LockKeyhole,
   Trash2,
   Upload,
 } from "./Icons.tsx";
-import { ApiError, apiFetch, streamPostSSE } from "../lib/api.ts";
+import { ApiError, apiFetch } from "../lib/api.ts";
 import { tactileAudio } from "../lib/audio.ts";
 import { applySavedLanguage, applyTypographyToDocument, applyVsCodeThemeJson, clearVsCodeThemeVars, getExplicitSavedTheme, normalizeFontPreference, normalizeFontSize, resolveFontWithOverride, toCoreFontPreference, VSCODE_THEME_STORAGE_KEY, type FontPreference } from "../lib/appearance.ts";
 import { useAppStore, type ThemePreference } from "../store/app-store.ts";
 import { Dialog } from "./ui/Dialog.tsx";
-import { PersonaAvatar, VendorBrandIcon } from "./BrandIcons.tsx";
+import { VendorBrandIcon } from "./BrandIcons.tsx";
 import { ConfirmActionButton, FieldError, InlineBanner } from "./InlineFeedback.tsx";
 import { Button } from "./ui/Button.tsx";
 import { SHORTCUTS } from "../lib/shortcut-catalog.ts";
@@ -126,216 +125,7 @@ export function ModelExchangeModal({
 // 3. Parallel Multi-Model Evaluation Runner
 // ---------------------------------------------------------------------------
 
-interface EvalResult {
-  roleId: string;
-  roleName: string;
-  status: "idle" | "running" | "done" | "error";
-  ttftMs: number | null;
-  totalMs: number | null;
-  charsPerSec: number | null;
-  output: string;
-  error?: string;
-}
-
-export function EvaluationRunnerModal() {
-  const open = useAppStore((s) => s.evalOpen);
-  const setModal = useAppStore((s) => s.setModal);
-
-  const evalPromptErrId = useId();
-  const evalPromptRef = useRef<HTMLInputElement>(null);
-  const [roles, setRoles] = useState<Array<{ id: string; name: string; model?: string }>>([]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [prompt, setPrompt] = useState("用 3 句话对比 Rust 所有权与 TypeScript 类型系统的核心取舍。");
-  const [promptError, setPromptError] = useState("");
-  const [results, setResults] = useState<EvalResult[]>([]);
-  const [running, setRunning] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    apiFetch<any[]>("/api/roles")
-      .then((list) => {
-        const clean = (list ?? []).map((r) => ({ id: r.id, name: r.name || r.id, model: r.model }));
-        setRoles(clean);
-        setSelected((prev) => (prev.length ? prev : clean.slice(0, 2).map((r) => r.id)));
-      })
-      .catch(() => {});
-  }, [open]);
-
-  const runEval = async () => {
-    if (running) return;
-    if (!prompt.trim()) {
-      setPromptError("请输入用于对比评测的提示词");
-      evalPromptRef.current?.focus();
-      return;
-    }
-    if (!selected.length) return;
-    setPromptError("");
-    setRunning(true);
-    const targets = roles.filter((r) => selected.includes(r.id));
-    setResults(
-      targets.map((r) => ({
-        roleId: r.id,
-        roleName: r.name,
-        status: "running",
-        ttftMs: null,
-        totalMs: null,
-        charsPerSec: null,
-        output: "",
-      })),
-    );
-
-    await Promise.all(
-      targets.map(async (role) => {
-        const started = performance.now();
-        let ttft: number | null = null;
-        let text = "";
-        try {
-          const sess = await apiFetch<{ id: string }>(`/api/roles/${encodeURIComponent(role.id)}/sessions`, {
-            method: "POST",
-            body: JSON.stringify({ title: `[Eval] ${prompt.slice(0, 28)}` }),
-          });
-          await streamPostSSE(
-            `/api/roles/${encodeURIComponent(role.id)}/sessions/${encodeURIComponent(sess.id)}/messages`,
-            { text: prompt },
-            (frame) => {
-              const ev = frame.data;
-              const delta = ev?.delta ?? ev?.text ?? ev?.content ?? "";
-              if ((frame.event === "delta" || ev?.type === "delta" || ev?.type === "thought" || ev?.type === "reasoning") && typeof delta === "string" && delta) {
-                if (ttft === null) ttft = Math.round(performance.now() - started);
-                if (ev?.type !== "reasoning" && ev?.type !== "thought") text += delta;
-                setResults((prev) =>
-                  prev.map((item) =>
-                    item.roleId === role.id ? { ...item, ttftMs: ttft, output: text } : item,
-                  ),
-                );
-              }
-            },
-          );
-          const totalMs = Math.max(1, Math.round(performance.now() - started));
-          setResults((prev) =>
-            prev.map((item) =>
-              item.roleId === role.id
-                ? {
-                    ...item,
-                    status: "done",
-                    ttftMs: ttft ?? totalMs,
-                    totalMs,
-                    charsPerSec: Number(((text.length / totalMs) * 1000).toFixed(1)),
-                    output: text || "(无文本输出)",
-                  }
-                : item,
-            ),
-          );
-        } catch (err: any) {
-          setResults((prev) =>
-            prev.map((item) =>
-              item.roleId === role.id
-                ? { ...item, status: "error", totalMs: Math.round(performance.now() - started), error: err?.message || "执行失败" }
-                : item,
-            ),
-          );
-        }
-      }),
-    );
-    setRunning(false);
-  };
-
-  return (
-    <Dialog
-      open={open}
-      onClose={() => setModal("evalOpen", false)}
-      title="多模型并行对比评测器"
-      maxWidth="max-w-5xl"
-    >
-      <div className="crane-eval">
-        <div className="crane-form-field">
-          <span className="crane-form-field-label crane-form-field-label-row">
-            <span>参与对比</span>
-            <span className={`crane-form-count ${selected.length >= 2 ? "is-ok" : ""}`}>已选 {selected.length} 个 · 建议 2–4 个</span>
-          </span>
-          <div className="crane-eval-roles" role="group" aria-label="参与对比的角色">
-            {roles.map((r) => {
-              const on = selected.includes(r.id);
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setSelected((prev) => (on ? prev.filter((x) => x !== r.id) : [...prev, r.id]))
-                  }
-                  className="crane-eval-role"
-                >
-                  <PersonaAvatar id={r.id} name={r.name} size={20} />
-                  <span className="truncate">{r.name}</span>
-                  <span className="crane-member-pick-check" aria-hidden><Check /></span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="crane-form-field">
-          <span className="crane-form-field-label">同一道题</span>
-          <div className="crane-eval-prompt">
-            <input
-              ref={evalPromptRef}
-              type="text"
-              aria-label="并行评测提示词"
-              aria-invalid={promptError ? "true" : "false"}
-              aria-describedby={promptError ? evalPromptErrId : undefined}
-              value={prompt}
-              onChange={(e) => {
-                setPrompt(e.target.value);
-                if (promptError) setPromptError("");
-              }}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void runEval(); } }}
-              className="crane-field flex-1"
-            />
-            <Button
-              disabled={running || !selected.length}
-              loading={running}
-              onClick={runEval}
-              variant="primary" size="lg"
-            >
-              <Play aria-hidden />
-              <span>{running ? "并行评测中…" : "开始并行对比"}</span>
-            </Button>
-          </div>
-          <FieldError id={evalPromptErrId} message={promptError} />
-        </div>
-
-        {results.length > 0 && (
-          <div className="crane-eval-results">
-            {results.map((r) => (
-              <article key={r.roleId} className="crane-eval-card" data-status={r.status}>
-                <header className="crane-eval-card-head">
-                  <span className="crane-eval-card-name">
-                    <PersonaAvatar id={r.roleId} name={r.roleName} size={20} />
-                    <span className="truncate">{r.roleName}</span>
-                  </span>
-                  <span className="crane-eval-status">{r.status === "running" ? "生成中" : r.status === "done" ? "完成" : "失败"}</span>
-                </header>
-                <dl className="crane-eval-metrics">
-                  <div><dt>TTFT</dt><dd>{r.ttftMs ?? "—"}<small>ms</small></dd></div>
-                  <div><dt>总耗时</dt><dd>{r.totalMs ?? "—"}<small>ms</small></dd></div>
-                  <div><dt>速率</dt><dd>{r.charsPerSec ?? "—"}<small>ch/s</small></dd></div>
-                </dl>
-                {r.error ? (
-                  <InlineBanner tone="error" message={r.error} dense />
-                ) : (
-                  <div className="crane-eval-output">
-                    {r.output || (r.status === "running" ? "正在流式输出…" : "")}
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
-      </div>
-    </Dialog>
-  );
-}
+export { EvaluationRunnerModal } from "./parallel/ParallelWorkspace.tsx";
 
 // ---------------------------------------------------------------------------
 // 4. Global Command Palette & Search (Ctrl+K)

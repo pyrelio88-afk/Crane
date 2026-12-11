@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search } from "./Icons.tsx";
+import { Columns3, ArrowLeft, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Search } from "./Icons.tsx";
 import { useAppStore } from "../store/app-store.ts";
 import { apiFetch } from "../lib/api.ts";
 import { DRAWER_QUERY, paneIds } from "../lib/layout.ts";
@@ -88,6 +88,8 @@ export function TopBar({ sseStatus }: { sseStatus?: "connecting" | "open" | "clo
       </IconButton>
       <div className="crane-no-drag flex shrink-0 items-center gap-1">
         {sseStatus === "closed" && <span className="hidden text-xs text-[var(--fg-3)] md:inline">正在重连</span>}
+        <IconButton tooltip="并行工作台" aria-label="并行工作台"
+          onClick={() => useAppStore.getState().setModal("evalOpen", true)}><Columns3 /></IconButton>
         <IconButton tooltip="搜索与命令 (Ctrl+K / Ctrl+Shift+P)" aria-label="搜索与命令"
           onClick={() => useAppStore.getState().setModal("paletteOpen", true)}><Search /></IconButton>
         <IconButton id="crane-workbench-trigger" className="crane-sidebar-toggle" data-side="right"
