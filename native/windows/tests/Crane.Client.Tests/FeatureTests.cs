@@ -106,3 +106,45 @@ public class RoomFeedTests
         Assert.False(feed.Apply(JsonDocument.Parse("""{"type":"member","role":"coder","event":{}}""").RootElement));
     }
 }
+
+public class StreamingSplitTests
+{
+    /// <summary>与 bench/fake-model.mjs 的 piece(k) 同一形状：短句、每 10 段一个段落结束、每 25 段一个代码块。</summary>
+    private static string Piece(int k) =>
+        k % 25 == 24 ? "\n\n```ts\nconst seg" + k + " = await core.request(\"GET\", \"/api/threads\");\nconsole.log(seg" + k + ".length);\n```\n\n"
+        : k % 10 == 9 ? $"第 {k + 1} 段：流式输出，段落结束。\n\n"
+        : $"第 {k + 1} 段，这是流式增量（streaming delta {k + 1}）。";
+
+    private static void AssertSame(List<Crane.Client.Timeline.Block> a, List<Crane.Client.Timeline.Block> b, string at)
+    {
+        Assert.True(a.Count == b.Count, $"块数不同 @ {at}: {a.Count} vs {b.Count}");
+        for (var i = 0; i < a.Count; i++) Assert.True(a[i] == b[i], $"第 {i} 块不同 @ {at}");
+    }
+
+    [Fact]
+    public void IncrementalSplitEqualsFullSplitAtEveryDelta()
+    {
+        Crane.Client.Timeline.Markdown.StreamState? state = null;
+        var text = "";
+        for (var k = 0; k < 600; k++)
+        {
+            text += Piece(k);
+            AssertSame(Crane.Client.Timeline.Markdown.SplitStreaming(text, ref state), Crane.Client.Timeline.Markdown.Split(text), $"piece {k}");
+        }
+        Assert.True(state!.Prefix.Length > text.Length / 2, "前半段应当定型复用");
+    }
+
+    [Fact]
+    public void IncrementalSplitHandlesFencesListsHeadingsAndCharByCharGrowth()
+    {
+        const string doc = "## 标题\n\n第一段，\n接着写。\n\n- 一\n- 二\n\n```py\nprint(1)\n\n\nprint(2)\n```\n\n> 引用\n\n1. 编号\n\n   \n最后一段" + "\r\n\r\n结尾";
+        Crane.Client.Timeline.Markdown.StreamState? state = null;
+        for (var n = 1; n <= doc.Length; n++)
+        {
+            var t = doc[..n];
+            AssertSame(Crane.Client.Timeline.Markdown.SplitStreaming(t, ref state), Crane.Client.Timeline.Markdown.Split(t), $"len {n}");
+        }
+        // 整段被替换（snapshot）：不是前缀就从头切
+        AssertSame(Crane.Client.Timeline.Markdown.SplitStreaming("全新内容\n\n第二段", ref state), Crane.Client.Timeline.Markdown.Split("全新内容\n\n第二段"), "snapshot");
+    }
+}

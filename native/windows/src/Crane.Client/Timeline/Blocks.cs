@@ -71,6 +71,56 @@ public static class Markdown
         return blocks;
     }
 
+    /// <summary>流式输出的分块缓存：Prefix 是已经定型的前半段（以空行结束、代码围栏成对），Blocks 是它的块。</summary>
+    public sealed class StreamState
+    {
+        public string Prefix = "";
+        public readonly List<Block> Blocks = [];
+    }
+
+    /// <summary>
+    /// 流式输出时的分块：文本只会在末尾追加，所以只重新切「最后一个空行之后」那一段，前面定型的块原样复用（同一批对象）。
+    /// 结果与 <see cref="Split"/> 整段切完全一致（单测逐字节核对）：在代码围栏外的空行处，段落已经结束、状态是干净的。
+    /// 之前每个增量都把整段回复（流到后面有两万字）重新切一遍，界面线程上的分配随长度线性增长。
+    /// </summary>
+    public static List<Block> SplitStreaming(string text, ref StreamState? state)
+    {
+        if (state == null || text.Length < state.Prefix.Length || !text.AsSpan().StartsWith(state.Prefix.AsSpan(), StringComparison.Ordinal))
+            state = new StreamState();
+        var from = state.Prefix.Length;
+        var boundary = LastCleanBoundary(text, from);
+        if (boundary > from)
+        {
+            state.Blocks.AddRange(Split(text[from..boundary]));
+            state.Prefix = text[..boundary];
+            from = boundary;
+        }
+        var result = new List<Block>(state.Blocks.Count + 8);
+        result.AddRange(state.Blocks);
+        if (from < text.Length) result.AddRange(Split(text[from..]));
+        return result;
+    }
+
+    /// <summary>从 from（一定是干净的位置）往后，最后一个「代码围栏外的空行」之后的位置；没有返回 from。</summary>
+    private static int LastCleanBoundary(string text, int from)
+    {
+        var best = from;
+        var inFence = false;
+        var lineStart = from;
+        while (lineStart < text.Length)
+        {
+            var nl = text.IndexOf('\n', lineStart);
+            if (nl < 0) break; // 最后一行还没写完
+            var line = text.AsSpan(lineStart, nl - lineStart);
+            if (line.Length > 0 && line[^1] == '\r') line = line[..^1];
+            var trimmed = line.TrimStart();
+            if (trimmed.StartsWith("```", StringComparison.Ordinal)) inFence = !inFence;
+            else if (!inFence && trimmed.IsWhiteSpace() && lineStart > from) best = nl + 1;
+            lineStart = nl + 1;
+        }
+        return best;
+    }
+
     private static int HeadingLevel(string s)
     {
         var n = 0;
@@ -154,7 +204,17 @@ public static class ItemBlocks
                 var list = new List<Block>();
                 if (item.Meta != null) list.Add(new Block(BlockKind.AssistantMeta, item.Meta));
                 if (!string.IsNullOrEmpty(item.Detail)) list.Add(new Block(BlockKind.Reasoning, TimelineModel.Preview(item.Detail!, 300)));
-                list.AddRange(Markdown.Split(item.Text));
+                if (item.IsStreaming)
+                {
+                    var state = item.StreamParse;
+                    list.AddRange(Markdown.SplitStreaming(item.Text, ref state));
+                    item.StreamParse = state;
+                }
+                else
+                {
+                    item.StreamParse = null;
+                    list.AddRange(Markdown.Split(item.Text));
+                }
                 if (list.Count == 0) list.Add(new Block(BlockKind.Paragraph, item.IsStreaming ? "…" : ""));
                 return list.ToArray();
             }

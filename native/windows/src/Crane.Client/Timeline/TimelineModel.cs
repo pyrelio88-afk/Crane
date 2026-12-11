@@ -16,6 +16,8 @@ public sealed class TimelineItem
     public string? Meta { get; init; }
     /// <summary>内容每改一次加一（界面据此判断要不要重新分块、重新量高度）。</summary>
     public int Version { get; set; }
+    /// <summary>流式输出时已经分好块、不会再变的前半段（见 <see cref="Markdown.SplitStreaming"/>）。</summary>
+    internal Markdown.StreamState? StreamParse { get; set; }
 }
 
 /// <summary>一批事件改动了哪些项。流式输出只改最后一项。</summary>
