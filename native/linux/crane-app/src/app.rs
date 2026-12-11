@@ -31,7 +31,7 @@ pub enum Msg {
 
 pub struct SessionView {
     pub row: ThreadRow,
-    pub store: gio::ListStore,
+    pub rows: conversation::Rows,
     pub timeline: Timeline,
     pub cursor: Cursor,
     pub loaded: bool,
@@ -298,7 +298,7 @@ impl App {
                 v.timeline = timeline;
                 v.cursor = cursor;
                 v.loaded = true;
-                conversation::sync_from(&v.store, &v.timeline.items, 0);
+                v.rows.sync(&v.timeline.items, 0);
                 drop(sessions);
                 if self.current.borrow().as_deref() == Some(&key) {
                     self.scroll_to_bottom();
@@ -311,7 +311,7 @@ impl App {
                     let c = v.timeline.apply_all(&events);
                     v.cursor = cursor;
                     if let Some(first) = c.first() {
-                        conversation::sync_from(&v.store, &v.timeline.items, first);
+                        v.rows.sync(&v.timeline.items, first);
                     }
                 }
             }
@@ -342,7 +342,7 @@ impl App {
                 if let Some(v) = self.sessions.borrow_mut().get_mut(&key) {
                     let c = v.timeline.mark_stopped();
                     if let Some(first) = c.first() {
-                        conversation::sync_from(&v.store, &v.timeline.items, first);
+                        v.rows.sync(&v.timeline.items, first);
                     }
                 }
                 self.flush_store_sync(self.at_bottom());
@@ -380,10 +380,10 @@ impl App {
     fn flush_store_sync(&self, follow: bool) {
         self.sync_scheduled.set(false);
         let dirty: Vec<(String, usize)> = self.dirty_from.borrow_mut().drain().collect();
-        let sessions = self.sessions.borrow();
+        let mut sessions = self.sessions.borrow_mut();
         for (key, from) in dirty {
-            if let Some(v) = sessions.get(&key) {
-                conversation::sync_from(&v.store, &v.timeline.items, from);
+            if let Some(v) = sessions.get_mut(&key) {
+                v.rows.sync(&v.timeline.items, from);
                 self.store_syncs.set(self.store_syncs.get() + 1);
             }
         }
@@ -413,7 +413,7 @@ impl App {
 
     pub fn current_store(&self) -> Option<gio::ListStore> {
         let key = self.current.borrow().clone()?;
-        self.sessions.borrow().get(&key).map(|v| v.store.clone())
+        self.sessions.borrow().get(&key).map(|v| v.rows.store())
     }
 
     pub fn refresh_threads(&self) {
@@ -483,13 +483,13 @@ impl App {
         let mut sessions = self.sessions.borrow_mut();
         let view = sessions.entry(key.clone()).or_insert_with(|| SessionView {
             row: row.clone(),
-            store: gio::ListStore::new::<glib::BoxedAnyObject>(),
+            rows: conversation::Rows::new(),
             timeline: Timeline::new(),
             cursor: Cursor::default(),
             loaded: false,
         });
         view.row = row.clone();
-        self.conv_list.set_model(Some(&gtk::NoSelection::new(Some(view.store.clone()))));
+        self.conv_list.set_model(Some(&gtk::NoSelection::new(Some(view.rows.store()))));
         let loaded = view.loaded;
         drop(sessions);
         self.update_composer();
