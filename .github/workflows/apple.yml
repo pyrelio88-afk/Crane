@@ -24,8 +24,9 @@ on:
 permissions:
   contents: read
 
+# One group per commit: a newer push must not cancel a perf-gate run (or its rerun) of an earlier commit.
 concurrency:
-  group: apple-${{ github.ref }}
+  group: apple-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
