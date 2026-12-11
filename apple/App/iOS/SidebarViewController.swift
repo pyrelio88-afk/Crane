@@ -67,8 +67,8 @@ final class SidebarViewController: UITableViewController, UISearchResultsUpdatin
         c.textProperties.color = t.settled == true ? .secondaryLabel : .label
         cell.contentConfiguration = c
         // contentConfiguration can clear the cell's AX identity; re-assert so XCUITest `app.cells["thread-…"]` finds it.
+        // Keep default cell traits (do not set .button — that moves the element out of `app.cells`).
         cell.isAccessibilityElement = true
-        cell.accessibilityTraits = .button
         cell.accessibilityLabel = c.text
         cell.accessibilityIdentifier = "thread-\(t.displayTitle)"
         return cell
