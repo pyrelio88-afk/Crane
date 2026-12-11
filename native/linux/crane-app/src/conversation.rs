@@ -137,6 +137,7 @@ pub fn factory() -> gtk::SignalListItemFactory {
         body.add_css_class("crane-body");
         root.append(&head);
         root.append(&body);
+        root.set_layout_manager(Some(glib::Object::new::<crate::rowwrap::RowLayout>()));
         item.set_child(Some(&root));
     });
     f.connect_bind(|_, obj| {

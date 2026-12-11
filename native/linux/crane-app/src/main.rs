@@ -13,6 +13,7 @@ mod chunk;
 mod conversation;
 mod markup;
 mod procstat;
+mod rowwrap;
 mod sidebar;
 #[cfg(feature = "webkit")]
 mod webbot;

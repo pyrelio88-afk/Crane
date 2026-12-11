@@ -35,6 +35,10 @@ pub struct SessionView {
     pub timeline: Timeline,
     pub cursor: Cursor,
     pub loaded: bool,
+    /// This session's own list, kept realized while another session is on screen, so switching back does not
+    /// rebuild and re-measure its rows.
+    pub list: gtk::ListView,
+    pub scroll: gtk::ScrolledWindow,
 }
 
 /// Things the bench script waits for.
@@ -58,8 +62,10 @@ pub struct App {
     pub threads: gio::ListStore,
     pub thread_sel: gtk::SingleSelection,
     pub sidebar_list: gtk::ListView,
-    pub conv_list: gtk::ListView,
-    pub conv_scroll: gtk::ScrolledWindow,
+    /// The conversation list and scrolled window of the session on screen (each session keeps its own, see `SessionView`).
+    pub conv_list: RefCell<gtk::ListView>,
+    pub conv_scroll: RefCell<gtk::ScrolledWindow>,
+    pub conv_pages: gtk::Stack,
     pub title: adw::WindowTitle,
     pub entry: gtk::Entry,
     pub send_btn: gtk::Button,
@@ -112,6 +118,10 @@ impl App {
         let conv_list = gtk::ListView::new(Some(gtk::NoSelection::new(Some(conv_store))), Some(conversation::factory()));
         conv_list.update_property(&[gtk::accessible::Property::Label("对话")]);
         let conv_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&conv_list).build();
+        let conv_pages = gtk::Stack::new();
+        conv_pages.set_transition_type(gtk::StackTransitionType::None);
+        conv_pages.set_vexpand(true);
+        conv_pages.add_child(&conv_scroll);
         let title = adw::WindowTitle::new("Crane", "");
         let top_btn = gtk::Button::from_icon_name("go-top-symbolic");
         top_btn.set_tooltip_text(Some("跳到最早"));
@@ -142,7 +152,7 @@ impl App {
         composer.append(&send_btn);
         let content_tv = adw::ToolbarView::new();
         content_tv.add_top_bar(&header);
-        content_tv.set_content(Some(&conv_scroll));
+        content_tv.set_content(Some(&conv_pages));
         content_tv.add_bottom_bar(&composer);
         let content_page = adw::NavigationPage::new(&content_tv, "对话");
         let split = adw::NavigationSplitView::new();
@@ -170,8 +180,9 @@ impl App {
             threads,
             thread_sel,
             sidebar_list,
-            conv_list,
-            conv_scroll,
+            conv_list: RefCell::new(conv_list),
+            conv_scroll: RefCell::new(conv_scroll),
+            conv_pages,
             title,
             entry,
             send_btn,
@@ -394,20 +405,20 @@ impl App {
     }
 
     fn at_bottom(&self) -> bool {
-        let adj = self.conv_scroll.vadjustment();
+        let adj = self.conv_scroll.borrow().vadjustment();
         adj.value() + adj.page_size() >= adj.upper() - 48.0
     }
 
     pub fn scroll_to_bottom(&self) {
         let n = self.current_store().map(|s| s.n_items()).unwrap_or(0);
         if n > 0 {
-            self.conv_list.scroll_to(n - 1, gtk::ListScrollFlags::NONE, None);
+            self.conv_list.borrow().scroll_to(n - 1, gtk::ListScrollFlags::NONE, None);
         }
     }
 
     pub fn jump_to_earliest(&self) {
         if self.current_store().is_some_and(|s| s.n_items() > 0) {
-            self.conv_list.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+            self.conv_list.borrow().scroll_to(0, gtk::ListScrollFlags::NONE, None);
         }
     }
 
@@ -481,15 +492,26 @@ impl App {
         self.title.set_title(&row.display_title());
         self.title.set_subtitle(if row.is_room() { "群聊（原生版暂为只读）" } else { row.role.as_deref().unwrap_or("") });
         let mut sessions = self.sessions.borrow_mut();
-        let view = sessions.entry(key.clone()).or_insert_with(|| SessionView {
-            row: row.clone(),
-            rows: conversation::Rows::new(),
-            timeline: Timeline::new(),
-            cursor: Cursor::default(),
-            loaded: false,
+        let view = sessions.entry(key.clone()).or_insert_with(|| {
+            let rows = conversation::Rows::new();
+            let list = gtk::ListView::new(Some(gtk::NoSelection::new(Some(rows.store()))), Some(conversation::factory()));
+            list.update_property(&[gtk::accessible::Property::Label("对话")]);
+            let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&list).build();
+            self.conv_pages.add_child(&scroll);
+            SessionView {
+                row: row.clone(),
+                rows,
+                timeline: Timeline::new(),
+                cursor: Cursor::default(),
+                loaded: false,
+                list,
+                scroll,
+            }
         });
         view.row = row.clone();
-        self.conv_list.set_model(Some(&gtk::NoSelection::new(Some(view.rows.store()))));
+        self.conv_pages.set_visible_child(&view.scroll);
+        *self.conv_list.borrow_mut() = view.list.clone();
+        *self.conv_scroll.borrow_mut() = view.scroll.clone();
         let loaded = view.loaded;
         drop(sessions);
         self.update_composer();

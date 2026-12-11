@@ -151,7 +151,7 @@ async fn script(app: Rc<App>, out: Rc<RefCell<Value>>) -> Result<(), String> {
     if !shown {
         wait_shown(&notes, &ka, 120).await.map_err(|e| format!("open A: {e}"))?;
     }
-    next_paint(&app.conv_list).await;
+    next_paint(&*app.conv_list.borrow()).await;
     out.borrow_mut()["open"] = json!({ "ms": ms(t), "rows": rows(&app) });
     glib::timeout_future(Duration::from_millis(500)).await;
 
@@ -172,7 +172,7 @@ async fn script(app: Rc<App>, out: Rc<RefCell<Value>>) -> Result<(), String> {
         return Err("send refused".into());
     }
     wait_note(&notes, |n| *n == Note::TurnEnded(ka.clone()), 600).await.map_err(|e| format!("stream: {e}"))?;
-    next_paint(&app.conv_list).await;
+    next_paint(&*app.conv_list.borrow()).await;
     let dur = ms(t);
     tick.remove();
     let cpu = procstat::cpu_ms(me, None, tck).unwrap_or(0.0) - cpu0;
@@ -181,7 +181,7 @@ async fn script(app: Rc<App>, out: Rc<RefCell<Value>>) -> Result<(), String> {
     let iv: Vec<f64> = f.windows(2).map(|w| (w[1] - w[0]) as f64 / 1000.0).collect();
     let over = |x: f64| iv.iter().filter(|d| **d > x).count();
     let last_text = app.current_store().and_then(|s| s.item(s.n_items().saturating_sub(1))).and_downcast::<glib::BoxedAnyObject>()
-        .map(|o| o.borrow::<crane_client::timeline::Item>().text.clone()).unwrap_or_default();
+        .map(|o| o.borrow::<crate::conversation::Row>().text.clone()).unwrap_or_default();
     out.borrow_mut()["stream"] = json!({
         "segments": segments, "gapMs": gap, "durationMs": dur,
         "frames": iv.len(), "framesOver33ms": over(33.4), "framesOver50ms": over(50.0),
@@ -197,10 +197,10 @@ async fn script(app: Rc<App>, out: Rc<RefCell<Value>>) -> Result<(), String> {
     // 3. Jump to the earliest row (the 「跳到最早」 button's action) until that frame shows the top.
     let t = Instant::now();
     app.jump_to_earliest();
-    let adj = app.conv_scroll.vadjustment();
+    let adj = app.conv_scroll.borrow().vadjustment();
     let mut paints = 0;
     loop {
-        next_paint(&app.conv_list).await;
+        next_paint(&*app.conv_list.borrow()).await;
         paints += 1;
         if adj.value() <= adj.lower() + 0.5 || t.elapsed() > Duration::from_secs(10) {
             break;
@@ -230,7 +230,7 @@ async fn script(app: Rc<App>, out: Rc<RefCell<Value>>) -> Result<(), String> {
             if !shown {
                 wait_shown(&notes, k, 60).await.map_err(|e| format!("switch {round} to {k}: {e}"))?;
             }
-            next_paint(&app.conv_list).await;
+            next_paint(&*app.conv_list.borrow()).await;
             sink.push(t.elapsed().as_secs_f64() * 1000.0);
             glib::timeout_future(Duration::from_millis(100)).await;
         }
