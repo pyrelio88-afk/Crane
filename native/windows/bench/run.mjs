@@ -314,9 +314,11 @@ async function main() {
     const nHome = copy("home-native-cold"), tHome = copy("home-tauri-cold");
     const nRuns = [], tRuns = [], tLate = [];
     for (let i = 0; i < runs; i++) {
-      const n = await runNative(nativeDir, nHome, "coldstart");
-      nRuns.push(n.coldStartMs);
-      log(`冷启动 原生 #${i + 1}: ${n.coldStartMs} ms（首帧 ${n.firstFrameMs} ms，Core 就绪 ${n.coreReadyMs} ms）`);
+      try {
+        const n = await runNative(nativeDir, nHome, "coldstart");
+        nRuns.push(n.coldStartMs);
+        log(`冷启动 原生 #${i + 1}: ${n.coldStartMs} ms（首帧 ${n.firstFrameMs} ms，Core 就绪 ${n.coreReadyMs} ms）`);
+      } catch (e) { log("原生版冷启动失败：", e.message); nRuns.push(null); }
       try {
         const t = await tauriColdStart(tauriDir, tHome, title, 9333 + i);
         tRuns.push(t.coldStartMs);
@@ -327,7 +329,13 @@ async function main() {
 
     // 完整场景：原生版
     log("原生版完整场景");
-    const native = await runNative(nativeDir, copy("home-native-full"), "full", manifestPath);
+    let native;
+    try {
+      native = await runNative(nativeDir, copy("home-native-full"), "full", manifestPath);
+    } catch (e) {
+      log("原生版完整场景失败：", e.message);
+      native = { error: String(e.message ?? e) };
+    }
     native.coldStart = { runs: nRuns, medianMs: median(nRuns) };
     metrics.native = native;
     writeFileSync(OUT, JSON.stringify(metrics, null, 2));
@@ -344,6 +352,7 @@ async function main() {
     tauri.coldStart = { runs: tRuns, medianMs: median(tRuns), probeAttachedLate: tLate };
     metrics.tauri = tauri;
     metrics.gate = gate(native, tauri);
+    if (native.error || tauri.error) metrics.gate.pass = false;
   } catch (e) {
     metrics.error = String(e.stack ?? e.message ?? e);
     console.error(e);

@@ -17,3 +17,15 @@ function Add-Summary([string]$markdown) {
 function Get-DirBytes([string]$dir) {
   (Get-ChildItem -Recurse -File $dir | Measure-Object -Property Length -Sum).Sum
 }
+
+# App 起不来时：系统事件日志里的崩溃记录（含 .NET 未处理异常的堆栈、出错模块、异常码）+ 目录里的 .pri / .xbf
+function Show-CrashDiagnostics([string]$appDir) {
+  Write-Host "--- 应用目录里的资源索引"
+  Get-ChildItem $appDir -File | Where-Object { $_.Extension -in ".pri", ".xbf", ".exe" } | Format-Table Name, Length | Out-String | Write-Host
+  Write-Host "--- 事件日志（最近 15 分钟，Application）"
+  try {
+    Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Stop |
+      Where-Object { $_.ProviderName -in ".NET Runtime", "Application Error", "Windows Error Reporting" -or $_.Message -match "Crane" } |
+      Select-Object -First 8 | ForEach-Object { "[$($_.TimeCreated)] $($_.ProviderName) $($_.Id)`n$($_.Message)`n" } | Write-Host
+  } catch { Write-Host "（读不到事件日志：$($_.Exception.Message)）" }
+}

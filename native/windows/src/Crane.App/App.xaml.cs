@@ -9,13 +9,31 @@ public partial class App : Application
 
     public App()
     {
-        InitializeComponent();
-        UnhandledException += (_, e) => AppLog.Write($"unhandled UI exception: {e.Exception.GetType().Name}: {e.Message}");
+        // 最早的崩溃也要留下记录（XAML 资源加载失败时 Application.UnhandledException 还没机会触发）
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Write($"fatal: {e.ExceptionObject}");
+        try
+        {
+            InitializeComponent();
+        }
+        catch (Exception e)
+        {
+            AppLog.Write($"App.xaml failed to load: {e}");
+            throw;
+        }
+        UnhandledException += (_, e) => AppLog.Write($"unhandled UI exception: {e.Exception}");
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _window = new MainWindow();
-        _window.Activate();
+        try
+        {
+            _window = new MainWindow();
+            _window.Activate();
+        }
+        catch (Exception e)
+        {
+            AppLog.Write($"main window failed: {e}");
+            throw;
+        }
     }
 }

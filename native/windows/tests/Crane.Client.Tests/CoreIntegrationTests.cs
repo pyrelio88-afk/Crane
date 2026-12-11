@@ -62,7 +62,7 @@ public class CoreIntegrationTests(ITestOutputHelper output)
         var log = File.ReadAllText(Path.Combine(home, "state", "desktop-app.log"));
         Assert.Contains("shell=winui-test", log);
         Assert.DoesNotContain(token, log);
-        Directory.Delete(home, true);
+        TestDirs.Delete(home);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class CoreIntegrationTests(ITestOutputHelper output)
         Assert.Contains("同一时间只能运行一个", e.Message);
         Assert.True(SystemProcessProbe.Instance.Alive(first.CorePid!.Value)); // 另一个的 Core 没被动
         await first.StopAsync();
-        Directory.Delete(home, true);
+        TestDirs.Delete(home);
     }
 
     [Fact]
@@ -104,7 +104,7 @@ public class CoreIntegrationTests(ITestOutputHelper output)
         Assert.NotEqual(firstPid, host.CorePid);
         Assert.False(SystemProcessProbe.Instance.Alive(firstPid));
         await host.StopAsync();
-        Directory.Delete(home, true);
+        TestDirs.Delete(home);
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public class CoreIntegrationTests(ITestOutputHelper output)
         Assert.NotEqual(orphan.Id, host.CorePid);
         Assert.Contains("left by a shell that is gone", File.ReadAllText(Path.Combine(home, "state", "desktop-app.log")));
         await host.StopAsync();
-        Directory.Delete(home, true);
+        TestDirs.Delete(home);
     }
 
     [Fact]
@@ -201,6 +201,6 @@ public class SessionFeedIntegrationTests(ITestOutputHelper output)
         }
         feed.StopLive();
         await host.StopAsync();
-        Directory.Delete(home, true);
+        TestDirs.Delete(home);
     }
 }

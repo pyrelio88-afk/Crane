@@ -18,7 +18,8 @@
     <PublishAot>true</PublishAot>
     <PublishTrimmed>true</PublishTrimmed>
     <InvariantGlobalization>false</InvariantGlobalization>
-    <EnableMsixTooling>false</EnableMsixTooling>
+    <!-- 非打包也要开：资源索引（Crane.pri，里面有 App.xaml 的 .xbf 和系统控件样式）靠 MSIX 工具链生成，没有它启动即崩（0xC000027B） -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Version>0.11.0</Version>

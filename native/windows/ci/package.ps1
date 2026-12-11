@@ -40,7 +40,8 @@ if (-not $p.WaitForExit(120000)) { $p.Kill($true); throw "zip 冒烟：120 秒�
 $ms = $sw.ElapsedMilliseconds
 if (-not (Test-Path $report)) {
   $log = Join-Path $home_ "state/desktop-app.log"
-  if (Test-Path $log) { Get-Content $log -Tail 40 }
+  if (Test-Path $log) { Write-Host "--- desktop-app.log"; Get-Content $log -Tail 40 }
+  Show-CrashDiagnostics (Join-Path $try "Crane")
   throw "zip 冒烟：没有写出 $report（exit $($p.ExitCode)）"
 }
 $r = Get-Content $report -Raw | ConvertFrom-Json
