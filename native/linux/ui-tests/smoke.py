@@ -57,21 +57,39 @@ def press(node):
     return "raw-click"
 
 
-def select_row(list_node, title):
-    """Select the sidebar row whose subtree carries `title`, through the ListView's AT-SPI Selection."""
+def select_row(list_node, row, opened):
+    """Select a sidebar row: AT-SPI Selection on the ListView (index of the row's ancestor that is the ListView's
+    child), then the row's own actions, then a raw click. `opened()` says whether the conversation switched."""
     from gi.repository import Atspi
-    for i, child in enumerate(list_node.children):
+    path, node = [], row
+    while node is not None and node != list_node:
+        path.append(f"{node.roleName}:{node.name!r}")
+        child, node = node, node.parent
+    tried = []
+    if node is not None:
         try:
-            hit = (child.name == title) or child.findChild(lambda n: n.name == title, retry=False, requireResult=False)
-        except Exception:  # noqa: BLE001
-            hit = None
-        if hit:
-            try:
-                if Atspi.Selection.select_child(list_node, i):
-                    return f"selection:{i}"
-            except Exception:  # noqa: BLE001
-                pass
-            return press(child)
+            idx = child.indexInParent
+            ok = Atspi.Selection.select_child(list_node, idx)
+            tried.append(f"selection[{idx}]={ok}")
+            if ok and wait(opened, 20):
+                return "selection " + " / ".join(tried)
+        except Exception as e:  # noqa: BLE001
+            tried.append(f"selection err {e!r}"[:120])
+    for n in [row] + ([child] if node is not None and child is not row else []):
+        try:
+            tried.append(press(n))
+            if wait(opened, 10):
+                return " / ".join(tried)
+        except Exception as e:  # noqa: BLE001
+            tried.append(f"press err {e!r}"[:120])
+    try:
+        row.click()
+        tried.append("raw-click")
+        if wait(opened, 10):
+            return " / ".join(tried)
+    except Exception as e:  # noqa: BLE001
+        tried.append(f"click err {e!r}"[:120])
+    print("select_row path:", " < ".join(path), "|", " / ".join(tried), flush=True)
     return None
 
 
@@ -101,10 +119,11 @@ try:
     title_a = seed["a"]["title"]
     row = wait(lambda: app.child(name=title_a, retry=False), 90)
     check(f"侧栏有会话「{title_a}」", row)
-    how = select_row(sidebar, title_a) if row else None
-    check("选中会话（AT-SPI）", how, how)
     last = seed["a"]["lastUserText"]
-    got = wait(lambda: app.child(name=f"你：{last}", retry=False), 60)
+    newest = lambda: app.child(name=f"你：{last}", retry=False)  # noqa: E731
+    how = select_row(sidebar, row, newest) if row else None
+    check("选中会话", how, how)
+    got = wait(newest, 60)
     check("打开会话后出现最新一行", got, last)
 
     entry = app.child(name="开发指令")
