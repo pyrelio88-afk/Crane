@@ -1,0 +1,139 @@
+# XcodeGen spec for the native Apple apps (generate with `xcodegen generate` in apple/App; CI does this).
+name: Crane
+options:
+  bundleIdPrefix: ai.crane
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.11.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+packages:
+  CraneKit:
+    path: ../CraneKit
+targets:
+  CraneMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Mac
+      - path: Shared
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-black-256.webp
+        buildPhase: resources
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-white-256.webp
+        buildPhase: resources
+    dependencies:
+      - package: CraneKit
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: Crane
+        CFBundleName: Crane
+        LSMinimumSystemVersion: "14.0"
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHighResolutionCapable: true
+        NSPrincipalClass: NSApplication
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_NAME: Crane
+        PRODUCT_BUNDLE_IDENTIFIER: ai.crane.mac
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: NO
+        COMBINE_HIDPI_IMAGES: YES
+  CraneMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+      - path: Shared
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-black-256.webp
+        buildPhase: resources
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-white-256.webp
+        buildPhase: resources
+    dependencies:
+      - package: CraneKit
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Crane
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: Crane 通过局域网连接你电脑上的 Crane Core。
+        NSCameraUsageDescription: 扫描电脑上显示的配对二维码。
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_NAME: Crane
+        PRODUCT_BUNDLE_IDENTIFIER: ai.crane.mobile
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_ALLOWED: NO
+        DEVELOPMENT_TEAM: ""
+  CraneMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: UITests/Mac
+      - path: UITests/Common
+    dependencies:
+      - target: CraneMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.crane.mac.uitests
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        TEST_TARGET_NAME: CraneMac
+        GENERATE_INFOPLIST_FILE: YES
+  CraneMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests/iOS
+      - path: UITests/Common
+    dependencies:
+      - target: CraneMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.crane.mobile.uitests
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_ALLOWED: NO
+        DEVELOPMENT_TEAM: ""
+        TEST_TARGET_NAME: CraneMobile
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  CraneMac:
+    build:
+      targets:
+        CraneMac: all
+        CraneMacUITests: [test]
+    test:
+      targets: [CraneMacUITests]
+  CraneMobile:
+    build:
+      targets:
+        CraneMobile: all
+        CraneMobileUITests: [test]
+    test:
+      config: Release
+      targets: [CraneMobileUITests]
