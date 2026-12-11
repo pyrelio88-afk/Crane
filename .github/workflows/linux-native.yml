@@ -1,0 +1,237 @@
+name: linux-native
+# Native Linux client (native/linux: GTK4 + libadwaita in Rust). Does not replace the Tauri app, which stays the
+# Linux release until the native one reaches feature parity; both share ~/.crane and only one Core runs at a time.
+#   client  — connection layer unit tests + a real Core handshake / turn / paging / event bus (bundled Core, fake model)
+#   app     — builds the GTK app, its unit tests, and uploads the binary
+#   tauri   — builds the Tauri .deb on the same image, for the side-by-side numbers
+#   ui      — real-window UI test of the native app through AT-SPI (dogtail, ui-tests/smoke.py), small seeded ~/.crane
+#   bench   — on ONE runner: the chat-area performance gate, native vs Tauri, same seeded ~/.crane, same headless mutter
+on:
+  push:
+    branches: [feat/native-linux]
+    paths:
+      - "native/linux/**"
+      - ".github/workflows/linux-native.yml"
+  pull_request:
+    paths:
+      - "native/linux/**"
+      - ".github/workflows/linux-native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  client:
+    name: client (unit + real Core handshake)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/linux -> target
+          key: client
+      - run: npm ci
+      # bundle-core uses the esbuild that comes with ui's vite
+      - run: npm --prefix ui ci
+      - name: Bundle Core (core-dist/cli.mjs)
+        run: node scripts/bundle-core.mjs
+      - name: cargo test -p crane-client (unit + real Core)
+        shell: bash
+        run: |
+          node native/linux/bench/fake-model.mjs 18787 > fake-model.log 2>&1 &
+          export CRANE_CORE_ROOT="$GITHUB_WORKSPACE" CRANE_BENCH_MODEL_URL=http://127.0.0.1:18787/v1
+          cargo test --manifest-path native/linux/Cargo.toml -p crane-client -- --nocapture 2>&1 | tee client-test.log
+          test "${PIPESTATUS[0]}" -eq 0
+          {
+            echo "### crane-client (ubuntu-26.04)"; echo
+            grep -E "^test result:" client-test.log | sed 's/^/- /'
+            echo; echo '```'; grep "CRANE-METRIC" client-test.log; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  app:
+    name: app (GTK4 + libadwaita build + unit tests)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/linux -> target
+          key: app
+      - name: GTK4, libadwaita, WebKitGTK 6.0 dev packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev
+          pkg-config --modversion gtk4 libadwaita-1 webkitgtk-6.0 | paste -sd' ' | sed 's/^/gtk4 libadwaita webkitgtk-6.0: /' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: cargo build --release
+        run: cargo build --release --manifest-path native/linux/Cargo.toml -p crane-app
+      - name: cargo test -p crane-app
+        run: cargo test --manifest-path native/linux/Cargo.toml -p crane-app
+      - name: Binary size
+        run: |
+          ls -l native/linux/target/release/crane-linux
+          echo "crane-linux (release, stripped): $(stat -c %s native/linux/target/release/crane-linux) bytes" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crane-linux-native
+          retention-days: 7
+          path: native/linux/target/release/crane-linux
+
+  tauri:
+    name: tauri .deb (for the side-by-side numbers)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/tauri/src-tauri -> target
+          key: native-linux-bench
+      - name: WebKitGTK 4.1 and tray libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build:ui
+      - run: node scripts/prepare-tauri.mjs
+      - run: npm --prefix desktop/tauri ci
+      - run: npm --prefix desktop/tauri run icons
+      - name: tauri build (deb only)
+        run: npm --prefix desktop/tauri run build -- --ci --bundles deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crane-tauri-deb
+          retention-days: 7
+          path: desktop/tauri/src-tauri/target/release/bundle/deb/*.deb
+
+  ui:
+    name: ui (dogtail smoke, native app)
+    needs: [app, tauri]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-linux-native
+          path: dist/native
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-tauri-deb
+          path: dist/tauri
+      - name: Runtime libraries, Xvfb, AT-SPI, dogtail; Core from the Tauri .deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 xvfb xauth dbus-daemon dbus-x11 at-spi2-core \
+            python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-xlib python3-pip
+          sudo apt-get install -y ./dist/tauri/*.deb
+          python3 -m pip install --break-system-packages dogtail==2.1.2
+          chmod +x dist/native/crane-linux
+      - name: Seed a small ~/.crane (real Core, fake model)
+        shell: bash
+        run: |
+          pkg="$(dpkg-deb -f dist/tauri/*.deb Package)"
+          cli="$(dpkg -L "$pkg" | grep 'core/core-dist/cli.mjs$' | head -1)"
+          node="$(dpkg -L "$pkg" | grep -E '/bin/node$' | head -1)"; test -x "$node" || node="$(command -v node)"
+          echo "CRANE_CORE_ROOT=$(dirname "$(dirname "$cli")")" >> "$GITHUB_ENV"
+          echo "CRANE_NODE=$node" >> "$GITHUB_ENV"
+          node native/linux/bench/fake-model.mjs 18787 > fake-model.log 2>&1 &
+          echo $! > fake-model.pid
+          sleep 1
+          BENCH_EVENTS=400 BENCH_B_TURNS=5 timeout 600 "$node" native/linux/bench/seed.mjs ui-home "$cli" 18787
+      - name: smoke.py (Xvfb, GTK on X11 so dogtail can fall back to raw input; actions go through AT-SPI)
+        shell: bash
+        env:
+          GDK_BACKEND: x11
+          GTK_A11Y: atspi
+          NO_AT_BRIDGE: "0"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d -p "$RUNNER_TEMP" xdg-XXXXXX)"
+          timeout 600 xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
+            python3 native/linux/ui-tests/smoke.py dist/native/crane-linux "$PWD/ui-home" 2>&1 | tee ui.log
+          grep -q '^UI_OK' ui.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-linux-ui
+          retention-days: 14
+          path: |
+            ui.log
+            fake-model.log
+            ui-home/state/*.log
+
+  bench:
+    name: bench (performance gate, native vs Tauri on one runner)
+    needs: [app, tauri]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-${{ runner.os }}-v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-linux-native
+          path: dist/native
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-tauri-deb
+          path: dist/tauri
+      - name: Runtime libraries, headless mutter, WebKitWebDriver, the Tauri .deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 mutter dbus-daemon dbus-x11 at-spi2-core webkitgtk-webdriver mesa-vulkan-drivers libgl1-mesa-dri
+          sudo apt-get install -y ./dist/tauri/*.deb
+          dpkg -L "$(dpkg-deb -f dist/tauri/*.deb Package)" | grep -E 'bin/|core/core-dist/cli.mjs' || true
+          chmod +x dist/native/crane-linux
+          mutter --version | head -1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: tauri-driver
+        run: test -x ~/.cargo/bin/tauri-driver || cargo install tauri-driver --locked
+      - name: Run the gate (headless mutter, Wayland, software rendering)
+        shell: bash
+        timeout-minutes: 80
+        env:
+          BENCH_DEADLINE_MIN: "72"
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d -p "$RUNNER_TEMP" xdg-XXXXXX)"
+          pkg="$(dpkg-deb -f dist/tauri/*.deb Package)"
+          cli="$(dpkg -L "$pkg" | grep 'core/core-dist/cli.mjs$' | head -1)"
+          test -n "$cli" || { echo "no Core in the deb"; exit 1; }
+          core="$(dirname "$(dirname "$cli")")"
+          node="$(dpkg -L "$pkg" | grep -E '/bin/node$' | head -1)"; test -x "$node" || node="$(command -v node)"
+          echo "Core: $core · node: $node ($("$node" --version))" | tee -a "$GITHUB_STEP_SUMMARY"
+          dbus-run-session -- mutter --headless --wayland --no-x11 --virtual-monitor 1280x800 -- \
+            node native/linux/bench/run-bench.mjs --native dist/native/crane-linux --tauri "$(dpkg -L "$pkg" | grep -E '/bin/crane-desktop$' | head -1)" \
+              --core-root "$core" --node "$node" --out bench-out 2>&1 | tee bench.log
+          grep -q GATE_PASS bench.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-linux-bench
+          retention-days: 14
+          path: |
+            bench-out/results.json
+            bench-out/*.json
+            bench.log

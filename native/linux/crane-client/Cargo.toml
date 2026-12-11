@@ -1,0 +1,15 @@
+[package]
+name = "crane-client"
+description = "Crane Core connection layer for the native Linux client: HTTP + SSE, desktop.json handshake, Core process, timeline, log redaction. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+url = "2"
+getrandom = "0.2"
