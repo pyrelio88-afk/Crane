@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -281,7 +282,8 @@ class CodeWorkspaceUiTest {
         compose.waitUntil(10_000) {
             try { compose.onNodeWithTag("code_commit").assertIsEnabled(); true } catch (_: Throwable) { false }
         }
-        compose.tap("code_commit")
+        // 320×640 小屏上输入法盖住底部 Commit，点击会落空；走 IME Done（产品侧 onDone 同 Commit）。
+        compose.onNodeWithTag("code_commit_message").performImeAction()
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("code_file_README.md").fetchSemanticsNodes().isEmpty() }
         waitTag("code_file_notes.txt")
         // 终端：在电脑上跑命令，看到刚才的提交

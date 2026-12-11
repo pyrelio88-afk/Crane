@@ -121,7 +121,7 @@ class PerfTest {
             must(By.res("pair_open"), 15_000, "配对入口").click()
             typeInto("pair_origin", core, "地址输入框")
             typeInto("pair_code", code, "配对码输入框")
-            device.findObject(By.res("pair_submit")).click()
+            must(By.res("pair_submit"), 10_000, "提交配对").click()
             must(By.res("pair_check_ok"), 30_000, "核对码弹窗").click()
             must(By.res("tab_1"), 15_000, "主页").click()
         }
@@ -187,7 +187,7 @@ class PerfTest {
                 }
                 if (ms < 0) notes.put("跳到最早 超时（>180000 ms）")
                 ms
-            } else timed("跳到最早", 60_000, { device.findObject(By.res("jump_earliest")).click() }, firstA)
+            } else timed("跳到最早", 60_000, { must(By.res("jump_earliest"), 10_000, "跳到最早").click() }, firstA)
             out.put("jumpToEarliestMs", jump)
 
             // 3) 两个长会话来回切换 10 次（每次：返回 → 点另一个会话 → 等它的最新一条出现）
@@ -207,11 +207,17 @@ class PerfTest {
 
             // 4) 在长会话 A 里流式输出 600 段（假模型每 60 ms 一段）
             if (!onA) { backToSessions(sA, titleA); clickSession(sA, titleA); waitFor(markerA, 180_000) }
-            val composer = if (legacy) device.findObjects(By.clazz("android.widget.EditText")).last() else device.findObject(By.res("composer"))
-            composer.text = "E2E-SLOW:600"
+            if (legacy) {
+                val composer = device.findObjects(By.clazz("android.widget.EditText")).last()
+                composer.click(); composer.text = "E2E-SLOW:600"
+            } else {
+                // Compose OutlinedTextField 不吃 .text=，与配对框一样走 setText。
+                val composer = must(By.res("composer"), 10_000, "输入框")
+                composer.click(); composer.setText("E2E-SLOW:600")
+            }
             sh("dumpsys gfxinfo $pkg reset")
             val t0 = SystemClock.elapsedRealtime()
-            (if (legacy) device.findObject(By.text("Send")) else device.findObject(By.res("send"))).click()
+            if (legacy) must(By.text("Send"), 10_000, "发送").click() else must(By.res("send"), 10_000, "发送").click()
             val firstDelta = waitFor(By.textContains("流式第 1 段"), 180_000)
             val all = waitFor(By.textContains("流式第 600 段"), 240_000, 200)
             out.put("streamFirstSegmentMs", firstDelta)

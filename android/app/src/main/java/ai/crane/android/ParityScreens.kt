@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,8 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -535,10 +539,26 @@ private fun GitChanges(model: AppModel, key: String) {
     var status by remember { mutableStateOf<JsonObject?>(null) }
     var diffFor by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var message by remember { mutableStateOf("") }
+    val keyboard = LocalSoftwareKeyboardController.current
     val refresh = { model.exec({ it.gitStatus(key) }) { status = it } }
+    fun commitStaged() {
+        val msg = message.trim()
+        if (msg.isEmpty()) return
+        keyboard?.hide()
+        // 提交与刷新状态放在同一次后台调用里，避免点中后列表仍停在旧状态。
+        model.exec({
+            val r = it.commit(key, msg)
+            r to it.gitStatus(key)
+        }) { pair ->
+            message = ""
+            status = pair.second
+            model.message = tr("已提交 ", "Committed ") + (pair.first.str("sha")?.take(7) ?: "")
+        }
+    }
     LaunchedEffect(Unit) { refresh() }
     val st = status
     val entries = GitView.entries(st)
+    val canCommit = message.isNotBlank() && entries.any { it.staged }
     LazyColumn(Modifier.fillMaxSize().testTag("code_changes")) {
         item {
             if (st == null) Muted(tr("正在读取 git 状态…", "Reading git status…"))
@@ -558,12 +578,15 @@ private fun GitChanges(model: AppModel, key: String) {
         }
         if (st?.bool("git") == true && entries.isNotEmpty()) item {
             Gap()
-            OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth().testTag("code_commit_message"), label = { Text(tr("提交说明", "Commit message")) })
+            OutlinedTextField(
+                message, { message = it }, Modifier.fillMaxWidth().testTag("code_commit_message"),
+                label = { Text(tr("提交说明", "Commit message")) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (canCommit) commitStaged() }),
+            )
             FlowChips {
                 SmallButton(tr("全部暂存", "Stage all"), Modifier.testTag("code_stage_all")) { model.exec({ it.stage(key, null) }) { status = it } }
-                SmallButton(tr("提交已暂存", "Commit staged"), Modifier.testTag("code_commit"), enabled = message.isNotBlank() && entries.any { it.staged }) {
-                    model.exec({ it.commit(key, message.trim()) }) { r -> message = ""; model.message = tr("已提交 ", "Committed ") + (r.str("sha")?.take(7) ?: ""); refresh() }
-                }
+                SmallButton(tr("提交已暂存", "Commit staged"), Modifier.testTag("code_commit"), enabled = canCommit) { commitStaged() }
             }
         }
         if (st?.bool("git") == true) item {
