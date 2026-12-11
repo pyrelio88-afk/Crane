@@ -46,8 +46,10 @@ final class BotsViewController: NSViewController, NSTableViewDataSource, NSTable
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byWordWrapping
         status.maximumNumberOfLines = 3
+        // XCUITest reads `app.staticTexts["bot-status"].value` — keep the AX role as static text
+        // (setAccessibilityElement(true) alone made the control disappear from staticTexts).
+        status.setAccessibilityRole(.staticText)
         status.setAccessibilityIdentifier("bot-status")
-        status.setAccessibilityElement(true)
         for v in [scroll, open, reload, status] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
@@ -76,9 +78,9 @@ final class BotsViewController: NSViewController, NSTableViewDataSource, NSTable
         do {
             bots = try await model.client.bots()
             table.reloadData()
-            status.stringValue = bots.isEmpty ? "还没有 Bot" : ""
+            setStatus(bots.isEmpty ? "还没有 Bot" : "")
         } catch {
-            status.stringValue = "读取 Bot 失败：\(error.localizedDescription)"
+            setStatus("读取 Bot 失败：\(error.localizedDescription)")
         }
     }
 
@@ -86,28 +88,56 @@ final class BotsViewController: NSViewController, NSTableViewDataSource, NSTable
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let b = bots[row]
-        let label = NSTextField(labelWithString: b.displayName + (b.isWeb ? "（网页）" : "") + (b.needsDedicatedProxy ? " · 专用代理" : ""))
+        let label = BotNameField(labelWithString: b.displayName + (b.isWeb ? "（网页）" : "") + (b.needsDedicatedProxy ? " · 专用代理" : ""))
+        label.refusesFirstResponder = true
+        label.isSelectable = false
+        label.table = table
+        label.row = row
         label.setAccessibilityIdentifier("bot-\(b.displayName)")
         return label
     }
 
     @objc private func openSelected() {
-        let r = table.selectedRow
-        guard r >= 0, r < bots.count else { status.stringValue = "先选一个 Bot"; return }
+        // Prefer selectedRow; fall back to clickedRow (double-click). XCUITest clicks the row label via
+        // AXPress — BotNameField.selects that row first so "打开网页" does not reopen the previous Bot.
+        let r = table.selectedRow >= 0 ? table.selectedRow : table.clickedRow
+        guard r >= 0, r < bots.count else { setStatus("先选一个 Bot"); return }
         let bot = bots[r]
-        if case .blocked(let why) = BotWebGate.check(bot, platformIsPhone: false) { status.stringValue = why; return }
-        if let w = pages[bot.id] { w.showWindow(nil); return }
-        status.stringValue = "正在打开…"
+        if case .blocked(let why) = BotWebGate.check(bot, platformIsPhone: false) {
+            setStatus(why)
+            return
+        }
+        if let w = pages[bot.id] { w.showWindow(nil); setStatus(""); return }
+        setStatus("正在打开…")
         Task {
             do {
                 let page = try await BotPage.open(bot: bot, client: model.client)
                 pages[bot.id] = page
                 page.showWindow(nil)
-                status.stringValue = ""
+                setStatus("")
             } catch {
-                status.stringValue = "网页未打开：\(error.localizedDescription)"
+                setStatus("网页未打开：\(error.localizedDescription)")
             }
         }
+    }
+
+    private func setStatus(_ text: String) {
+        status.stringValue = text
+        status.setAccessibilityValue(text)
+    }
+}
+
+/// Row title that selects its table row on AXPress so XCUITest `staticTexts["bot-…"].click()` updates `selectedRow`.
+private final class BotNameField: NSTextField {
+    weak var table: NSTableView?
+    var row: Int = -1
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let table, row >= 0, row < table.numberOfRows else { return false }
+        table.window?.makeKeyAndOrderFront(nil)
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        return true
     }
 }
 

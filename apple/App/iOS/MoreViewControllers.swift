@@ -128,6 +128,9 @@ final class MobileBotsViewController: UITableViewController {
         c.text = b.displayName
         if case .blocked(let why) = BotWebGate.check(b, platformIsPhone: true) { c.secondaryText = why }
         cell.contentConfiguration = c
+        cell.isAccessibilityElement = true
+        cell.accessibilityTraits = .button
+        cell.accessibilityLabel = c.text
         cell.accessibilityIdentifier = "bot-\(b.displayName)"
         return cell
     }

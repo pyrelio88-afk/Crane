@@ -37,8 +37,15 @@ export async function startFakeModel() {
       res.writeHead(401, { "content-type": "application/json" });
       return res.end(JSON.stringify({ error: { message: "Incorrect API key provided (synthetic e2e key).", type: "invalid_request_error", code: "invalid_api_key" } }));
     }
-    const last = (body.messages ?? []).at(-1);
-    if (text.includes("E2E-TOOL-ASK") && last?.role === "user") {
+    const msgs = Array.isArray(body.messages) ? body.messages : [];
+    const last = msgs.at(-1);
+    // Mid-turn steer appends a user message after tool results. Skip trailing user msgs so we still
+    // see role=tool and reply 「工具已执行」 (approval UITest); do not re-fire E2E-TOOL-ASK for the steer.
+    let lastNonUser = last;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i]?.role !== "user") { lastNonUser = msgs[i]; break; }
+    }
+    if (text.includes("E2E-TOOL-ASK") && last?.role === "user" && lastNonUser?.role !== "tool") {
       const call = { id: "call_e2e_ask", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "echo e2e-approval $HOME" }) } };
       if (!body.stream) {
         res.writeHead(200, { "content-type": "application/json" });
@@ -50,10 +57,10 @@ export async function startFakeModel() {
       return res.end("data: [DONE]\n\n");
     }
     const slow = /E2E-SLOW:(\d+)/.exec(text);
-    const n = (body.messages ?? []).filter((m) => m?.role === "user").length;
+    const n = msgs.filter((m) => m?.role === "user").length;
     const pieces = slow
       ? Array.from({ length: Number(slow[1]) }, (_, k) => `流式第 ${k + 1} 段。\n\n`)
-      : last?.role === "tool"
+      : lastNonUser?.role === "tool"
         ? ["工具已执行，", "这是本地假模型的收尾回复。"]
         : [`第 ${n} 轮回复：收到「${text.slice(0, 40)}」。`, "\n\n这是本地假模型，", "不会调用任何外部服务。"];
     if (!body.stream) {
