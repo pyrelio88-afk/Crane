@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronRight, CraneQuill, Trash2 } from "../../components/Icons.tsx";
 import { useAppStore } from "../../store/app-store.ts";
-import type { ConversationTarget } from "../../lib/navigation.ts";
+import { targetOf } from "./target.ts";
 import { NEW_SESSION_IN_PROJECT_EVENT, type NewSessionInProjectDetail } from "../../lib/nav-slots.ts";
 import { buildSidebar, type ProjectGroup, type SidebarEntry } from "./model.ts";
 import { useSidebarSources, type SourceActions } from "./sources.ts";
@@ -16,12 +16,6 @@ import { onSidebarKeyDown, useRovingFocus } from "./roving.ts";
 import "./sidebar.css";
 
 const NO_ACTIONS: SourceActions = {};
-
-function targetOf(entry: SidebarEntry): ConversationTarget {
-  if (entry.kind === "code") return { kind: "code", roleId: entry.roleId ?? "", sessionId: entry.sessionId ?? "" };
-  if (entry.kind === "room") return { kind: "room", roomId: entry.id };
-  return { kind: "bot", botId: entry.botId ?? entry.id, ...(entry.kind === "bot-session" ? { sessionId: entry.id } : {}) };
-}
 
 interface SidebarSlots {
   codeActions: (element: HTMLElement | null) => void;

@@ -119,3 +119,26 @@
 /* The filter popover's 已归档 / 延后 links. */
 .crane-sb-filter-views { display: flex; flex-wrap: wrap; gap: 6px; padding-top: var(--cr-sp-1); }
 .crane-sb-filter-views .crane-sr-fopt { display: inline-flex; align-items: center; gap: 6px; }
+
+.crane-activity, .crane-scopes {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-sp-1);
+  padding: var(--cr-sp-1); color: var(--fg-2); font-size: var(--cr-fs-2);
+}
+.crane-session-dot { display: grid; place-items: center; width: 24px; flex: none; }
+.crane-activity button, .crane-scopes button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 5px 8px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer;
+}
+.crane-activity button { flex: 1; padding-inline: 3px; font-size: var(--cr-fs-1); }
+.crane-activity strong, .crane-scopes strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+.crane-activity button:disabled { opacity: .55; cursor: default; }
+:is(.crane-activity, .crane-scopes) button:enabled:hover { background: var(--cr-hover); }
+:is(.crane-activity, .crane-scopes) button[aria-pressed="true"] {
+  color: var(--fg); background: var(--cr-fill-2); box-shadow: inset 0 0 0 1px var(--line-2);
+}
+:is(.crane-activity, .crane-scopes) button:focus-visible { outline: 2px solid var(--accent); }
+.crane-search-status:not(:empty) {
+  text-align: center; padding: var(--cr-sp-3); color: var(--fg-2);
+  font-size: var(--cr-fs-2); overflow-wrap: anywhere;
+}
+.crane-search-status button { color: var(--accent); text-decoration: underline; cursor: pointer; }
