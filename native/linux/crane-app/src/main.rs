@@ -24,6 +24,14 @@ fn main() -> gtk::glib::ExitCode {
     let started = std::time::Instant::now();
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_activate(move |a| app::App::start(a, started));
+    // SIGTERM / SIGINT (logout, `kill`, Ctrl+C) take the normal quit path, so Core is stopped gracefully.
+    for sig in [15, 2] {
+        let a = app.clone();
+        gtk::glib::unix_signal_add_local(sig, move || {
+            a.quit();
+            gtk::glib::ControlFlow::Break
+        });
+    }
     // GTK must not parse our arguments.
     app.run_with_args::<&str>(&[])
 }

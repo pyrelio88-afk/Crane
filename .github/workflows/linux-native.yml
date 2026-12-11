@@ -4,6 +4,7 @@ name: linux-native
 #   client  — connection layer unit tests + a real Core handshake / turn / paging / event bus (bundled Core, fake model)
 #   app     — builds the GTK app, its unit tests, and uploads the binary
 #   tauri   — builds the Tauri .deb on the same image, for the side-by-side numbers
+#   ui      — real-window UI test of the native app through AT-SPI (dogtail, ui-tests/smoke.py), small seeded ~/.crane
 #   bench   — on ONE runner: the chat-area performance gate, native vs Tauri, same seeded ~/.crane, same headless mutter
 on:
   push:
@@ -115,11 +116,71 @@ jobs:
           retention-days: 7
           path: desktop/tauri/src-tauri/target/release/bundle/deb/*.deb
 
+  ui:
+    name: ui (dogtail smoke, native app)
+    needs: [app, tauri]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-linux-native
+          path: dist/native
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-tauri-deb
+          path: dist/tauri
+      - name: Runtime libraries, Xvfb, AT-SPI, dogtail; Core from the Tauri .deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 xvfb xauth dbus-daemon dbus-x11 at-spi2-core \
+            python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-pip
+          sudo apt-get install -y ./dist/tauri/*.deb
+          python3 -m pip install --break-system-packages dogtail==2.1.2
+          chmod +x dist/native/crane-linux
+      - name: Seed a small ~/.crane (real Core, fake model)
+        shell: bash
+        run: |
+          pkg="$(dpkg-deb -f dist/tauri/*.deb Package)"
+          cli="$(dpkg -L "$pkg" | grep 'core/core-dist/cli.mjs$' | head -1)"
+          node="$(dpkg -L "$pkg" | grep -E '/bin/node$' | head -1)"; test -x "$node" || node="$(command -v node)"
+          echo "CRANE_CORE_ROOT=$(dirname "$(dirname "$cli")")" >> "$GITHUB_ENV"
+          echo "CRANE_NODE=$node" >> "$GITHUB_ENV"
+          node native/linux/bench/fake-model.mjs 18787 > fake-model.log 2>&1 &
+          echo $! > fake-model.pid
+          sleep 1
+          BENCH_EVENTS=400 BENCH_B_TURNS=5 timeout 600 "$node" native/linux/bench/seed.mjs ui-home "$cli" 18787
+      - name: smoke.py (Xvfb, GTK on X11 so dogtail can fall back to raw input; actions go through AT-SPI)
+        shell: bash
+        env:
+          GDK_BACKEND: x11
+          GTK_A11Y: atspi
+          NO_AT_BRIDGE: "0"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d -p "$RUNNER_TEMP" xdg-XXXXXX)"
+          timeout 600 xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
+            python3 native/linux/ui-tests/smoke.py dist/native/crane-linux "$PWD/ui-home" 2>&1 | tee ui.log
+          grep -q '^UI_OK' ui.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-linux-ui
+          retention-days: 14
+          path: |
+            ui.log
+            fake-model.log
+            ui-home/state/*.log
+
   bench:
     name: bench (performance gate, native vs Tauri on one runner)
     needs: [app, tauri]
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -150,6 +211,9 @@ jobs:
         run: test -x ~/.cargo/bin/tauri-driver || cargo install tauri-driver --locked
       - name: Run the gate (headless mutter, Wayland, software rendering)
         shell: bash
+        timeout-minutes: 80
+        env:
+          BENCH_DEADLINE_MIN: "72"
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d -p "$RUNNER_TEMP" xdg-XXXXXX)"
           pkg="$(dpkg-deb -f dist/tauri/*.deb Package)"
@@ -163,7 +227,7 @@ jobs:
               --core-root "$core" --node "$node" --out bench-out 2>&1 | tee bench.log
           grep -q GATE_PASS bench.log
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: always()
         with:
           name: native-linux-bench
           retention-days: 14

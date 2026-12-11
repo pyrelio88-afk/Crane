@@ -90,14 +90,27 @@ function frameStats(iv) {
 }
 
 // ------------------------------------------------------------------ seed
+const results = { env: {} };
+let finished = false;
+const children = new Set();
+const track = (c) => { children.add(c); c.on("exit", () => children.delete(c)); return c; };
 const model = await startFakeModel({ port: MODEL_PORT });
 log(`fake model ${model.url}`);
+// 整体上限：到点也写出 results.json（含已测到的部分），不让 CI 作业超时后什么都留不下。
+const DEADLINE_MIN = Number(process.env.BENCH_DEADLINE_MIN ?? 70);
+setTimeout(() => { finish(`整体超过 ${DEADLINE_MIN} 分钟，中止`); }, DEADLINE_MIN * 60_000).unref();
 const SEED = join(OUT, "seed-home");
 const entry = existsSync(join(CORE_ROOT, "core-dist", "cli.mjs")) ? join(CORE_ROOT, "core-dist", "cli.mjs") : join(CORE_ROOT, "src", "cli.ts");
 if (!existsSync(join(SEED, "bench-seed.json"))) {
   rmSync(SEED, { recursive: true, force: true });
-  const r = spawnSync(NODE, [join(HERE, "seed.mjs"), SEED, entry, String(MODEL_PORT)], { stdio: "inherit", env: { ...process.env } });
-  if (r.status !== 0) throw new Error("seed failed");
+  // 必须异步：假模型就跑在本进程里，spawnSync 会卡住事件循环，Core 的模型请求永远等不到回应（CI 上 90 分钟超时就是这个）。
+  const SEED_MIN = Number(process.env.BENCH_SEED_TIMEOUT_MIN ?? 40);
+  const code = await new Promise((ok) => {
+    const c = track(spawn(NODE, [join(HERE, "seed.mjs"), SEED, entry, String(MODEL_PORT)], { stdio: "inherit", env: { ...process.env } }));
+    const t = setTimeout(() => { log(`seed 超过 ${SEED_MIN} 分钟，结束`); c.kill("SIGKILL"); }, SEED_MIN * 60_000);
+    c.on("exit", (x) => { clearTimeout(t); ok(x); });
+  });
+  if (code !== 0) throw new Error(`seed failed (exit ${code})`);
 }
 const seed = JSON.parse(readFileSync(join(SEED, "bench-seed.json"), "utf8"));
 log("seed", JSON.stringify(seed));
@@ -110,14 +123,14 @@ function freshHome(tag) {
   return h;
 }
 const appEnv = (home) => ({ ...process.env, CRANE_HOME: home, CRANE_USER_HOME: join(home, "user-home"), WEBKIT_DISABLE_DMABUF_RENDERER: "1", LIBGL_ALWAYS_SOFTWARE: "1" });
-const results = { seed, env: { tck: TCK, display: process.env.WAYLAND_DISPLAY ? `wayland:${process.env.WAYLAND_DISPLAY}` : process.env.DISPLAY ? `x11:${process.env.DISPLAY}` : "none", gskRenderer: process.env.GSK_RENDERER ?? "(default)", node: NODE, coreRoot: CORE_ROOT } };
+Object.assign(results, { seed, env: { tck: TCK, display: process.env.WAYLAND_DISPLAY ? `wayland:${process.env.WAYLAND_DISPLAY}` : process.env.DISPLAY ? `x11:${process.env.DISPLAY}` : "none", gskRenderer: process.env.GSK_RENDERER ?? "(default)", node: NODE, coreRoot: CORE_ROOT } });
 
 // ------------------------------------------------------------------ native
 function runNative(mode, extra = {}) {
   return new Promise((ok) => {
     const home = freshHome(`native-${mode}`);
     const out = join(OUT, `native-${mode}-${homeN}.json`);
-    const p = spawn(NATIVE, [], { env: { ...appEnv(home), CRANE_CORE_ROOT: CORE_ROOT, CRANE_NODE: NODE, CRANE_NATIVE_BENCH: out, CRANE_BENCH_MODE: mode, CRANE_BENCH_SEGMENTS: String(SEGMENTS), CRANE_BENCH_GAP_MS: String(GAP), ...extra }, stdio: ["ignore", "inherit", "inherit"] });
+    const p = track(spawn(NATIVE, [], { env: { ...appEnv(home), CRANE_CORE_ROOT: CORE_ROOT, CRANE_NODE: NODE, CRANE_NATIVE_BENCH: out, CRANE_BENCH_MODE: mode, CRANE_BENCH_SEGMENTS: String(SEGMENTS), CRANE_BENCH_GAP_MS: String(GAP), ...extra }, stdio: ["ignore", "inherit", "inherit"] }));
     const t = setTimeout(() => p.kill("SIGKILL"), mode === "full" ? 20 * 60_000 : 180_000);
     p.on("exit", (code) => {
       clearTimeout(t);
@@ -162,12 +175,12 @@ const row=[...document.querySelectorAll('.crane-sb-row')].find(r=>r.textContent.
 if(!row){done({error:'no row '+title});return;}
 (row.querySelector('[data-sb-nav]')||row.querySelector('button')||row).click();
 const box=()=>document.querySelector('.crane-thread-scroll');
-const check=()=>{const b=box();if(b&&b.textContent.includes(want)){requestAnimationFrame(()=>requestAnimationFrame(()=>done({ms:performance.now()-t0,rows:b.querySelectorAll('[data-event-id]').length,domNodes:document.getElementsByTagName('*').length})));}else{requestAnimationFrame(check);}};check();`;
-const STREAM = `const [sid,text,want,done]=arguments;const token=localStorage.getItem('crane_token');
+const check=()=>{if(performance.now()-t0>120000){done({error:'timeout waiting for '+want});return;}const b=box();if(b&&b.textContent.includes(want)){requestAnimationFrame(()=>requestAnimationFrame(()=>done({ms:performance.now()-t0,rows:b.querySelectorAll('[data-event-id]').length,domNodes:document.getElementsByTagName('*').length})));}else{requestAnimationFrame(check);}};check();`;
+const STREAM = `const [sid,text,want,limit,done]=arguments;const SEG_LIMIT=limit;const token=localStorage.getItem('crane_token');if(!token){done({error:'no crane_token in localStorage'});return;}
 const frames=[];let last=performance.now();let stop=false;const tick=(t)=>{frames.push(t-last);last=t;if(!stop)requestAnimationFrame(tick);};requestAnimationFrame(tick);
 const t0=performance.now();
 fetch('/api/roles/coder/sessions/'+encodeURIComponent(sid)+'/messages',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({text})}).then(r=>r.body&&r.body.cancel()).catch(()=>{});
-const check=()=>{const b=document.querySelector('.crane-thread-scroll');const running=!!document.querySelector('[aria-label="停止当前轮"]');
+const check=()=>{if(performance.now()-t0>SEG_LIMIT){stop=true;done({error:'stream did not finish',frames:frames.slice(1)});return;}const b=document.querySelector('.crane-thread-scroll');const running=!!document.querySelector('[aria-label="停止当前轮"]');
 if(b&&b.textContent.includes(want)&&!running){requestAnimationFrame(()=>{stop=true;done({durationMs:performance.now()-t0,frames:frames.slice(1)});});}else{setTimeout(check,50);}};setTimeout(check,300);`;
 const EARLIEST = `const done=arguments[arguments.length-1];const t0=performance.now();let clicks=0;const box=()=>document.querySelector('.crane-thread-scroll');
 const step=()=>{const b=[...document.querySelectorAll('button')].find(x=>/^显示更早的 \\d+ 条$/.test(x.textContent.trim()));
@@ -175,17 +188,19 @@ if(b){b.click();clicks++;requestAnimationFrame(()=>requestAnimationFrame(step));
 const el=box();el.scrollTop=0;requestAnimationFrame(()=>requestAnimationFrame(()=>done({ms:performance.now()-t0,clicks,rows:el.querySelectorAll('[data-event-id]').length,atTop:el.scrollTop===0,domNodes:document.getElementsByTagName('*').length})));};step();`;
 
 async function tauriSession(home) {
-  const driver = spawn("tauri-driver", ["--port", "4444"], { env: appEnv(home), stdio: ["ignore", "inherit", "inherit"] });
+  const driver = track(spawn("tauri-driver", ["--port", "4444"], { env: appEnv(home), stdio: ["ignore", "inherit", "inherit"] }));
   for (let i = 0; i < 60; i++) { try { await wd("GET", "/status", undefined, 2000); break; } catch { await sleep(250); } }
   const launchedAfter = Date.now();
   const sid = (await wd("POST", "/session", { capabilities: { alwaysMatch: { browserName: "wry", "tauri:options": { application: TAURI } } } }, 240_000)).sessionId;
   await wd("POST", `/session/${sid}/timeouts`, { script: 900_000 });
   const pid = findProcess("crane-desktop", launchedAfter);
-  let first = null;
-  for (let i = 0; i < 240 && !first; i++) {
-    first = await execAsync(sid, FIRST_ROW, [], 60_000).catch(() => null);
+  let first = null, firstErr = null;
+  const firstDeadline = Date.now() + 180_000;
+  while (!first && Date.now() < firstDeadline) {
+    first = await execAsync(sid, FIRST_ROW, [], 30_000).catch((e) => { firstErr = String(e?.message ?? e); return null; });
     if (!first) await sleep(250);
   }
+  if (!first) log("tauri: 180 s 内侧栏没画出第一行", firstErr ?? "");
   const quit = async () => {
     const corePid = (() => { try { return JSON.parse(readFileSync(join(home, "state", "desktop.json"), "utf8")).pid; } catch { return 0; } })();
     await wd("POST", `/session/${sid}/execute/sync`, { script: "setTimeout(()=>window.CraneDesktop&&window.CraneDesktop.quitApp(),100);return true", args: [] }).catch(() => {});
@@ -194,7 +209,7 @@ async function tauriSession(home) {
     driver.kill();
     await sleep(500);
   };
-  return { sid, pid, first, quit, driver };
+  return { sid, pid, first, firstErr, quit, driver };
 }
 
 if (TAURI) {
@@ -213,16 +228,18 @@ if (TAURI) {
   const home = freshHome("tauri-full");
   const s = await tauriSession(home);
   try {
-    if (!s.first) throw new Error("Tauri sidebar never drew a row");
+    if (!s.first) throw new Error(`Tauri sidebar never drew a row (${s.firstErr ?? "no error"})`);
     await sleep(1500);
     const lastA = seed.a.lastUserText, lastB = seed.b.lastUserText;
     const open = await execAsync(s.sid, OPEN, [seed.a.title, lastA]);
+    if (open.error) throw new Error(open.error);
     log("tauri open", JSON.stringify(open));
     results.tauri.open = open;
     await sleep(500);
     const cpu0 = treeCpu(s.pid), main0 = mainThreadsCpu(s.pid);
     const want = `流式第 ${SEGMENTS} 段。`;
-    const st = await execAsync(s.sid, STREAM, [seed.a.id, `E2E-SLOW:${SEGMENTS}@${GAP}`, want]);
+    const st = await execAsync(s.sid, STREAM, [seed.a.id, `E2E-SLOW:${SEGMENTS}@${GAP}`, want, SEGMENTS * GAP + 120_000]);
+    if (st.error) throw new Error(st.error);
     results.tauri.stream = { segments: SEGMENTS, gapMs: GAP, durationMs: r1(st.durationMs), ...frameStats(st.frames ?? []), cpuMs: r1(treeCpu(s.pid) - cpu0), mainThreadCpuMs: r1(mainThreadsCpu(s.pid) - main0) };
     log("tauri stream", JSON.stringify({ ...results.tauri.stream }));
     await sleep(500);
@@ -250,9 +267,14 @@ if (TAURI) {
     await s.quit();
   }
 }
-await model.close();
+await finish();
 
 // ------------------------------------------------------------------ gate (set before any measurement, see native-linux-status.md)
+async function finish(reason) {
+if (finished) return;
+finished = true;
+if (reason) { results.deadline = reason; log(reason); for (const c of children) { try { c.kill("SIGTERM"); } catch { /* gone */ } } }
+await Promise.race([model.close(), sleep(3000)]);
 const n = results.native ?? {}, t = results.tauri ?? {};
 const rows = [];
 const row = (name, nv, tv, absOk, absText, lowerIsBetter = true) => {
@@ -270,19 +292,20 @@ row("切换 中位数 ms", n.switch?.all?.medianMs, t.switch?.all?.medianMs, n.s
 row("切换 最大 ms", n.switch?.all?.maxMs, t.switch?.all?.maxMs, n.switch?.all?.maxMs <= 500, "≤500");
 row("内存 RSS KB（应用进程，不含 Core）", n.memory?.rssKb, t.memory?.rssKb, null, "—");
 row("内存 PSS KB（应用进程，不含 Core）", n.memory?.pssKb, t.memory?.pssKb, null, "—");
-const complete = !n.error && !t.error && n.stream?.lastRowComplete !== false;
+const complete = !reason && !n.error && !t.error && n.stream?.lastRowComplete !== false;
 results.gate = { rows, complete, pass: complete && rows.every((r) => r.pass) };
 writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 2));
 const fmt = (v) => (v == null ? "—" : String(v));
 const md = [
   "### 对话区性能门槛：原生 GTK vs Tauri（同一台 runner）", "",
-  `种子：会话 A ${seed.a.events} 个事件 / ${seed.a.turns} 轮；会话 B ${seed.b.events} 个事件。显示：${results.env.display}。`, "",
+  `种子：会话 A ${results.seed?.a?.events ?? "—"} 个事件 / ${results.seed?.a?.turns ?? "—"} 轮；会话 B ${results.seed?.b?.events ?? "—"} 个事件。显示：${results.env.display}。`, "",
   "| 项 | 原生 | Tauri | 绝对线 | 不差于 Tauri | 结论 |", "|---|---:|---:|---|---|---|",
   ...rows.map((r) => `| ${r.name} | ${fmt(r.native)} | ${fmt(r.tauri)} | ${r.absolute} | ${r.vsTauri == null ? "—" : r.vsTauri ? "是" : "否"} | ${r.pass ? "✅" : "❌"} |`),
-  "", `原生错误：${n.error ?? "无"}；Tauri 错误：${t.error ?? "无"}`, "",
+  "", `原生错误：${n.error ?? "无"}；Tauri 错误：${t.error ?? "无"}${reason ? `；中止：${reason}` : ""}`, "",
   `**门槛：${results.gate.pass ? "通过" : "未通过"}**`, "",
 ].join("\n");
 console.log(md);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
 console.log(results.gate.pass ? "GATE_PASS" : "GATE_FAIL");
 process.exit(0);
+}

@@ -20,7 +20,7 @@ use crate::{bench, conversation, sidebar};
 pub enum Msg {
     CoreReady(Result<CoreHost, String>),
     Threads(Result<Vec<ThreadRow>, String>),
-    SessionLoaded { key: String, timeline: Timeline, cursor: Cursor, running: bool, ms: u128 },
+    SessionLoaded { key: String, timeline: Timeline, cursor: Cursor, ms: u128 },
     SessionSynced { key: String, events: Vec<SessionEvent>, cursor: Cursor },
     SessionError { key: String, error: String },
     TurnEvent { key: String, event: SessionEvent },
@@ -287,7 +287,7 @@ impl App {
                 self.note(Note::ThreadsShown(rows.len()));
             }
             Msg::Threads(Err(e)) => self.toast(&format!("读取会话列表失败：{e}")),
-            Msg::SessionLoaded { key, timeline, cursor, running: _, ms } => {
+            Msg::SessionLoaded { key, timeline, cursor, ms } => {
                 let mut sessions = self.sessions.borrow_mut();
                 let Some(v) = sessions.get_mut(&key) else { return };
                 if let Some(h) = self.host.borrow().as_ref() {
@@ -505,8 +505,8 @@ impl App {
                 }
                 tl.apply_all(ev);
             }) {
-                Ok((cursor, running)) => {
-                    let _ = tx.send_blocking(Msg::SessionLoaded { key, timeline: tl, cursor, running, ms: t0.elapsed().as_millis() });
+                Ok((cursor, _running)) => {
+                    let _ = tx.send_blocking(Msg::SessionLoaded { key, timeline: tl, cursor, ms: t0.elapsed().as_millis() });
                 }
                 Err(e) => {
                     let _ = tx.send_blocking(Msg::SessionError { key, error: e.to_string() });
