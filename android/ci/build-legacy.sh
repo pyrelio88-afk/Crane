@@ -46,7 +46,7 @@ cp "$SRC/android/app/build/outputs/apk/benchmark/app-benchmark.apk" "$OUT/legacy
 ls -la "$OUT"
 # 覆盖安装前先核对签名：老版与新版 debug 包证书摘要必须相同
 SIGNER=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner | sort -V | tail -1)
-cert() { "$SIGNER" verify --print-certs "$1" | awk -F': ' '/certificate SHA-256 digest/{print $2; exit}'; }
+cert() { "$SIGNER" verify --print-certs "$1" | awk '/certificate SHA-256 digest/{print $NF; exit}'; }
 a=$(cert "$OUT/legacy-debug.apk"); b=$(cert "$HERE/app/build/outputs/apk/debug/app-debug.apk"); c=$(cert "$OUT/legacy-benchmark.apk"); d=$(cert "$HERE/app/build/outputs/apk/benchmark/app-benchmark.apk")
 echo "签名证书 SHA-256：老版 debug $a / 新版 debug $b / 老版 benchmark $c / 新版 benchmark $d"
 [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && [ "$a" = "$d" ] || { echo "老版与新版签名不一致，覆盖安装不成立"; exit 1; }

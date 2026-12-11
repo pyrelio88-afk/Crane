@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
@@ -24,6 +25,15 @@
                 <data android:scheme="crane" android:host="pair" />
             </intent-filter>
         </activity>
+        <!-- 性能门槛第 1 轮（首屏 PSS）：不在启动时初始化 EmojiCompat（它会在首帧后加载整套彩色表情字体）；
+             Android 10+ 系统字体本身能显示表情，界面文字照常 -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+        </provider>
         <!-- 网页 Bot：每种代理配置一个进程槽（ProxyController 按进程生效） -->
         <activity android:name=".BotWebSlot0" android:process=":web0" android:exported="false" android:taskAffinity="ai.crane.android.web0" />
         <activity android:name=".BotWebSlot1" android:process=":web1" android:exported="false" android:taskAffinity="ai.crane.android.web1" />

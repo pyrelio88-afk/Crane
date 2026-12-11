@@ -211,7 +211,7 @@ private fun ThreadsTab(model: AppModel) {
             val shown = l.filter { (showSettled || !it.bool("settled")) && (q.isEmpty() || it.string("title").lowercase().contains(q) || it.string("role").lowercase().contains(q)) }
                 .sortedByDescending { if (it.bool("pinned")) 1 else 0 }
             if (shown.isEmpty()) Muted(tr("没有会话。可以在「角色」里新建。", "No conversations. Start one under Roles."))
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize().testTag("threads_list")) {
                 items(shown, key = { it.string("key") }) { t ->
                     val room = t.str("kind") == "room"
                     val bits = ArrayList<String>()
@@ -311,7 +311,7 @@ fun SessionsScreen(model: AppModel, s: Screen.Sessions) {
         val l = list
         if (l == null) Muted(tr("正在加载对话…", "Loading conversations…"))
         else if (l.isEmpty()) Muted(tr("还没有历史对话，点击上方新建即可。", "No conversations yet. Start one above."))
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f).testTag("sessions_list")) {
             items(l ?: emptyList(), key = { it.string("id") }) { sess ->
                 val title = sess.string("title").ifEmpty { sess.string("id") }
                 val detail = (if (sess.bool("running")) tr("执行中 · ", "Running · ") else "") + sess.int("pendingApprovals") + tr(" 项待批准", " pending")

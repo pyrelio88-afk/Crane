@@ -39,7 +39,8 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class FeatureUiTest {
-    @get:Rule val compose = createEmptyComposeRule()
+    @get:Rule(order = 1) val compose = createEmptyComposeRule()
+    @get:Rule(order = 0) val dump = DumpOnFailure { compose }
     private var scenario: ActivityScenario<MainActivity>? = null
 
     @Before fun clean() { TestStore.wipe(); UiPrefs.zh = false }
@@ -56,7 +57,7 @@ class FeatureUiTest {
         SecureStore(TestStore.context).write(ServerList.of(listOf(rec)))
         launch()
         waitTag("server_" + rec.deviceId)
-        compose.onNodeWithTag("server_" + rec.deviceId).performClick()
+        compose.tap("server_" + rec.deviceId)
         waitTag("tab_0")
         return rec
     }
@@ -64,23 +65,23 @@ class FeatureUiTest {
     @Test fun pairThroughUiChatModesCopyAndThreads() {
         CiCore.require()
         launch()
-        waitTag("pair_open"); compose.onNodeWithTag("pair_open").performClick()
+        waitTag("pair_open"); compose.tap("pair_open")
         compose.onNodeWithTag("pair_origin").performTextInput(CiCore.base!!)
         compose.onNodeWithTag("pair_code").performTextInput(CiCore.newPairCode())
-        compose.onNodeWithTag("pair_submit").performClick()
+        compose.tap("pair_submit")
         waitTag("pair_check_ok")
         compose.onNodeWithText("Paired").assertExists()
-        compose.onNodeWithTag("pair_check_ok").performClick()
+        compose.tap("pair_check_ok")
         // 角色 → coder → 新建对话 → 发送
-        compose.onNodeWithTag("tab_1").performClick()
-        waitTag("role_coder"); compose.onNodeWithTag("role_coder").performClick()
-        waitTag("session_new"); compose.onNodeWithTag("session_new").performClick()
+        compose.tap("tab_1")
+        waitTag("role_coder"); compose.tap("role_coder")
+        waitTag("session_new"); compose.tap("session_new")
         waitTag("composer")
         compose.onNodeWithTag("composer").performTextInput("UI 测试你好")
-        compose.onNodeWithTag("send").performClick()
+        compose.tap("send")
         waitText("轮回复", 60_000)
         // 模式切换：Core 记一条 mode 事件，时间线显示
-        compose.onNodeWithTag("mode_plan").performClick()
+        compose.tap("mode_plan")
         waitText("Mode → plan")
         // 长按复制整条
         compose.onAllNodesWithText("轮回复", substring = true).onFirst().performTouchInput { longClick() }
@@ -88,21 +89,21 @@ class FeatureUiTest {
         waitText("Copied", 5_000)
         // 统一会话列表能看到它，并能置顶
         repeat(2) { scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
-        compose.onNodeWithTag("tab_0").performClick()
+        compose.tap("tab_0")
         waitText("UI 测试你好")
     }
 
     @Test fun poolPurposeMustBeChosenAndIsLocked() {
         val rec = pairedLaunch()
-        compose.onNodeWithTag("tab_2").performClick()
-        waitTag("channel_new"); compose.onNodeWithTag("channel_new").performClick()
+        compose.tap("tab_2")
+        waitTag("channel_new"); compose.tap("channel_new")
         waitTag("channel_create")
         compose.onNodeWithTag("channel_create").assertIsNotEnabled()
         compose.onNodeWithTag("channel_name").performTextInput("UI 渠道")
         compose.onNodeWithTag("channel_key").performTextInput("sk-ui-synthetic-placeholder-0000")
         compose.onNodeWithTag("channel_create").assertIsNotEnabled() // 用途默认不选
-        compose.onNodeWithTag("purpose_bot").performClick()
-        compose.onNodeWithTag("channel_create").assertIsEnabled().performClick()
+        compose.tap("purpose_bot")
+        compose.onNodeWithTag("channel_create").assertIsEnabled(); compose.tap("channel_create")
         waitTag("channel_purpose")
         waitText("For Bots")
         waitText("locked after creation")
@@ -117,30 +118,30 @@ class FeatureUiTest {
 
     @Test fun settingsServerNameAndForget() {
         val rec = pairedLaunch()
-        compose.onNodeWithTag("tab_3").performClick()
+        compose.tap("tab_3")
         waitTag("settings_server_name")
         Thread.sleep(2500) // 等设置读回来再改，避免被异步回填覆盖
         compose.onNodeWithTag("settings_server_name").performTextClearance()
         compose.onNodeWithTag("settings_server_name").performTextInput("UI-改名")
-        compose.onNodeWithTag("settings_save").performClick()
+        compose.tap("settings_save")
         waitText("Saved", 10_000)
         assertEquals("UI-改名", CoreApi(CoreClient(rec)).settings().value("serverName"))
-        compose.onNodeWithTag("forget").performClick()
-        waitTag("confirm_forget"); compose.onNodeWithTag("confirm_forget").performClick()
+        compose.tap("forget")
+        waitTag("confirm_forget"); compose.tap("confirm_forget")
         waitTag("pair_open")
         assertTrue(SecureStore(TestStore.context).read().records.none { it.deviceId == rec.deviceId })
     }
 
     @Test fun longSessionOpensAtLatestAndJumpsToEarliest() {
         pairedLaunch()
-        compose.onNodeWithTag("tab_1").performClick()
-        waitTag("role_coder"); compose.onNodeWithTag("role_coder").performClick()
-        waitTag("session_long-a"); compose.onNodeWithTag("session_long-a").performClick()
+        compose.tap("tab_1")
+        waitTag("role_coder"); compose.tap("role_coder")
+        compose.tapInList("sessions_list", "session_long-a")
         waitText("长会话A末条标记", 60_000)
-        compose.onNodeWithTag("jump_earliest").performClick()
+        compose.tap("jump_earliest")
         waitText("长对话起点A", 20_000)
         waitTag("jump_latest")
-        compose.onNodeWithTag("jump_latest").performClick()
+        compose.tap("jump_latest")
         waitText("长会话A末条标记", 20_000)
     }
 
@@ -151,10 +152,10 @@ class FeatureUiTest {
         waitTag("recovery")
         Thread.sleep(1500)
         assertEquals("恢复页不得改动原数据", before, TestStore.fileDigest())
-        compose.onNodeWithTag("recovery_repair").performClick()
+        compose.tap("recovery_repair")
         waitTag("recovery_confirm")
         assertEquals("确认前仍不改动", before, TestStore.fileDigest())
-        compose.onNodeWithTag("recovery_confirm").performClick()
+        compose.tap("recovery_confirm")
         waitTag("pair_origin")
         assertEquals(null, TestStore.rawBlob())
     }

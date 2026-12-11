@@ -86,8 +86,9 @@ class ChatController(
                     opened = true
                     publishRows(full = true, runningFromServer = run)
                     val ms = SystemClock.elapsedRealtime() - t0
+                    android.util.Log.i("CraneChat", "open $rid/$sid rows=${reducer.rows.size} cursor=${cursor.id} running=$run ${ms}ms")
                     main.post { openMs = ms }
-                } catch (e: Exception) { fail(e); return@execute }
+                } catch (e: Exception) { android.util.Log.w("CraneChat", "open failed $rid/$sid", e); fail(e); return@execute }
             } else {
                 try {
                     val (cur, run) = TimelineSync.sync(api.client, path, cursor) { evs, c, replace -> if (replace) { reducer.reset(); publishedRows = emptyList(); rowStart.clear(); publishedBlockCount = 0 }; reducer.applyAll(evs); cursor = c }
@@ -112,6 +113,7 @@ class ChatController(
         stream = SessionStream(api.client, rid, sid, cursor.id, cursor.epoch, object : SessionStream.Listener {
             override fun onEvent(event: JsonObject) { worker.execute { handleEvent(event) } }
             override fun onState(state: StreamState) {
+                android.util.Log.i("CraneChat", "stream $rid/$sid $state")
                 main.post {
                     when (state) {
                         StreamState.Unauthorized -> unauthorized = true
@@ -251,8 +253,8 @@ class ChatController(
         val m = mode
         running = true
         io.execute {
-            try { api.send(rid, sid, text, m, images, model, providerInstanceId) }
-            catch (e: Exception) { main.post { running = false; error = e.message; onFail(text) } }
+            try { api.send(rid, sid, text, m, images, model, providerInstanceId); android.util.Log.i("CraneChat", "sent $rid/$sid") }
+            catch (e: Exception) { android.util.Log.w("CraneChat", "send failed $rid/$sid", e); main.post { running = false; error = e.message; onFail(text) } }
         }
     }
 
