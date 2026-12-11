@@ -7,7 +7,7 @@ final class CraneMacRoomUITests: XCTestCase {
     func testOpenRoomAndPost() throws {
         let f = try UITestFixture.load()
         let title = "群聊测试-\(Int(Date().timeIntervalSince1970) % 100000)"
-        try f.api("POST", "/api/rooms", ["members": [String](), "title": title])
+        try f.api("POST", "/api/rooms", ["members": ["coder", "companion"], "title": title])
         let app = XCUIApplication()
         f.configure(app)
         app.launch()
