@@ -69,7 +69,8 @@ pub fn factory() -> gtk::SignalListItemFactory {
             body.set_text(&text);
         }
         body.set_visible(!text.is_empty());
-        root.update_property(&[gtk::accessible::Property::Label(&format!("{who}：{}", crane_client::timeline::preview(&text, 200)))]);
+        // What AT-SPI (dogtail, screen readers) sees: the list item's own label (a label on the inner box is not exposed).
+        item.set_accessible_label(&format!("{who}：{}", crane_client::timeline::preview(&text, 200)));
     });
     f
 }

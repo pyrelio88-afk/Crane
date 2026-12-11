@@ -56,7 +56,7 @@ pub fn factory() -> gtk::SignalListItemFactory {
         let kind = if t.is_room() { "群聊" } else { t.role.as_deref().unwrap_or("会话") };
         sub.set_text(&if state.is_empty() { kind.to_string() } else { format!("{kind} · {state}") });
         // What AT-SPI (dogtail) sees: one accessible label per row.
-        row.update_property(&[gtk::accessible::Property::Label(&display)]);
+        item.set_accessible_label(&display);
     });
     f
 }
