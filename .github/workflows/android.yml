@@ -91,6 +91,11 @@ jobs:
           sleep 1; cat android/build/test-proxies.log
       - name: 构建新版（debug / benchmark / 测试 / 性能驱动）与老版 APK（同一 debug 签名）
         run: |
+          # 老版（AGP 8.7）与新版（AGP 9.5）各自找默认 debug keystore 的位置不一定相同：生成一把，两边显式共用
+          export CRANE_CI_DEBUG_KEYSTORE="$RUNNER_TEMP/crane-ci-debug.keystore"
+          keytool -genkeypair -keystore "$CRANE_CI_DEBUG_KEYSTORE" -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -storetype PKCS12 >/dev/null
+          echo "CRANE_CI_DEBUG_KEYSTORE=$CRANE_CI_DEBUG_KEYSTORE" >> "$GITHUB_ENV"
           ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleBenchmark :perfdriver:assembleDebug :perfdriver:assembleDebugAndroidTest
           bash ci/build-legacy.sh
       - name: AVD 缓存

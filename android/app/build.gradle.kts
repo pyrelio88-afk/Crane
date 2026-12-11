@@ -18,6 +18,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // CI 显式指定同一把 debug 签名（老版 / 新版两次构建共用），覆盖安装才成立；本地不设变量时照旧用默认 debug 签名
+    System.getenv("CRANE_CI_DEBUG_KEYSTORE")?.let { ks ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(ks); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+        }
+    }
+
     buildTypes {
         // 性能实测用：与 release 相同的 R8/不可调试配置，用 debug 签名（与 debug 包同一签名，可互相覆盖安装）
         create("benchmark") {

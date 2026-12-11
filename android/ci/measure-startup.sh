@@ -16,16 +16,20 @@ for i in $(seq 1 "$RUNS"); do
   times+=("$t")
 done
 sleep 3
-pss=$(adb shell dumpsys meminfo "$PKG" | tr -d '\r' | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL /{print $2; exit}')
+mi=$(adb shell dumpsys meminfo "$PKG" | tr -d '\r')
+pss=$(echo "$mi" | awk '/TOTAL PSS:/{print $3; exit} /^ *TOTAL /{print $2; exit}')
+# App Summary 分项（Java Heap / Native Heap / Code / Stack / Graphics / Private Other / System），供定位内存去处
+summary=$(echo "$mi" | awk '/App Summary/{f=1;next} f&&/TOTAL/{exit} f&&/:/{sub(/^ +/,""); split($0,a,":"); gsub(/^ +/,"",a[2]); split(a[2],b," "); printf "%s=%s;", a[1], b[1]}')
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
-python3 - "$OUT" "$LABEL" "$api" "${pss:-0}" "$COMPILE" "${times[@]}" <<'PY'
+python3 - "$OUT" "$LABEL" "$api" "${pss:-0}" "$COMPILE" "$summary" "${times[@]}" <<'PY'
 import json, statistics, sys
-out, label, api, pss, compile_, *ts = sys.argv[1:]
+out, label, api, pss, compile_, summary, *ts = sys.argv[1:]
 ts = [int(t) for t in ts]
 warm = ts[1:] if len(ts) > 1 else ts
 r = {"label": label, "apiLevel": int(api), "coldStartTotalTimeMs": ts,
      "coldStartMedianMs": statistics.median(warm), "coldStartFirstRunMs": ts[0],
-     "firstScreenPssKb": int(pss), "compile": compile_}
+     "firstScreenPssKb": int(pss), "compile": compile_,
+     "pssBreakdownKb": {k.strip(): int(v) for k, v in (x.split("=") for x in summary.split(";") if "=" in x) if v.strip().isdigit()}}
 json.dump(r, open(out, "w"), ensure_ascii=False, indent=2)
 print(json.dumps(r, ensure_ascii=False))
 PY
