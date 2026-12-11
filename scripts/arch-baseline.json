@@ -24,7 +24,7 @@
     "src/rooms.ts": 804,
     "src/routing.ts": 573,
     "src/runtimes/external.ts": 885,
-    "src/server.ts": 3086,
+    "src/server.ts": 3085,
     "src/session.ts": 454,
     "src/tools/guard.ts": 843,
     "src/tools/zotero.ts": 1085,
