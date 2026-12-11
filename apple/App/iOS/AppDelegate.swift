@@ -83,10 +83,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             LaunchMarks.mark("threadsLoaded")
             let c = MobileCoordinator(model: model)
             coordinator = c
-            window?.rootViewController = c.split
-            // iPhone starts collapsed; without an explicit show(.primary) XCUITest sometimes lands on the
-            // empty conversation column and never sees sidebar cells (dump only shows the application).
-            c.split.show(.primary)
+            window?.rootViewController = c.root
             c.sidebar.reload()
             window?.layoutIfNeeded()
             c.sidebar.tableView.layoutIfNeeded()
@@ -121,21 +118,28 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
     let split = UISplitViewController(style: .doubleColumn)
     let sidebar: SidebarViewController
     let conversation: ConversationViewController
+    /// iPhone: a single nav stack (list → conversation). UISplitViewController's compact column was
+    /// landing on an empty secondary and XCUITest only saw a dead application after the process died.
+    private let phoneNav: UINavigationController?
+    var root: UIViewController { phoneNav ?? split }
 
     init(model: ChatModel) {
         self.model = model
         sidebar = SidebarViewController(model: model)
         conversation = ConversationViewController(model: model)
+        let onPhone = UIDevice.current.userInterfaceIdiom == .phone
+        phoneNav = onPhone ? UINavigationController(rootViewController: sidebar) : nil
         super.init()
-        split.preferredDisplayMode = .oneBesideSecondary
-        split.preferredSplitBehavior = .tile
-        // Nav stacks are required: the sidebar's search / 新会话 / Bot buttons live on navigationItem, and
-        // UISearchController without a UINavigationController was terminating the app under XCUITest.
-        split.setViewController(UINavigationController(rootViewController: sidebar), for: .primary)
-        split.setViewController(UINavigationController(rootViewController: conversation), for: .secondary)
-        split.delegate = self
-        // Prefer the list when the columns first appear (iPhone compact width).
-        split.preferredPrimaryColumnWidthFraction = 0.35
+        if !onPhone {
+            split.preferredDisplayMode = .oneBesideSecondary
+            split.preferredSplitBehavior = .tile
+            // Nav stacks are required: the sidebar's search / 新会话 / Bot buttons live on navigationItem, and
+            // UISearchController without a UINavigationController was terminating the app under XCUITest.
+            split.setViewController(UINavigationController(rootViewController: sidebar), for: .primary)
+            split.setViewController(UINavigationController(rootViewController: conversation), for: .secondary)
+            split.delegate = self
+            split.preferredPrimaryColumnWidthFraction = 0.35
+        }
         model.onThreadsChanged = { [weak self] in self?.sidebar.reload() }
         model.onTimelineChanged = { [weak self] s, c in self?.conversation.timelineChanged(s, c) }
         model.onApprovalsChanged = { [weak self] in self?.conversation.approvalsChanged() }
@@ -143,18 +147,41 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
         sidebar.onNewSession = { [weak self] in self?.newSession() }
         sidebar.onDeleted = { [weak self] t in
             guard let self, let path = t.sessionPath, self.conversation.state?.path == path else { return }
-            self.split.show(.primary)
+            self.showList()
         }
     }
 
-    /// On iPhone start on the list, not on an empty conversation.
+    /// On iPad start on the list, not on an empty conversation.
     func splitViewController(_ svc: UISplitViewController, topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column) -> UISplitViewController.Column {
         .primary
     }
 
+    private func showList() {
+        if let phoneNav {
+            phoneNav.popToRootViewController(animated: true)
+        } else {
+            split.show(.primary)
+        }
+    }
+
+    private func showConversation(animated: Bool) {
+        if let phoneNav {
+            if phoneNav.topViewController !== conversation {
+                // Avoid pushing the same VC twice after a previous open.
+                if conversation.navigationController != nil {
+                    phoneNav.popToViewController(conversation, animated: animated)
+                } else {
+                    phoneNav.pushViewController(conversation, animated: animated)
+                }
+            }
+        } else {
+            split.show(.secondary)
+        }
+    }
+
     func open(_ t: ThreadRow) {
         guard let path = t.sessionPath else { return }
-        split.show(.secondary)
+        showConversation(animated: true)
         Task { try? await conversation.open(path: path, title: t.displayTitle) }
     }
 
@@ -183,7 +210,7 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
 
     func perfOpen(path: String, title: String) async throws {
         sidebar.select(path: path)
-        split.show(.secondary)
+        showConversation(animated: false)
         try await conversation.open(path: path, title: title)
     }
 

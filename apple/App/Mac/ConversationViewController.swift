@@ -41,6 +41,9 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
     private var updatedIds = Set<String>()
     private var flushQueued = false
     private var openToken = 0
+    /// Sum of row heights (estimates or measured). Avoids `tableView.rect(ofRow:)` / `tile()` over 6k rows every stream frame.
+    private var contentHeight: CGFloat = 0
+    private var lastRowHeight: CGFloat = 0
     private var approvalHeight: NSLayoutConstraint!
     private var shownApproval: PendingApproval?
 
@@ -180,6 +183,7 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         if cache.setWidth(rowWidth), !items.isEmpty {
             let anchor = following ? nil : currentAnchor()
             ensureMeasured(visibleWindow(margin: 10))
+            recomputeContentHeight()
             withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count)) }
             restore(anchor)
         }
@@ -213,11 +217,19 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         updatedIds.removeAll()
         following = true
         premeasureBottom()
+        recomputeContentHeight()
         tableView.reloadData()
         scrollToBottom()
         ensureAround()
         updateButtons()
         approvalsChanged()
+    }
+
+    private func recomputeContentHeight() {
+        var sum: CGFloat = 0
+        for it in items { sum += cache.heightOrEstimate(it) }
+        contentHeight = sum
+        lastRowHeight = items.last.map { cache.heightOrEstimate($0) } ?? 0
     }
 
     /// Measures the newest rows that fill the viewport (plus a screen of overscan) before the table is reloaded.
@@ -413,6 +425,20 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         items = newItems
         let updated = updatedIds
         updatedIds.removeAll()
+        // Streaming row → final assistant row with the same text: keep the laid-out height and reload in place
+        // (remove+insert over 6k rows was a 100–200 ms structural frame at end of stream).
+        if prefix == old.count - 1, newItems.count == old.count, old[prefix].id == "live", !newItems[prefix].isStreaming,
+           newItems[prefix].kind == old[prefix].kind, newItems[prefix].text == old[prefix].text {
+            if let h = cache.cachedHeight(old[prefix]) { cache.setHeight(h, for: newItems[prefix]) }
+            else if cache.cachedHeight(newItems[prefix]) == nil { cache.measure(newItems[prefix]) }
+            lastRowHeight = cache.heightOrEstimate(newItems[prefix])
+            withoutAnimation {
+                tableView.reloadData(forRowIndexes: IndexSet(integer: prefix), columnIndexes: IndexSet(integer: 0))
+            }
+            restore(anchor)
+            statusLabel.stringValue = (state?.running ?? false) ? "运行中" : ""
+            return
+        }
         // the streamed row becomes the final assistant row with the same text: it is already laid out at that height
         if prefix == old.count - 1, old[prefix].id == "live", prefix < newItems.count, !newItems[prefix].isStreaming,
            newItems[prefix].kind == old[prefix].kind, newItems[prefix].text == old[prefix].text,
@@ -438,6 +464,7 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
                 tableView.noteHeightOfRows(withIndexesChanged: reload)
             }
         }
+        recomputeContentHeight()
         restore(anchor)
         statusLabel.stringValue = (state?.running ?? false) ? "运行中" : ""
     }
@@ -447,18 +474,27 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         let row = items.count - 1
         guard row >= 0 else { return }
         let item = items[row]
+        let previous = lastRowHeight
         if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? MessageRowView,
            cell.appendLive(fullText: item.text) {
             let h = Theme.rowHeight(textHeight: cell.laidOutTextHeight(), kind: item.kind)
-            let current = tableView.rect(ofRow: row).height
             cache.setHeight(h, for: item)
-            if abs(h - current) > 0.5 { withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) } }
+            lastRowHeight = h
+            if abs(h - previous) > 0.5 {
+                contentHeight += h - previous
+                withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) }
+                if following { scrollToBottom() }
+            }
+            // same line height: glyphs already updated in the text storage; skip tile/scroll
         } else {
             // not on screen (the user is reading further up): remember an estimate; it is measured when shown
-            cache.setHeight(cache.heightOrEstimate(item), for: item)
+            let h = cache.heightOrEstimate(item)
+            cache.setHeight(h, for: item)
+            contentHeight += h - previous
+            lastRowHeight = h
             withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) }
+            if following { scrollToBottom() }
         }
-        if following { scrollToBottom() }
     }
 
     // MARK: table
@@ -484,7 +520,8 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
     // MARK: scrolling and anchoring
 
     @objc private func boundsChanged(_ note: Notification) {
-        if programmaticScroll == 0 { following = isAtBottom }
+        if programmaticScroll > 0 { return }
+        following = isAtBottom
         ensureAround()
     }
 
@@ -506,7 +543,11 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         for r in range where cache.cachedHeight(items[r]) == nil {
             let est = cache.heightOrEstimate(items[r])
             let h = cache.measure(items[r])
-            if abs(h - est) > 0.5 { changed.insert(r) }
+            if abs(h - est) > 0.5 {
+                changed.insert(r)
+                contentHeight += h - est
+                if r == items.count - 1 { lastRowHeight = h }
+            }
         }
         return changed
     }
@@ -519,10 +560,10 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         return lo..<max(lo, hi)
     }
 
-    private var documentHeight: CGFloat { items.isEmpty ? 0 : tableView.rect(ofRow: items.count - 1).maxY }
+    private var documentHeight: CGFloat { contentHeight }
 
     private var isAtBottom: Bool {
-        scrollView.contentView.bounds.maxY >= documentHeight - 24
+        scrollView.contentView.bounds.maxY >= contentHeight - 24
     }
 
     private func currentAnchor() -> (row: Int, offset: CGFloat)? {
@@ -546,8 +587,8 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
     private func scroll(toY y: CGFloat) {
         programmaticScroll += 1
         defer { programmaticScroll -= 1 }
-        tableView.tile()
-        let maxY = max(0, documentHeight - scrollView.contentView.bounds.height)
+        // Do not call tableView.tile() here: with thousands of rows it walks the height cache every stream frame.
+        let maxY = max(0, contentHeight - scrollView.contentView.bounds.height)
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y), maxY)))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }

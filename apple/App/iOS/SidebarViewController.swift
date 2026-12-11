@@ -37,8 +37,16 @@ final class SidebarViewController: UITableViewController, UISearchResultsUpdatin
         search.obscuresBackgroundDuringPresentation = false
         search.searchBar.placeholder = "搜索会话"
         search.searchBar.searchTextField.accessibilityIdentifier = "sidebar-search"
-        navigationItem.searchController = search
+        // Install after the nav is in a window. Setting searchController too early under XCUITest has
+        // terminated ai.crane.mobile before any thread- cell appeared.
         navigationItem.hidesSearchBarWhenScrolling = false
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if navigationItem.searchController == nil {
+            navigationItem.searchController = search
+        }
     }
 
     func updateSearchResults(for searchController: UISearchController) { reload() }

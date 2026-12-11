@@ -89,3 +89,4 @@ console.log(md);
 writeFileSync(join(OUT, "summary.md"), md);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
 writeFileSync(join(OUT, "gate.json"), JSON.stringify({ pass, runs }, null, 2));
+if (!pass) process.exitCode = 1;

@@ -311,6 +311,16 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
         items = newItems
         let updated = updatedIds
         updatedIds.removeAll()
+        if prefix == old.count - 1, newItems.count == old.count, old[prefix].id == "live", !newItems[prefix].isStreaming,
+           newItems[prefix].kind == old[prefix].kind, newItems[prefix].text == old[prefix].text {
+            if let h = cache.cachedHeight(old[prefix]) { cache.setHeight(h, for: newItems[prefix]) }
+            else if cache.cachedHeight(newItems[prefix]) == nil { cache.measure(newItems[prefix]) }
+            UIView.performWithoutAnimation {
+                tableView.reloadRows(at: [IndexPath(row: prefix, section: 0)], with: .none)
+            }
+            if following { scrollToBottom() }
+            return
+        }
         // the streamed row becomes the final assistant row with the same text: it is already laid out at that height
         if prefix == old.count - 1, old[prefix].id == "live", prefix < newItems.count, !newItems[prefix].isStreaming,
            newItems[prefix].kind == old[prefix].kind, newItems[prefix].text == old[prefix].text,
@@ -347,11 +357,13 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
                     tableView.beginUpdates()
                     tableView.endUpdates()
                 }
+                if following { tableView.scrollToRow(at: ip, at: .bottom, animated: false) }
             }
+            // same line height: text storage already updated; skip scroll
         } else {
             cache.setHeight(cache.heightOrEstimate(item), for: item)
+            if following { tableView.scrollToRow(at: ip, at: .bottom, animated: false) }
         }
-        if following { tableView.scrollToRow(at: ip, at: .bottom, animated: false) }
     }
 
     // MARK: table
@@ -365,8 +377,23 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
         guard indexPath.row < items.count else { return 44 }
+        // Estimates for off-screen rows: measuring every row on reload (6k+) blows past the open-long gate.
+        // Visible rows are measured in premeasureBottom / willDisplay.
+        return cache.heightOrEstimate(items[indexPath.row])
+    }
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard indexPath.row < items.count else { return }
         let item = items[indexPath.row]
-        return cache.cachedHeight(item) ?? cache.measure(item)
+        guard cache.cachedHeight(item) == nil else { return }
+        let est = cache.heightOrEstimate(item)
+        let h = cache.measure(item)
+        if abs(h - est) > 0.5 {
+            UIView.performWithoutAnimation {
+                tableView.beginUpdates()
+                tableView.endUpdates()
+            }
+        }
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
