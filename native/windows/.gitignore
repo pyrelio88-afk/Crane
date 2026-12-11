@@ -4,3 +4,5 @@ out/
 .core/
 *.user
 TestResults/
+bench/.deps/
+.tauri/

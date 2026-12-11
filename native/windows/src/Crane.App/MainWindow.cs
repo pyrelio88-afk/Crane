@@ -13,9 +13,9 @@ namespace Crane.App;
 /// 主窗口：左侧会话列表，右侧对话区 + 输入区。所有界面都在这一个窗口里（多窗口有内存泄漏，microsoft-ui-xaml#9063）。
 /// 启动：单 Core 检查 → 拉起 Core → 握手 → 拉会话列表 → 接全局事件流。
 /// </summary>
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
-    internal readonly DispatcherQueue Dispatcher;
+    internal readonly DispatcherQueue UiQueue;
     internal readonly SidebarView Sidebar = new();
     internal readonly TimelineView Timeline = new();
     internal readonly ComposerView Composer = new();
@@ -32,7 +32,7 @@ public sealed class MainWindow : Window
     private bool _phoneUpdating;
 
     internal CoreHost? Host { get; private set; }
-    internal SessionFeed? Current { get; private set; }
+    internal SessionFeed? Feed { get; private set; }
     internal readonly Bench? Bench;
     internal readonly DesktopPrefs Prefs = new();
     /// <summary>最多同时留几个会话在内存里（切回来不用重新读）。</summary>
@@ -40,7 +40,7 @@ public sealed class MainWindow : Window
 
     public MainWindow()
     {
-        Dispatcher = DispatcherQueue.GetForCurrentThread();
+        UiQueue = DispatcherQueue.GetForCurrentThread();
         Title = "Crane";
         Bench = Bench.FromEnvironment(this);
         BuildLayout();
@@ -53,7 +53,7 @@ public sealed class MainWindow : Window
 
     internal void Post(Action a)
     {
-        if (!Dispatcher.TryEnqueue(() => a())) AppLog.Write("dispatcher refused a work item");
+        if (!UiQueue.TryEnqueue(() => a())) AppLog.Write("dispatcher refused a work item");
     }
 
     private void BuildLayout()
@@ -120,7 +120,7 @@ public sealed class MainWindow : Window
         Sidebar.Selected += t => _ = OpenThreadAsync(t);
         Sidebar.NewSession += () => _ = NewSessionAsync();
         Composer.Send += text => _ = SendAsync(text);
-        Composer.Stop += () => { if (Current != null) _ = Current.CancelAsync(); };
+        Composer.Stop += () => { if (Feed != null) _ = Feed.CancelAsync(); };
         _phone.Toggled += (_, _) => { if (!_phoneUpdating) _ = SetPhoneAccessAsync(_phone.IsOn); };
     }
 
@@ -162,7 +162,8 @@ public sealed class MainWindow : Window
             Bench?.Fail("core_start", e.Message);
             return;
         }
-        _placeholder.Text = "从左侧选一个会话，或新建一个。";
+        _placeholder.Text = "";
+        Sidebar.CanCreate = true;
         RestartBus();
         await RefreshThreadsAsync();
         Bench?.OnCoreReady();
@@ -196,9 +197,9 @@ public sealed class MainWindow : Window
             using var doc = await Host.Client.GetAsync("/api/threads");
             var threads = ThreadInfo.ParseList(doc.RootElement);
             Sidebar.SetThreads(threads);
-            if (Current != null && threads.FirstOrDefault(t => t.Key == Current.Thread.Key) is { } t)
+            if (Feed != null && threads.FirstOrDefault(t => t.Key == Feed.Thread.Key) is { } t)
             {
-                Current.Thread = t;
+                Feed.Thread = t;
                 _title.Text = t.Title;
             }
         }
@@ -215,7 +216,7 @@ public sealed class MainWindow : Window
         Sidebar.Select(thread.Key, raise: false);
         _title.Text = thread.Title;
         _subtitle.Text = "";
-        if (Current != null) Current.Changed -= OnFeedChanged;
+        if (Feed != null) Feed.Changed -= OnFeedChanged;
         if (!_feeds.TryGetValue(thread.Key, out var entry))
         {
             var feed = new SessionFeed(Host.Client, thread, Post);
@@ -223,8 +224,8 @@ public sealed class MainWindow : Window
             _feeds[thread.Key] = entry;
         }
         Touch(thread.Key);
-        Current = entry.Feed;
-        Current.Changed += OnFeedChanged;
+        Feed = entry.Feed;
+        Feed.Changed += OnFeedChanged;
         Composer.InputEnabled = true;
         if (!entry.Feed.Loaded)
         {
@@ -241,7 +242,7 @@ public sealed class MainWindow : Window
                 return;
             }
             entry.Feed.StartLive();
-            if (Current != entry.Feed) return; // 读的时候用户又点了别的
+            if (Feed != entry.Feed) return; // 读的时候用户又点了别的
         }
         _placeholder.Visibility = Visibility.Collapsed;
         Timeline.Show(entry.Feed.Rows, entry.State, "row:");
@@ -268,15 +269,15 @@ public sealed class MainWindow : Window
 
     private void UpdateHeader()
     {
-        if (Current == null) return;
-        Composer.Running = Current.Running;
-        _subtitle.Text = (Current.Running ? "运行中 · " : "") + $"{Current.Model.Count} 项";
+        if (Feed == null) return;
+        Composer.Running = Feed.Running;
+        _subtitle.Text = (Feed.Running ? "运行中 · " : "") + $"{Feed.Model.Count} 项";
     }
 
     internal async Task SendAsync(string text)
     {
-        if (Current == null) return;
-        try { await Current.SendAsync(text); }
+        if (Feed == null) return;
+        try { await Feed.SendAsync(text); }
         catch (CoreApiException e) { ShowInfo(e.Message); }
         catch (HttpRequestException e) { ShowInfo("发送失败：" + e.Message); }
     }

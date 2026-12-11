@@ -19,6 +19,7 @@
     <PublishTrimmed>true</PublishTrimmed>
     <InvariantGlobalization>false</InvariantGlobalization>
     <EnableMsixTooling>false</EnableMsixTooling>
+    <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Version>0.11.0</Version>
     <Product>Crane</Product>

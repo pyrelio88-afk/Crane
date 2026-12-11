@@ -1,7 +1,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using Windows.UI;
+using Color = Windows.UI.Color;
 
 namespace Crane.App;
 

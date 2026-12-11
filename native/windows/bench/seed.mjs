@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const SYNTHETIC_KEY = "sk-bench-synthetic-placeholder-0000";
+export const SYNTHETIC_KEY = "sk-bench-synthetic-placeholder-00";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);

@@ -8,11 +8,14 @@ using Microsoft.UI.Xaml.Media;
 namespace Crane.App;
 
 /// <summary>侧栏：会话列表（置顶在前，其余按更新时间）。会话数在几百以内，用普通列表；每行一个按钮，UIA 名称就是标题。</summary>
-internal sealed class SidebarView : Grid
+internal sealed partial class SidebarView : Grid
 {
     private readonly StackPanel _list = new() { Spacing = 2, Padding = new Thickness(8, 4, 8, 8) };
     private readonly Dictionary<string, (Button Button, TextBlock Title, TextBlock Status)> _rows = [];
-    private readonly TextBlock _empty = new() { Text = "还没有会话", Foreground = Theme.TextTertiary, Margin = new Thickness(16, 8, 16, 8) };
+    private readonly TextBlock _empty = new() { Margin = new Thickness(16, 8, 16, 8) }; // 空列表占位（不放说明文字）
+    private readonly Button _add = new() { Content = "新建会话", FontSize = 12.5, Padding = new Thickness(10, 4, 10, 5), IsEnabled = false };
+    /// <summary>Core 就绪后才能新建。</summary>
+    public bool CanCreate { set => _add.IsEnabled = value; }
     private string? _selected;
 
     public event Action<ThreadInfo>? Selected;
@@ -30,11 +33,10 @@ internal sealed class SidebarView : Grid
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.Children.Add(new TextBlock { Text = "Crane", FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        var add = new Button { Content = "新建会话", FontSize = 12.5, Padding = new Thickness(10, 4, 10, 5) };
-        AutomationProperties.SetAutomationId(add, "NewSession");
-        add.Click += (_, _) => NewSession?.Invoke();
-        SetColumn(add, 1);
-        header.Children.Add(add);
+        AutomationProperties.SetAutomationId(_add, "NewSession");
+        _add.Click += (_, _) => NewSession?.Invoke();
+        SetColumn(_add, 1);
+        header.Children.Add(_add);
         Children.Add(header);
         var scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         AutomationProperties.SetAutomationId(scroll, "ThreadList");
@@ -71,7 +73,7 @@ internal sealed class SidebarView : Grid
             var captured = t;
             SetHandler(row.Button, captured);
             var at = _list.Children.IndexOf(row.Button);
-            var want = i + 1; // 0 是「还没有会话」
+            var want = i + 1; // 0 是空列表占位
             if (at != want)
             {
                 if (at >= 0) _list.Children.RemoveAt(at);

@@ -9,7 +9,7 @@ using Windows.UI.Core;
 namespace Crane.App;
 
 /// <summary>输入区：回车发送、Shift+回车换行；运行中显示「停止」。</summary>
-internal sealed class ComposerView : Grid
+internal sealed partial class ComposerView : Grid
 {
     private readonly TextBox _box = new()
     {
@@ -17,7 +17,7 @@ internal sealed class ComposerView : Grid
         TextWrapping = TextWrapping.Wrap,
         MaxHeight = 200,
         MinHeight = 44,
-        PlaceholderText = "给 Crane 发消息…（回车发送，Shift+回车换行）",
+        PlaceholderText = "给 Crane 发消息",
         FontSize = 14.5,
     };
     private readonly Button _send = new() { Content = "发送", MinWidth = 72, VerticalAlignment = VerticalAlignment.Bottom };

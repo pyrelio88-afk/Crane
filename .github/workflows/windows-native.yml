@@ -1,11 +1,11 @@
 name: windows-native
-# Windows 原生客户端（native/windows/，分支 feat/native-windows）的 CI 骨架。
-# 界面框架还没定（调研中），所以这里不绑任何框架：
+# Windows 原生客户端（native/windows/：WinUI 3、C# / .NET 8、NativeAOT、非打包、自包含，出 zip），分支 feat/native-windows。
 #   1. core：在 windows-latest 上打包 Core（core-dist/cli.mjs）+ 随附 node.exe，并真实跑一遍
-#      Tauri 版沿用的桌面握手约定（desktop.json → /api/ping → /api/desktop/bootstrap → crd_ 令牌 → /api/shutdown），
-#      证明原生 App 将要依赖的协议在 Windows 上成立。产物上传给 native 作业用。
-#   2. native：按步骤调用 native/windows/ci/<步骤>.ps1（build / unit / ui / package / measure）。
-#      选型定下来后只需补这些脚本；脚本不存在的步骤在摘要里记一行「未接入」并跳过，不算通过也不算失败。
+#      Tauri 版沿用的桌面握手约定（desktop.json → /api/ping → /api/desktop/bootstrap → crd_ 令牌 → /api/shutdown）。产物给 native 作业用。
+#   2. tauri：在 windows-latest 上编译 Tauri 版（不出安装包，只要 crane-desktop.exe + node.exe + core\ 资源），给性能门槛做对照。
+#   3. native：按步骤调用 native/windows/ci/<步骤>.ps1（build / unit / ui / package / measure）。
+#      measure 在同一台 runner 上跑原生版与 Tauri 版的同一套场景（bench/run.mjs），门槛不过则作业失败。
+#      脚本不存在的步骤在摘要里记一行「未接入」并跳过。
 # Core（src/）不改；不提交任何 Key（测试只用合成占位值）。
 on:
   push:
@@ -114,26 +114,87 @@ jobs:
           path: ${{ runner.temp }}/crane-core
           retention-days: 7
 
-  native:
-    name: native app (build / unit / ui / package)
-    needs: core
+  tauri:
+    name: tauri build for comparison (windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/tauri/src-tauri -> target
+          shared-key: windows-native-tauri
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build:ui
+      - name: Bundle Core and stage the Node sidecar
+        run: node scripts/prepare-tauri.mjs
+      - run: npm --prefix desktop/tauri ci
+      - name: Icons from ui/public/icon.png
+        run: npm --prefix desktop/tauri run icons
+      - name: tauri build (no installer)
+        run: npm --prefix desktop/tauri run build -- --ci --no-bundle
+      - name: Stage crane-desktop.exe + node.exe + core resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = "desktop/tauri/src-tauri/target/release"
+          $stage = Join-Path $env:RUNNER_TEMP "crane-tauri"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item (Join-Path $rel "crane-desktop.exe") $stage
+          $node = Join-Path $rel "node.exe"
+          if (-not (Test-Path $node)) { $node = (Get-ChildItem desktop/tauri/src-tauri/binaries -Filter "node-*.exe" | Select-Object -First 1).FullName }
+          Copy-Item $node (Join-Path $stage "node.exe")
+          if (Test-Path (Join-Path $rel "core")) { Copy-Item -Recurse (Join-Path $rel "core") $stage }
+          else { throw "target/release/core（Tauri 资源）不存在" }
+          Get-ChildItem $stage | Format-Table Name, Length
+          Get-ChildItem -Recurse -File $stage | Measure-Object -Property Length -Sum | ForEach-Object { "staged bytes: $($_.Sum)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crane-tauri-windows-unbundled
+          path: ${{ runner.temp }}/crane-tauri
+          retention-days: 7
+
+  native:
+    name: native app (build / unit / ui / package / measure)
+    needs: [core, tauri]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
       - uses: actions/download-artifact@v4
         with:
           name: crane-core-windows
           path: native/windows/.core
-      # 每一步都是可选钩子：native/windows/ci/<step>.ps1。框架定下来后补脚本即可。
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-tauri-windows-unbundled
+          path: native/windows/.tauri
+      # WebView2 150+ 在提权进程里不开 CDP（wry#1782），而 runner 以管理员运行：bench/run.mjs 用 gsudo 降权。
+      - name: De-elevation tool (gsudo)
+        shell: pwsh
+        run: |
+          winget install gerardog.gsudo --accept-source-agreements --accept-package-agreements --disable-interactivity
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH','User')
+          $gsudo = (Get-Command gsudo -ErrorAction Stop).Source
+          Split-Path $gsudo | Add-Content -Path $env:GITHUB_PATH
+          & $gsudo --version
+      # 每一步是 native/windows/ci/<step>.ps1。
       # 约定：脚本以 $env:CRANE_CORE_DIR（打包好的 Core + node.exe）为输入，产物写到 native/windows/out/，
       # 实测数据（冷启动、内存、长列表滚动）写到 native/windows/out/metrics.json。
       - name: Run hooks
         shell: pwsh
         env:
           CRANE_CORE_DIR: ${{ github.workspace }}/native/windows/.core
+          CRANE_TAURI_DIR: ${{ github.workspace }}/native/windows/.tauri
         run: |
           $ErrorActionPreference = "Stop"
           $summary = @("### Windows native hooks", "", "| step | result |", "|---|---|")
@@ -145,17 +206,23 @@ jobs:
             & pwsh -NoProfile -File $script
             $code = $LASTEXITCODE
             Write-Host "::endgroup::"
-            if ($code -ne 0) { $summary += "| $step | 失败（exit $code） |"; $failed = $true; break }
+            # build 失败后面都没法跑；其他步骤失败照样往下跑（一次 CI 拿到全部结果）
+            if ($code -ne 0) { $summary += "| $step | 失败（exit $code） |"; $failed = $true; if ($step -eq "build") { break } else { continue } }
             $summary += "| $step | 通过 |"
           }
           $metrics = "native/windows/out/metrics.json"
-          if (Test-Path $metrics) { $summary += ""; $summary += '```json'; $summary += (Get-Content $metrics -Raw); $summary += '```' }
+          if (Test-Path $metrics) { $summary += ""; $summary += "<details><summary>metrics.json</summary>"; $summary += ""; $summary += '```json'; $summary += (Get-Content $metrics -Raw); $summary += '```'; $summary += "</details>" }
           $summary -join "`n" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           if ($failed) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: crane-windows-native
-          path: native/windows/out/
+          path: |
+            native/windows/out/*.zip
+            native/windows/out/*.json
+            native/windows/out/*.binlog
+            native/windows/out/test-results/
+            native/windows/out/bench/*.json
           if-no-files-found: ignore
           retention-days: 14

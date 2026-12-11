@@ -57,7 +57,7 @@ internal sealed class FrameRecorder
 }
 
 /// <summary>
-/// 性能门槛的场景脚本（CRANE_NATIVE_BENCH=coldstart|full）。App 自己按脚本操作自己并计时，结果写到 CRANE_BENCH_OUT，然后正常退出。
+/// 性能门槛的场景脚本（CRANE_NATIVE_BENCH=smoke|coldstart|full）。App 自己按脚本操作自己并计时，结果写到 CRANE_BENCH_OUT，然后正常退出。
 /// 场景与 bench/tauri-bench.mjs 一一对应（同一台 runner、同一份数据）：冷启动、打开 12,500 事件的长会话、滚动、跳到最早、
 /// 来回切换会话、600 段流式输出（每秒 20 次增量）、向上阅读时流式输出不顶走视图、内存。
 /// </summary>
@@ -202,6 +202,15 @@ internal sealed class Bench
     {
         try
         {
+            if (_mode == "smoke")
+            {
+                // 打包冒烟（ci/package.ps1）：真实启动 → Core 握手 → 拉到会话列表 → 正常退出
+                await Task.Delay(300);
+                _report["threads"] = _w.Sidebar.Threads.Count;
+                _report["corePid"] = _w.Host?.CorePid;
+                Finish(0);
+                return;
+            }
             await _threadsShown.Task;
             if (_mode == "coldstart") { Finish(0); return; }
             await RunFullAsync();
@@ -229,7 +238,7 @@ internal sealed class Bench
 
         // 1. 打开长会话 A（12,500 事件）：点击 → 全部页读完、最新一屏排好并画出
         _report["openLongMs"] = await OpenAsync(a);
-        _report["openLongLoad"] = new Dictionary<string, object?> { ["ms"] = _w.Current!.LastLoad.Ms, ["pages"] = _w.Current.LastLoad.Pages, ["events"] = _w.Current.LastLoad.Events, ["items"] = _w.Current.Model.Count, ["rows"] = _w.Current.Rows.Count };
+        _report["openLongLoad"] = new Dictionary<string, object?> { ["ms"] = _w.Feed!.LastLoad.Ms, ["pages"] = _w.Feed.LastLoad.Pages, ["events"] = _w.Feed.LastLoad.Events, ["items"] = _w.Feed.Model.Count, ["rows"] = _w.Feed.Rows.Count };
         await Task.Delay(800);
         _report["memoryAfterOpen"] = Memory(host.CorePid);
 
@@ -264,10 +273,10 @@ internal sealed class Bench
         _report["memoryAfterSwitch"] = Memory(host.CorePid);
 
         // 5. 流式输出：贴底，600 段、每 50 ms 一段（每秒 20 次增量）
-        if (_w.Current!.Thread.Id != a.Id) await OpenAsync(a);
+        if (_w.Feed!.Thread.Id != a.Id) await OpenAsync(a);
         _w.Timeline.JumpToEnd();
         await NextFrame();
-        var feed = _w.Current!;
+        var feed = _w.Feed!;
         var deltasBefore = feed.DeltaCount;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstDelta = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -25,7 +25,7 @@ internal sealed class TimelineViewState
 /// 只为视口内外各半屏的行建控件；行高是控件真实 Measure 出来的；滚动条是估算值。
 /// 所有布局在 CompositionTarget.Rendering 里每帧至多做一次（滚轮、流式输出都合并到一帧）。
 /// </summary>
-internal sealed class TimelineView : Grid
+internal sealed partial class TimelineView : Grid
 {
     private readonly Canvas _canvas = new();
     private readonly ScrollBar _bar = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.MouseIndicator, Minimum = 0, SmallChange = 40 };
@@ -163,7 +163,7 @@ internal sealed class TimelineView : Grid
     }
 
     /// <summary>量一行：建（或复用）它的控件，Measure 出高度；同宽同内容直接用缓存。</summary>
-    private double Height(int row)
+    private double MeasureRow(int row)
     {
         var key = Key(row);
         var (_, _, block) = _rows!.Row(row);
@@ -252,10 +252,10 @@ internal sealed class TimelineView : Grid
             // 滚轮平滑：每帧走剩余的 45%，最后几像素一次走完
             var step = Math.Abs(_pendingScroll) < 6 ? _pendingScroll : _pendingScroll * 0.45;
             _pendingScroll -= step;
-            _layout.ScrollBy(step, count, Height);
+            _layout.ScrollBy(step, count, MeasureRow);
             if (_pendingScroll != 0) Schedule();
         }
-        var placed = _layout.Arrange(count, _height, _height * 0.5, Height);
+        var placed = _layout.Arrange(count, _height, _height * 0.5, MeasureRow);
         FirstVisibleRow = -1;
         LastVisibleRow = -1;
         var placedKeys = new HashSet<string>();
