@@ -41,7 +41,9 @@ pub struct SessionView {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Note {
     ThreadsShown(usize),
+    Opening(String),
     SessionShown(String),
+    SessionFailed(String, String),
     TurnEnded(String),
 }
 
@@ -314,6 +316,8 @@ impl App {
                 }
             }
             Msg::SessionError { key, error } => {
+                self.log(&format!("gtk: session {key} failed: {error}"));
+                self.note(Note::SessionFailed(key.clone(), error.clone()));
                 if self.current.borrow().as_deref() == Some(&key) {
                     self.toast(&format!("读取对话失败：{error}"));
                 }
@@ -464,8 +468,15 @@ impl App {
         });
     }
 
+    fn log(&self, line: &str) {
+        if let Some(h) = self.host.borrow().as_ref() {
+            log_line(&h.home, line);
+        }
+    }
+
     pub fn open_thread(self: &Rc<Self>, row: ThreadRow) {
         let key = row.key.clone();
+        self.note(Note::Opening(key.clone()));
         *self.current.borrow_mut() = Some(key.clone());
         self.title.set_title(&row.display_title());
         self.title.set_subtitle(if row.is_room() { "群聊（原生版暂为只读）" } else { row.role.as_deref().unwrap_or("") });
@@ -495,7 +506,13 @@ impl App {
             self.note(Note::SessionShown(key));
             return;
         };
-        let (Some(c), tx) = (self.client(), self.tx.clone()) else { return };
+        let Some(c) = self.client() else {
+            self.log(&format!("gtk: open {key}: no Core client"));
+            self.note(Note::SessionFailed(key, "no Core client".into()));
+            return;
+        };
+        self.log(&format!("gtk: open {key}: loading {path}"));
+        let tx = self.tx.clone();
         std::thread::spawn(move || {
             let t0 = Instant::now();
             let mut tl = Timeline::new();

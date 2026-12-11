@@ -70,6 +70,23 @@ async fn wait_note(rx: &async_channel::Receiver<Note>, want: impl Fn(&Note) -> b
     }
 }
 
+/// Wait until `key` is shown; a load error ends the wait at once with Core's answer.
+async fn wait_shown(rx: &async_channel::Receiver<Note>, key: &str, secs: u64) -> Result<(), String> {
+    let failed: std::cell::RefCell<Option<String>> = Default::default();
+    let r = wait_note(rx, |n| match n {
+        Note::SessionShown(k) => k == key,
+        Note::SessionFailed(k, e) if k == key => {
+            *failed.borrow_mut() = Some(e.clone());
+            true
+        }
+        _ => false,
+    }, secs).await;
+    match failed.into_inner() {
+        Some(e) => Err(format!("load failed: {e}")),
+        None => r,
+    }
+}
+
 fn stats(mut v: Vec<f64>) -> Value {
     if v.is_empty() {
         return json!({ "n": 0 });
@@ -119,8 +136,19 @@ async fn script(app: Rc<App>) -> Result<Value, String> {
 
     // 1. Open the long session: selection → rows in the store, scrolled to the newest → that frame painted.
     let t = Instant::now();
+    let before = app.thread_sel.selected();
     app.thread_sel.set_selected(ia);
-    wait_note(&notes, |n| *n == Note::SessionShown(ka.clone()), 120).await.map_err(|e| format!("open A: {e}"))?;
+    let (mut opening, mut shown) = (false, false);
+    while let Ok(n) = notes.try_recv() {
+        opening |= n == Note::Opening(ka.clone());
+        shown |= n == Note::SessionShown(ka.clone());
+    }
+    if !opening {
+        return Err(format!("open A: selecting row {ia} (was {before}, now {}) did not open it", app.thread_sel.selected()));
+    }
+    if !shown {
+        wait_shown(&notes, &ka, 120).await.map_err(|e| format!("open A: {e}"))?;
+    }
     next_paint(&app.conv_list).await;
     out["open"] = json!({ "ms": ms(t), "rows": rows(&app) });
     glib::timeout_future(Duration::from_millis(500)).await;
@@ -186,7 +214,7 @@ async fn script(app: Rc<App>) -> Result<Value, String> {
         for (i, k, sink) in [(ib, &kb, &mut to_b), (ia, &ka, &mut to_a)] {
             let t = Instant::now();
             app.thread_sel.set_selected(i);
-            wait_note(&notes, |n| *n == Note::SessionShown(k.clone()), 60).await.map_err(|e| format!("switch: {e}"))?;
+            wait_shown(&notes, k, 60).await.map_err(|e| format!("switch: {e}"))?;
             next_paint(&app.conv_list).await;
             sink.push(t.elapsed().as_secs_f64() * 1000.0);
             glib::timeout_future(Duration::from_millis(100)).await;
