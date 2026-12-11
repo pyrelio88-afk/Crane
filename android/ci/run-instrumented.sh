@@ -13,6 +13,7 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 PORT="$(python3 -c 'import json;print(json.load(open("build/ci-core.json"))["port"])')"
 CORE="http://10.0.2.2:${PORT}"
+REPO="$(python3 -c 'import json;print(json.load(open("build/ci-core.json"))["repo"])')"
 L=build/legacy-apks
 NEW_DEBUG=app/build/outputs/apk/debug/app-debug.apk
 NEW_TEST=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -81,7 +82,8 @@ echo "::group::4) 新版 instrumented / Compose UI 测试"
 ./gradlew --no-daemon connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.craneCore="$CORE" \
   -Pandroid.testInstrumentationRunnerArguments.cranePairCode="$(code)" \
-  -Pandroid.testInstrumentationRunnerArguments.craneProxies=1 || TESTS_FAILED=1
+  -Pandroid.testInstrumentationRunnerArguments.craneProxies=1 \
+  -Pandroid.testInstrumentationRunnerArguments.craneRepo="$REPO" || TESTS_FAILED=1
 uninstall_all
 echo "::endgroup::"
 

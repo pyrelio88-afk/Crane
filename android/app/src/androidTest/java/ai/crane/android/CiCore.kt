@@ -30,5 +30,8 @@ object CiCore {
     /** 现场生成一枚新的一次性配对码。 */
     fun newPairCode(): String = (CoreClient(bootstrapRecord()).post("/api/devices/pair", json()) as kotlinx.serialization.json.JsonObject).str("code")!!
 
+    /** runner 上为代码工作区测试准备的 git 仓库路径（Core 所在机器上的路径）。 */
+    val repo: String? get() = InstrumentationRegistry.getArguments().getString("craneRepo")
+
     fun origin(): String = ai.crane.core.Origins.validate(base!!)
 }

@@ -69,17 +69,18 @@ private fun keyState(k: JsonObject): String {
 @Composable
 fun PoolTab(model: AppModel) {
     var pool by remember { mutableStateOf<JsonObject?>(null) }
-    var quotas by remember { mutableStateOf<String?>(null) }
     val tick = model.poolTick
     LaunchedEffect(tick) {
         model.exec({ it.pool() }) { pool = it }
-        model.exec({ it.unifiedQuotas().toString() }) { quotas = it }
     }
-    LazyColumn(Modifier.fillMaxSize()) {
+    var importOpen by remember { mutableStateOf(false) }
+    if (importOpen) LocalImportDialog(model) { importOpen = false }
+    LazyColumn(Modifier.fillMaxSize().testTag("pool_list")) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("API 渠道", "API channels"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 SmallButton(tr("新建渠道", "New channel"), Modifier.testTag("channel_new")) { model.push(Screen.NewChannel) }
+                SmallButton(tr("导入", "Import"), Modifier.padding(start = 6.dp).testTag("pool_import")) { importOpen = true }
                 SmallButton(tr("刷新", "Refresh"), Modifier.padding(start = 6.dp)) { model.exec({ it.pool() }) { pool = it } }
             }
         }
@@ -92,11 +93,8 @@ fun PoolTab(model: AppModel) {
             val detail = purposeLabel(p.str("purpose")) + " · " + (p.str("preset") ?: "custom") + " · " + tr("${keys.size} 个 Key（$ok 可用）", "${keys.size} key(s), $ok ok") + (if (p.bool("retired")) tr(" · 已退役", " · retired") else "")
             ListCard(p.string("name").ifEmpty { p.string("id") }, detail, trailing = "›", tag = "channel_" + p.string("id")) { model.push(Screen.Channel(p.string("id"))) }
         }
-        item {
-            SectionTitle(tr("统一额度", "Unified quotas"))
-            Muted(quotas?.take(600) ?: tr("正在读取…", "Loading…"), size = 11)
-            Gap(24)
-        }
+        item { CliAccountsSection(model, tick) }
+        item { QuotasSection(model, tick); Gap(24) }
     }
 }
 

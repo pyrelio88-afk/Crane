@@ -75,6 +75,8 @@ fun CraneRoot(model: AppModel) {
                             is Screen.NewChannel -> NewChannelScreen(model)
                             is Screen.Room -> RoomScreen(model, s)
                             is Screen.WebBot -> WebBotScreen(model, s)
+                            is Screen.Code -> CodeWorkspaceScreen(model, s)
+                            is Screen.NewCliAccount -> NewCliAccountScreen(model)
                         }
                     }
                 }

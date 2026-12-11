@@ -135,7 +135,7 @@ fun HomeScreen(model: AppModel, s: Screen.Home) {
         if (model.pendingApprovals > 0) ApprovalBanner(model)
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             when (tab) {
-                0 -> ThreadsTab(model)
+                0 -> ThreadsTab(model) { tab = it }
                 1 -> RolesTab(model)
                 2 -> PoolTab(model)
                 else -> SettingsTab(model, server)
@@ -192,7 +192,7 @@ fun PendingApprovalsDialog(model: AppModel, onClose: () -> Unit) {
 
 /** 统一会话列表（/api/threads）：dm + 群聊，置顶在前；搜索、置顶、已处理。 */
 @Composable
-private fun ThreadsTab(model: AppModel) {
+private fun ThreadsTab(model: AppModel, goTab: (Int) -> Unit) {
     var list by remember { mutableStateOf<List<JsonObject>?>(null) }
     var query by remember { mutableStateOf("") }
     var showSettled by remember { mutableStateOf(false) }
@@ -205,6 +205,7 @@ private fun ThreadsTab(model: AppModel) {
             Chip(tr("显示已处理", "Show settled"), showSettled) { showSettled = !showSettled }
         }
         val l = list
+        FirstRunCard(model, l, goTab)
         if (l == null) Muted(tr("正在加载…", "Loading…"))
         else {
             val q = query.trim().lowercase()

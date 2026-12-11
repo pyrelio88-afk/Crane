@@ -97,6 +97,7 @@ fun ChatScreen(model: AppModel, screen: Screen.Chat) {
     var toolDetail by remember { mutableStateOf<TRow.Tool?>(null) }
     var showCheckpoints by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    val attachments = remember(screen.rid, screen.sid) { Attachments() }
     val context = LocalContext.current
     val c = MaterialTheme.colorScheme
     val codeBg = c.surfaceVariant
@@ -126,6 +127,7 @@ fun ChatScreen(model: AppModel, screen: Screen.Chat) {
             }
         }
         ModeBar(chat)
+        ExecutionChip(model, screen.rid, screen.sid, chat.running)
         TodoPanel(chat)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -153,6 +155,7 @@ fun ChatScreen(model: AppModel, screen: Screen.Chat) {
         }
 
         // 输入区
+        if (!chat.running) AttachmentBar(model, screen.rid, screen.sid, attachments)
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
@@ -167,10 +170,12 @@ fun ChatScreen(model: AppModel, screen: Screen.Chat) {
                 Button(
                     onClick = {
                         val t = draft.trim()
-                        if (t.isEmpty()) return@Button
+                        val imgs = if (chat.running) emptyList() else attachments.paths.toList()
+                        if (t.isEmpty() && imgs.isEmpty()) return@Button
+                        if (attachments.uploading > 0) { model.message = tr("图片还在上传", "Images are still uploading"); return@Button }
                         draft = ""
                         if (chat.running) chat.enqueue(t, steer)
-                        else chat.send(t) { failed -> if (draft.isEmpty()) draft = failed }
+                        else { attachments.paths.clear(); chat.send(t, imgs) { failed -> if (draft.isEmpty()) draft = failed; if (attachments.paths.isEmpty()) attachments.paths.addAll(imgs) } }
                     },
                     modifier = Modifier.testTag("send"),
                 ) { Text(if (chat.running) (if (steer) tr("插话", "Steer") else tr("排队", "Queue")) else tr("发送", "Send")) }
@@ -221,6 +226,7 @@ fun ChatScreen(model: AppModel, screen: Screen.Chat) {
             title = { Text(tr("会话操作", "Conversation")) },
             text = {
                 Column {
+                    TextButton(onClick = { showMore = false; model.push(Screen.Code(screen.rid, screen.sid, screen.title)) }, modifier = Modifier.testTag("open_code")) { Text(tr("代码工作区（改动 / 终端 / PR）", "Code workspace (changes / terminal / PR)")) }
                     TextButton(onClick = { showMore = false; showCheckpoints = true }) { Text(tr("检查点与回退", "Checkpoints & rewind")) }
                     TextButton(onClick = { showMore = false; chat.compact(null); model.message = tr("已请求压缩上下文", "Compaction requested") }) { Text(tr("压缩上下文", "Compact context")) }
                     TextButton(onClick = { showMore = false; model.exec({ it.fork(screen.rid, screen.sid, null) }) { f -> f.str("id")?.let { model.push(Screen.Chat(screen.rid, it, tr("分叉：", "Fork: ") + screen.title, screen.roleName)) } } }) { Text(tr("分叉整个会话", "Fork conversation")) }

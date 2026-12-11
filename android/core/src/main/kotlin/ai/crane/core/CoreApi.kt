@@ -31,6 +31,22 @@ class CoreApi(val client: CoreClient) {
     fun state(rid: String, sid: String): JsonObject = client.get(sp(rid, sid) + "/state") as JsonObject
     fun executionOptions(rid: String): List<JsonObject> = (client.get("/api/execution-options/${enc(rid)}") as? JsonObject)?.objects("accounts") ?: emptyList()
 
+    // ---- 图片附件：先上传到角色（或会话绑定的工作树）工作区 uploads/，发送时按相对路径引用 ----
+    /** 上传一张图片（png/jpg/gif/webp，≤ [MAX_IMAGE_BYTES]），返回工作区内的相对路径。 */
+    fun uploadImage(rid: String, sid: String, name: String, bytes: ByteArray): String {
+        require(bytes.isNotEmpty()) { "empty image" }
+        require(bytes.size <= MAX_IMAGE_BYTES) { "image too large" }
+        val data = java.util.Base64.getEncoder().encodeToString(bytes)
+        val r = client.call("POST", "/api/roles/${enc(rid)}/uploads?session=" + enc(sid), json("name" to name, "data" to data), readTimeoutMs = 60_000) as JsonObject
+        return r.str("path") ?: throw IllegalStateException("upload: no path")
+    }
+
+    // ---- 执行方式（供应商 / 账号 / 模型），按会话切换；运行中切换从下一轮生效 ----
+    fun threadRuntime(rid: String, sid: String): JsonObject = client.get("/api/threads/${enc(rid)}/${enc(sid)}/switch-runtime") as JsonObject
+    /** execution = null 表示回到默认配置；否则 {kind:"pool",providerId,accountId?,model} 或 {kind:"cli",providerInstanceId,model?}。 */
+    fun switchRuntime(rid: String, sid: String, execution: JsonObject?, deferIfRunning: Boolean): JsonObject =
+        client.post("/api/threads/${enc(rid)}/${enc(sid)}/switch-runtime", JsonObject(linkedMapOf("execution" to (execution ?: kotlinx.serialization.json.JsonNull), "deferIfRunning" to JsonPrimitive(deferIfRunning)))) as JsonObject
+
     // ---- 统一会话列表 ----
     fun threads(): List<JsonObject> = list(client.get("/api/threads"))
     fun setThreadFlags(key: String, pinned: Boolean? = null, settled: Boolean? = null, section: String? = null): JsonElement =
@@ -74,6 +90,48 @@ class CoreApi(val client: CoreClient) {
     fun providerInstances(): JsonElement = client.get("/api/provider-instances")
     fun unifiedQuotas(): JsonElement = client.get("/api/quotas/unified")
 
+    // ---- CLI 账号（provider-instances）：用途创建时二选一，之后锁定；登录在电脑上完成 ----
+    fun cliAccounts(): List<JsonObject> = (providerInstances() as? JsonObject)?.objects("instances") ?: emptyList()
+    fun createCliAccount(agent: String, displayName: String?, purpose: String, defaultModel: String?, concurrencyLimit: Int?): JsonObject {
+        require(purpose == "code" || purpose == "bot") { "purpose must be chosen: code or bot" }
+        return client.post("/api/provider-instances", json("agent" to agent, "displayName" to displayName?.takeIf { it.isNotBlank() }, "purpose" to purpose,
+            "defaultModel" to defaultModel?.takeIf { it.isNotBlank() }, "concurrencyLimit" to concurrencyLimit)) as JsonObject
+    }
+    /** 改 CLI 账号：与渠道一样本地就拒绝 purpose。 */
+    fun patchCliAccount(id: String, patch: JsonObject): JsonObject {
+        require(!patch.containsKey("purpose")) { "purpose_locked" }
+        return client.patch("/api/provider-instances/" + enc(id), patch) as JsonObject
+    }
+    fun deleteCliAccount(id: String): JsonElement = client.delete("/api/provider-instances/" + enc(id))
+    fun probeCliAccount(id: String): JsonElement = client.call("POST", "/api/provider-instances/${enc(id)}/probe", JsonObject(emptyMap()), readTimeoutMs = 90_000)
+    /** 在电脑上打开该 CLI 的登录流程（手机只发起，登录本身在电脑完成）。 */
+    fun loginCliAccount(id: String): JsonElement = client.post("/api/provider-instances/${enc(id)}/login", json("launch" to true))
+    fun refreshQuotas(): JsonObject = client.call("POST", "/api/quotas/unified/refresh", json("probeInstances" to true), readTimeoutMs = 120_000) as JsonObject
+
+    // ---- 首次引导：一键导入电脑上已有的 Claude Code / Codex / CC Switch 配置 ----
+    fun localConfigs(): JsonObject = client.get("/api/import/local-configs") as JsonObject
+    fun importLocalConfigs(ids: List<String>): JsonObject = client.call("POST", "/api/import/local-configs", json("ids" to ids), readTimeoutMs = 60_000) as JsonObject
+
+    // ---- 代码工作区：工作树绑定 / git 状态 / diff / 暂存 / 提交 / 推送 / 终端 / PR ----
+    private fun wt(key: String) = "/api/worktrees/" + enc(key)
+    fun worktreeBindings(): List<JsonObject> = (client.get("/api/worktrees") as? JsonObject)?.objects("bindings") ?: emptyList()
+    /** mode = "local"（直接在仓库里改）或 "worktree"（新建隔离工作树）。 */
+    fun bindWorktree(threadKey: String, repoPath: String, mode: String): JsonObject =
+        client.call("POST", "/api/worktrees/create", json("threadKey" to threadKey, "repoPath" to repoPath, "mode" to mode), readTimeoutMs = 60_000) as JsonObject
+    fun gitStatus(key: String): JsonObject = client.get(wt(key) + "/status") as JsonObject
+    fun gitDiff(key: String, path: String? = null, staged: Boolean = false): JsonObject =
+        client.get(wt(key) + "/diff" + listOfNotNull(path?.let { "path=" + enc(it) }, if (staged) "staged=1" else null).joinToString("&").let { if (it.isEmpty()) "" else "?$it" }) as JsonObject
+    fun stage(key: String, path: String?): JsonObject = client.post(wt(key) + "/stage", json("path" to path)) as JsonObject
+    fun unstage(key: String, path: String?): JsonObject = client.post(wt(key) + "/unstage", json("path" to path)) as JsonObject
+    fun commit(key: String, message: String): JsonObject = client.call("POST", wt(key) + "/commit", json("message" to message), readTimeoutMs = 60_000) as JsonObject
+    fun push(key: String): JsonElement = client.call("POST", wt(key) + "/push", JsonObject(emptyMap()), readTimeoutMs = 120_000)
+    /** 在电脑上跑一条一次性命令（工作树目录里），返回终端快照（id / running / lines）。 */
+    fun runCommand(threadKey: String, command: String): JsonObject = client.post("/api/terminals", json("threadKey" to threadKey, "command" to command)) as JsonObject
+    fun terminal(id: String, since: Long = 0): JsonObject = client.get("/api/terminals/${enc(id)}?since=$since") as JsonObject
+    fun pullRequests(cwd: String?): JsonObject = client.call("GET", "/api/forge/prs" + (cwd?.let { "?cwd=" + enc(it) } ?: ""), readTimeoutMs = 30_000) as JsonObject
+    fun createPullRequest(cwd: String?, title: String, body: String?, head: String, base: String): JsonObject =
+        client.call("POST", "/api/forge/prs", json("cwd" to cwd, "title" to title, "body" to body, "head" to head, "base" to base), readTimeoutMs = 60_000) as JsonObject
+
     // ---- 设置 / 设备 / 连接 ----
     fun settings(): Settings = Settings.of(client.get("/api/settings") as JsonObject)
     /** revision 乐观锁：PATCH 只带 revision 与 values；被别处改过时 Core 回 409。 */
@@ -92,6 +150,10 @@ class CoreApi(val client: CoreClient) {
     fun cancelRoom(id: String): JsonElement = client.post("/api/rooms/${enc(id)}/cancel")
     fun bots(): List<JsonObject> = (client.get("/api/bots") as? JsonObject)?.objects("bots") ?: list(client.get("/api/bots"))
 }
+
+/** 与 Core 的 src/vision.ts 一致：每张图片最多 3.75 MB，每轮最多 4 张。 */
+const val MAX_IMAGE_BYTES = 3_750_000
+const val MAX_IMAGES = 4
 
 /** 新建 API 渠道。purpose 必须由用户明确选「code」或「bot」，没有默认值；选定后不可修改。 */
 data class ChannelSpec(val name: String, val purpose: String, val baseUrl: String?, val key: String?, val preset: String? = null, val defaultModel: String? = null) {

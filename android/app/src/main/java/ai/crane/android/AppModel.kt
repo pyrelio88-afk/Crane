@@ -41,6 +41,8 @@ sealed class Screen {
     data object NewChannel : Screen()
     data class Room(val id: String, val title: String) : Screen()
     data class WebBot(val bot: JsonObject) : Screen()
+    data class Code(val rid: String, val sid: String, val title: String) : Screen()
+    data object NewCliAccount : Screen()
 }
 
 sealed class StoreState {
@@ -68,6 +70,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** 全局事件计数：thread_updated 等到来时 +1，列表据此刷新。 */
     var threadsTick by mutableIntStateOf(0); private set
     var poolTick by mutableIntStateOf(0); private set
+    fun bumpPool() { poolTick++ }
     var settingsTick by mutableIntStateOf(0); private set
     private var bus: EventBus? = null
     private val chats = LinkedHashMap<String, ChatController>()
@@ -244,6 +247,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             try { val r = call(a); main.post { done(r) } }
             catch (e: Exception) { main.post { if (e is ApiError && e.unauthorized) revoked = true; message = errorText(e) } }
         }
+    }
+
+    /** 同 [exec]，但失败不弹提示（用于后台补充信息，如执行方式摘要、引导步骤）。 */
+    fun <T> quiet(call: (CoreApi) -> T, done: (T) -> Unit = {}) {
+        val a = api ?: return
+        io.execute { try { val r = call(a); main.post { done(r) } } catch (_: Exception) {} }
     }
 
     override fun onCleared() { disconnect(); io.shutdownNow() }
