@@ -9,6 +9,8 @@ public final class SessionState {
     public internal(set) var cursor = SessionCursor()
     public internal(set) var loaded = false
     public internal(set) var sending = false
+    /// Messages waiting in Core's queue for this session (as last read).
+    public internal(set) var queued = 0
     /// Bumped whenever rows are replaced wholesale (first load, cursor reset); views reload then.
     public internal(set) var generation = 0
 
@@ -28,6 +30,10 @@ public final class ChatModel {
     /// A turn's rows changed: the session and what changed (streaming touches only the last row).
     public var onTimelineChanged: ((SessionState, TimelineChange) -> Void)?
     public var onError: ((String) -> Void)?
+    /// Pending approvals across sessions (`GET /api/approvals`).
+    public private(set) var approvals: [PendingApproval] = []
+    public var onApprovalsChanged: (() -> Void)?
+    private var approvalsRefresh: Task<Void, Never>?
 
     private var sessions: [String: SessionState] = [:]
     private var bus: EventBus?
@@ -70,7 +76,10 @@ public final class ChatModel {
 
     private func handle(_ e: CraneEvent) {
         switch e.type {
-        case "thread_updated", "turn_state", "approval_updated", "threads_changed", "ready":
+        case "approval_updated":
+            scheduleApprovalsRefresh()
+            fallthrough
+        case "thread_updated", "turn_state", "threads_changed", "ready":
             threadsRefresh?.cancel()
             threadsRefresh = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
@@ -80,6 +89,45 @@ public final class ChatModel {
         default:
             break
         }
+    }
+
+    // MARK: approvals
+
+    public func approvals(for sessionPath: String) -> [PendingApproval] { approvals.filter { $0.belongs(to: sessionPath) } }
+
+    public func refreshApprovals() async {
+        guard let list = try? await client.approvals() else { return }
+        approvals = list
+        onApprovalsChanged?()
+    }
+
+    func scheduleApprovalsRefresh() {
+        approvalsRefresh?.cancel()
+        approvalsRefresh = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.refreshApprovals()
+        }
+    }
+
+    /// Allow or deny; the list drops it at once and is re-read from Core.
+    public func decide(_ approval: PendingApproval, allow: Bool, scope: ApprovalScope = .once) async throws {
+        try await client.decide(approval: approval.id, allow: allow, scope: scope)
+        approvals.removeAll { $0.id == approval.id }
+        onApprovalsChanged?()
+        scheduleApprovalsRefresh()
+    }
+
+    // MARK: queue / steer
+
+    /// While a turn runs: 排队 (after it) or 插话 (into it). Returns how many wait in the queue now.
+    @discardableResult
+    public func enqueue(path: String, text: String, steer: Bool) async throws -> Int {
+        try await client.enqueue(sessionPath: path, text: text, steer: steer)
+        let q = try? await client.queue(sessionPath: path)
+        let n = q?.count ?? 0
+        state(for: path).queued = n
+        return n
     }
 
     // MARK: sessions
@@ -117,6 +165,8 @@ public final class ChatModel {
         do {
             for try await frame in client.sendMessage(sessionPath: path, text: text) {
                 guard let e = SessionEvent.from(frame: frame) else { continue }
+                if e.type == "approval" || e.type == "approval_decision" { scheduleApprovalsRefresh() }
+                if e.type == "user", s.queued > 0 { s.queued -= 1 }
                 let change = s.timeline.apply(e)
                 if !change.isEmpty { onTimelineChanged?(s, change) }
             }
@@ -125,6 +175,33 @@ public final class ChatModel {
             if !change.isEmpty { onTimelineChanged?(s, change) }
             throw error
         }
+        if s.timeline.running {
+            let change = s.timeline.markStopped()
+            if !change.isEmpty { onTimelineChanged?(s, change) }
+        }
+        s.cursor = SessionCursor(id: s.timeline.lastEventId, epoch: s.cursor.epoch)
+        // queued messages run as their own turns after this one; follow them over the session's live events
+        if s.queued > 0 { await followQueued(s) }
+    }
+
+    /// Applies the session's live events (`GET …/events?since=`) until its queue drained and the last turn is done.
+    func followQueued(_ s: SessionState) async {
+        s.sending = true
+        defer { s.sending = false }
+        do {
+            for try await frame in client.sessionEvents(sessionPath: s.path, since: s.timeline.lastEventId) {
+                guard let e = SessionEvent.from(frame: frame) else { continue }
+                if e.type == "approval" || e.type == "approval_decision" { scheduleApprovalsRefresh() }
+                if e.type == "user", s.queued > 0 { s.queued -= 1 }
+                let change = s.timeline.apply(e)
+                if !change.isEmpty { onTimelineChanged?(s, change) }
+                if e.type == "done" {
+                    let left = (try? await client.queue(sessionPath: s.path))?.count ?? 0
+                    s.queued = left
+                    if left == 0 { break }
+                }
+            }
+        } catch {}
         if s.timeline.running {
             let change = s.timeline.markStopped()
             if !change.isEmpty { onTimelineChanged?(s, change) }

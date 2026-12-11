@@ -24,6 +24,10 @@ targets:
     sources:
       - path: Mac
       - path: Shared
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-black-256.webp
+        buildPhase: resources
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-white-256.webp
+        buildPhase: resources
     dependencies:
       - package: CraneKit
     info:
@@ -52,6 +56,10 @@ targets:
     sources:
       - path: iOS
       - path: Shared
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-black-256.webp
+        buildPhase: resources
+      - path: ../../ui/src/avatar/assets/plush/crane-figure-white-256.webp
+        buildPhase: resources
     dependencies:
       - package: CraneKit
     info:

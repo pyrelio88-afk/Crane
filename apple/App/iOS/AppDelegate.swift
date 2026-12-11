@@ -47,9 +47,24 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             case .direct(let ep):
                 endpoint = ep
             case .desktop:
-                status.message = "请在电脑上的 Crane 设置里生成配对码，再用本机配对。"
-                return
+                if let saved = PairingViewController.saved() {
+                    endpoint = saved
+                } else {
+                    let p = PairingViewController()
+                    p.onPaired = { [weak self] ep in Task { @MainActor in try? await self?.start(endpoint: ep, perf: nil) } }
+                    window?.rootViewController = p
+                    return
+                }
             }
+            try await start(endpoint: endpoint, perf: perf)
+        } catch {
+            status.message = "无法连接 Crane Core：\(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func start(endpoint: CoreEndpoint, perf: (PerfReporter, PerfFixture)?) async throws {
+        do {
             let model = ChatModel(client: CoreClient(endpoint: endpoint))
             try await model.refreshThreads()
             LaunchMarks.mark("threadsLoaded")
@@ -76,7 +91,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 exit(0)
             }
             model.startEvents()
+            Task { await model.refreshApprovals() }
         } catch {
+            window?.rootViewController = status
             status.message = "无法连接 Crane Core：\(error.localizedDescription)"
         }
     }
@@ -100,6 +117,7 @@ final class MobileCoordinator: NSObject, PerfDriver, UISplitViewControllerDelega
         split.delegate = self
         model.onThreadsChanged = { [weak self] in self?.sidebar.reload() }
         model.onTimelineChanged = { [weak self] s, c in self?.conversation.timelineChanged(s, c) }
+        model.onApprovalsChanged = { [weak self] in self?.conversation.approvalsChanged() }
         sidebar.onSelect = { [weak self] t in self?.open(t) }
         sidebar.onNewSession = { [weak self] in self?.newSession() }
     }

@@ -20,6 +20,7 @@ struct UITestFixture: Decodable {
     func configure(_ app: XCUIApplication) {
         app.launchEnvironment["CRANE_ENDPOINT"] = base
         app.launchEnvironment["CRANE_TOKEN"] = token
+        app.launchEnvironment["CRANE_SKIP_ONBOARDING"] = "1"   // the guide test opens it itself
     }
 }
 

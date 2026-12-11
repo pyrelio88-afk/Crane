@@ -174,10 +174,16 @@ jobs:
         run: |
           source apple/ci/perf-lib.sh
           start_fixture uitest-macos CRANE_PERF_EVENTS=600
+          # a local Git repo with one uncommitted change, for the code-workspace test
+          REPO="$RUNNER_TEMP/crane-code-repo"; rm -rf "$REPO"; mkdir -p "$REPO"
+          git -C "$REPO" init -q -b main
+          git -C "$REPO" config user.name "Crane CI"; git -C "$REPO" config user.email "ci@example.invalid"
+          echo "第一行" > "$REPO/hello.txt"; git -C "$REPO" add .; git -C "$REPO" commit -qm init
+          echo "第二行" >> "$REPO/hello.txt"
           cd apple/App
           set -o pipefail
           ok=0
-          TEST_RUNNER_CRANE_CONTROL="$CONTROL" xcodebuild test -project Crane.xcodeproj -scheme CraneMac -derivedDataPath ../../dd-mac-test \
+          TEST_RUNNER_CRANE_REPO="$REPO" TEST_RUNNER_CRANE_CONTROL="$CONTROL" xcodebuild test -project Crane.xcodeproj -scheme CraneMac -derivedDataPath ../../dd-mac-test \
             -destination "platform=macOS" CODE_SIGN_IDENTITY=- 2>&1 | tee ../../uitest-mac.log | grep -E "Test Case|error:|\*\* TEST|Executed" || ok=1
           grep -q "\*\* TEST SUCCEEDED \*\*" ../../uitest-mac.log || ok=1
           stop_fixture

@@ -23,6 +23,12 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
     private var composerScroll: NSScrollView!
     private let sendButton = NSButton(title: "发送", target: nil, action: nil)
     private let stopButton = NSButton(title: "停止", target: nil, action: nil)
+    private let steerButton = NSButton(title: "插话", target: nil, action: nil)
+    /// Pending approvals of the open session: what it wants to run, 允许 / 拒绝.
+    private let approvalBar = NSStackView()
+    private let approvalLabel = NSTextField(labelWithString: "")
+    private let allowButton = NSButton(title: "允许", target: nil, action: nil)
+    private let denyButton = NSButton(title: "拒绝", target: nil, action: nil)
     let clock = FrameClock()
     /// The perf gate keeps the display link running so frames are counted even when nothing streams.
     var keepClockRunning = false
@@ -35,6 +41,8 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
     private var updatedIds = Set<String>()
     private var flushQueued = false
     private var openToken = 0
+    private var approvalHeight: NSLayoutConstraint!
+    private var shownApproval: PendingApproval?
 
     init(model: ChatModel) {
         self.model = model
@@ -100,7 +108,34 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         stopButton.isHidden = true
         stopButton.setAccessibilityIdentifier("stop")
 
-        for v in [titleLabel, statusLabel, scrollView, composerScroll!, sendButton, stopButton] as [NSView] {
+        steerButton.bezelStyle = .rounded
+        steerButton.target = self
+        steerButton.action = #selector(steerClicked)
+        steerButton.isHidden = true
+        steerButton.toolTip = "把这条消息交给正在运行的这一轮"
+        steerButton.setAccessibilityIdentifier("steer")
+
+        approvalLabel.lineBreakMode = .byTruncatingMiddle
+        approvalLabel.setAccessibilityIdentifier("approval-summary")
+        approvalLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for (b, id, sel) in [(allowButton, "approval-allow", #selector(allowClicked)), (denyButton, "approval-deny", #selector(denyClicked))] {
+            b.bezelStyle = .rounded
+            b.target = self
+            b.action = sel
+            b.setAccessibilityIdentifier(id)
+        }
+        allowButton.keyEquivalent = ""
+        approvalBar.orientation = .horizontal
+        approvalBar.spacing = 8
+        approvalBar.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        approvalBar.wantsLayer = true
+        approvalBar.layer?.cornerRadius = 8
+        approvalBar.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.14).cgColor
+        approvalBar.setViews([approvalLabel, allowButton, denyButton], in: .leading)
+        approvalBar.isHidden = true
+        approvalBar.setAccessibilityIdentifier("approval-bar")
+
+        for v in [titleLabel, statusLabel, scrollView, approvalBar, composerScroll!, sendButton, stopButton, steerButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -114,7 +149,10 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
             scrollView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: composerScroll.topAnchor, constant: -8),
+            scrollView.bottomAnchor.constraint(equalTo: approvalBar.topAnchor, constant: -6),
+            approvalBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            approvalBar.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -16),
+            approvalBar.bottomAnchor.constraint(equalTo: composerScroll.topAnchor, constant: -6),
 
             composerScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
             composerScroll.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
@@ -127,7 +165,12 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
             stopButton.trailingAnchor.constraint(equalTo: sendButton.trailingAnchor),
             stopButton.bottomAnchor.constraint(equalTo: sendButton.topAnchor, constant: -6),
             stopButton.widthAnchor.constraint(equalToConstant: 72),
+            steerButton.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -6),
+            steerButton.bottomAnchor.constraint(equalTo: stopButton.bottomAnchor),
+            steerButton.widthAnchor.constraint(equalToConstant: 72),
         ])
+        approvalHeight = approvalBar.heightAnchor.constraint(equalToConstant: 0)
+        approvalHeight.isActive = true
         view = root
     }
 
@@ -173,6 +216,7 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         scrollToBottom()
         ensureAround()
         updateButtons()
+        approvalsChanged()
     }
 
     /// Measures the newest rows that fill the viewport (plus a screen of overscan) before the table is reloaded.
@@ -224,11 +268,29 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         Task { await model.cancel(path: s.path) }
     }
 
+    @objc private func steerClicked() { Task { await enqueueCurrent(steer: true) } }
+
+    /// While a turn runs, 发送 becomes 排队 (after this turn) and 插话 hands the message to the running turn.
+    func enqueueCurrent(steer: Bool) async {
+        guard let s = state else { return }
+        let text = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        composer.string = ""
+        do {
+            try await model.enqueue(path: s.path, text: text, steer: steer)
+            statusLabel.stringValue = steer ? "已插话" : "运行中 · 已排队 \(s.queued)"
+        } catch {
+            composer.string = text
+            statusLabel.stringValue = "\(steer ? "插话" : "排队")失败：\(error.localizedDescription)"
+        }
+    }
+
     /// Sends what the composer holds; returns when the turn ended.
     func sendCurrent() async {
         guard let s = state else { return }
+        if s.sending || s.running { await enqueueCurrent(steer: false); return }
         let text = composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !s.sending else { return }
+        guard !text.isEmpty else { return }
         composer.string = ""
         following = true
         updateButtons(sending: true)
@@ -242,12 +304,47 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         }
         flush()
         updateButtons()
+        approvalsChanged()
     }
 
     private func updateButtons(sending: Bool? = nil) {
         let busy = sending ?? (state?.running ?? false)
-        sendButton.isEnabled = !busy
+        sendButton.title = busy ? "排队" : "发送"
         stopButton.isHidden = !busy
+        steerButton.isHidden = !busy
+    }
+
+    // MARK: approvals
+
+    /// Shows the open session's first pending approval (Core asks one at a time per turn).
+    func approvalsChanged() {
+        let pending = state.map { model.approvals(for: $0.path) } ?? []
+        shownApproval = pending.first
+        if let a = shownApproval {
+            approvalLabel.stringValue = "等待审批：\(a.summary)" + (pending.count > 1 ? "（还有 \(pending.count - 1) 项）" : "")
+            approvalBar.isHidden = false
+            approvalHeight.isActive = false
+        } else {
+            approvalBar.isHidden = true
+            approvalHeight.isActive = true
+        }
+    }
+
+    @objc private func allowClicked() { decide(true) }
+    @objc private func denyClicked() { decide(false) }
+
+    private func decide(_ allow: Bool) {
+        guard let a = shownApproval else { return }
+        allowButton.isEnabled = false
+        denyButton.isEnabled = false
+        Task {
+            do { try await model.decide(a, allow: allow) } catch {
+                statusLabel.stringValue = "审批失败：\(error.localizedDescription)"
+                await model.refreshApprovals()
+            }
+            allowButton.isEnabled = true
+            denyButton.isEnabled = true
+        }
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

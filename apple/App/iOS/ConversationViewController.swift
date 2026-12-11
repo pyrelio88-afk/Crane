@@ -17,6 +17,13 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
     private let sendButton = UIButton(type: .system)
     private let bar = UIView()
     private let statusLabel = UILabel()
+    private let steerButton = UIButton(type: .system)
+    private let approvalBar = UIStackView()
+    private let approvalLabel = UILabel()
+    private let allowButton = UIButton(type: .system)
+    private let denyButton = UIButton(type: .system)
+    private var approvalHeight: NSLayoutConstraint!
+    private var shownApproval: PendingApproval?
     let clock = FrameClock()
     var keepClockRunning = false
 
@@ -59,20 +66,47 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
         statusLabel.textColor = .secondaryLabel
         statusLabel.accessibilityIdentifier = "conversation-status"
 
-        for v in [tableView, bar, statusLabel] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
-        for v in [composer, sendButton] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; bar.addSubview(v) }
+        steerButton.setTitle("插话", for: .normal)
+        steerButton.accessibilityIdentifier = "steer"
+        steerButton.isHidden = true
+        steerButton.addTarget(self, action: #selector(steerTapped), for: .touchUpInside)
+        approvalLabel.numberOfLines = 2
+        approvalLabel.font = .systemFont(ofSize: 14)
+        approvalLabel.accessibilityIdentifier = "approval-summary"
+        allowButton.setTitle("允许", for: .normal)
+        allowButton.accessibilityIdentifier = "approval-allow"
+        allowButton.addTarget(self, action: #selector(allowTapped), for: .touchUpInside)
+        denyButton.setTitle("拒绝", for: .normal)
+        denyButton.accessibilityIdentifier = "approval-deny"
+        denyButton.addTarget(self, action: #selector(denyTapped), for: .touchUpInside)
+        for v in [approvalLabel, allowButton, denyButton] as [UIView] { approvalBar.addArrangedSubview(v) }
+        approvalBar.spacing = 10
+        approvalBar.isLayoutMarginsRelativeArrangement = true
+        approvalBar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        approvalBar.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.14)
+        approvalBar.isHidden = true
+        approvalLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        for v in [tableView, approvalBar, bar, statusLabel] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [composer, sendButton, steerButton] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; bar.addSubview(v) }
         NSLayoutConstraint.activate([
             statusLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
             statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            tableView.bottomAnchor.constraint(equalTo: approvalBar.topAnchor),
+            approvalBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            approvalBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            approvalBar.bottomAnchor.constraint(equalTo: bar.topAnchor),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             composer.topAnchor.constraint(equalTo: bar.topAnchor, constant: 8),
-            composer.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
+            composer.leadingAnchor.constraint(equalTo: steerButton.trailingAnchor, constant: 6),
+            steerButton.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 8),
+            steerButton.centerYAnchor.constraint(equalTo: composer.centerYAnchor),
+            steerButton.widthAnchor.constraint(equalToConstant: 40),
             composer.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -8),
             composer.heightAnchor.constraint(equalToConstant: 40),
             sendButton.leadingAnchor.constraint(equalTo: composer.trailingAnchor, constant: 8),
@@ -80,6 +114,8 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
             sendButton.centerYAnchor.constraint(equalTo: composer.centerYAnchor),
             sendButton.widthAnchor.constraint(equalToConstant: 52),
         ])
+        approvalHeight = approvalBar.heightAnchor.constraint(equalToConstant: 0)
+        approvalHeight.isActive = true
     }
 
     override func viewDidLayoutSubviews() {
@@ -103,6 +139,7 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
         guard token == openToken else { return }
         show(s)
         statusLabel.text = ""
+        approvalsChanged()
         await settle()
     }
 
@@ -158,20 +195,72 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
 
     @objc private func sendTapped() { Task { await sendCurrent() } }
 
-    func sendCurrent() async {
+    @objc private func steerTapped() { Task { await enqueueCurrent(steer: true) } }
+
+    /// While a turn runs, 发送 becomes 排队 and 插话 hands the message to the running turn.
+    func enqueueCurrent(steer: Bool) async {
         guard let s = state else { return }
         let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !s.sending else { return }
+        guard !text.isEmpty else { return }
+        composer.text = ""
+        do {
+            try await model.enqueue(path: s.path, text: text, steer: steer)
+            statusLabel.text = steer ? "已插话" : "已排队 \(s.queued)"
+        } catch {
+            composer.text = text
+            statusLabel.text = "\(steer ? "插话" : "排队")失败：\(error.localizedDescription)"
+        }
+    }
+
+    func sendCurrent() async {
+        guard let s = state else { return }
+        if s.sending || s.running { await enqueueCurrent(steer: false); return }
+        let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
         composer.text = ""
         following = true
-        sendButton.isEnabled = false
+        setBusy(true)
         do {
             try await model.send(path: s.path, text: text)
         } catch {
             statusLabel.text = "发送失败：\(error.localizedDescription)"
         }
         flush()
-        sendButton.isEnabled = true
+        setBusy(false)
+        approvalsChanged()
+    }
+
+    private func setBusy(_ busy: Bool) {
+        sendButton.setTitle(busy ? "排队" : "发送", for: .normal)
+        steerButton.isHidden = !busy
+    }
+
+    // MARK: approvals
+
+    func approvalsChanged() {
+        let pending = state.map { model.approvals(for: $0.path) } ?? []
+        shownApproval = pending.first
+        if let a = shownApproval {
+            approvalLabel.text = "等待审批：\(a.summary)"
+            approvalBar.isHidden = false
+            approvalHeight.isActive = false
+        } else {
+            approvalBar.isHidden = true
+            approvalHeight.isActive = true
+        }
+    }
+
+    @objc private func allowTapped() { decide(true) }
+    @objc private func denyTapped() { decide(false) }
+
+    private func decide(_ allow: Bool) {
+        guard let a = shownApproval else { return }
+        Task {
+            do { try await model.decide(a, allow: allow) } catch {
+                statusLabel.text = "审批失败：\(error.localizedDescription)"
+                await model.refreshApprovals()
+            }
+        }
     }
 
     // MARK: live updates

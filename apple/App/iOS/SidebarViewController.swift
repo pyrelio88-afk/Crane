@@ -1,13 +1,16 @@
 import CraneKit
 import UIKit
 
-/// Sessions and group chats, newest first.
+/// Sessions and group chats: pinned first, handled last, newest first inside each. Search in the navigation bar;
+/// swipe left to pin / mark handled, long-press for rename and delete.
 @MainActor
-final class SidebarViewController: UITableViewController {
+final class SidebarViewController: UITableViewController, UISearchResultsUpdating {
     let model: ChatModel
     var onSelect: ((ThreadRow) -> Void)?
     var onNewSession: (() -> Void)?
+    var onDeleted: ((ThreadRow) -> Void)?
     private(set) var rows: [ThreadRow] = []
+    private let search = UISearchController(searchResultsController: nil)
 
     init(model: ChatModel) {
         self.model = model
@@ -24,10 +27,24 @@ final class SidebarViewController: UITableViewController {
         let add = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in self?.onNewSession?() })
         add.accessibilityIdentifier = "new-session"
         navigationItem.rightBarButtonItem = add
+        let bots = UIBarButtonItem(title: "Bot", primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            self.navigationController?.pushViewController(MobileBotsViewController(model: self.model), animated: true)
+        })
+        bots.accessibilityIdentifier = "open-bots"
+        navigationItem.leftBarButtonItem = bots
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "搜索会话"
+        search.searchBar.searchTextField.accessibilityIdentifier = "sidebar-search"
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
     }
 
+    func updateSearchResults(for searchController: UISearchController) { reload() }
+
     func reload() {
-        rows = model.threads
+        rows = SidebarFilter.arrange(model.threads, query: search.searchBar.text ?? "")
         tableView.reloadData()
     }
 
@@ -44,9 +61,10 @@ final class SidebarViewController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "thread", for: indexPath)
         let t = rows[indexPath.row]
         var c = cell.defaultContentConfiguration()
-        c.text = (t.isRoom ? "# " : "") + t.displayTitle
+        c.text = (t.pinned == true ? "📌 " : "") + (t.isRoom ? "# " : "") + t.displayTitle + (t.settled == true ? " ✓" : "")
         if (t.pendingApprovals ?? 0) > 0 { c.secondaryText = "待审批" } else if t.isRunning { c.secondaryText = "运行中" }
         c.secondaryTextProperties.color = .secondaryLabel
+        c.textProperties.color = t.settled == true ? .secondaryLabel : .label
         cell.contentConfiguration = c
         cell.accessibilityIdentifier = "thread-\(t.displayTitle)"
         return cell
@@ -54,5 +72,77 @@ final class SidebarViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         onSelect?(rows[indexPath.row])
+    }
+
+    // MARK: actions
+
+    override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        let t = rows[indexPath.row]
+        let pin = UIContextualAction(style: .normal, title: t.pinned == true ? "取消置顶" : "置顶") { [weak self] _, _, done in
+            self?.run { try await self?.model.client.setThreadFlags(key: t.key, pinned: !(t.pinned ?? false)) }
+            done(true)
+        }
+        pin.backgroundColor = .systemOrange
+        let settle = UIContextualAction(style: .normal, title: t.settled == true ? "未处理" : "已处理") { [weak self] _, _, done in
+            self?.run { try await self?.model.client.setThreadFlags(key: t.key, settled: !(t.settled ?? false)) }
+            done(true)
+        }
+        settle.backgroundColor = .systemGreen
+        let config = UISwipeActionsConfiguration(actions: [pin, settle])
+        config.performsFirstActionWithFullSwipe = false
+        return config
+    }
+
+    override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+        let t = rows[indexPath.row]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let rename = UIAction(title: "重命名", image: UIImage(systemName: "pencil")) { _ in self?.rename(t) }
+            rename.accessibilityIdentifier = "menu-rename"
+            let delete = UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in self?.confirmDelete(t) }
+            delete.accessibilityIdentifier = "menu-delete"
+            return UIMenu(children: [rename, delete])
+        }
+    }
+
+    private func rename(_ t: ThreadRow) {
+        let a = UIAlertController(title: "重命名", message: nil, preferredStyle: .alert)
+        a.addTextField { f in f.text = t.displayTitle; f.accessibilityIdentifier = "rename-field"; f.clearButtonMode = .always }
+        a.addAction(UIAlertAction(title: "取消", style: .cancel))
+        a.addAction(UIAlertAction(title: "保存", style: .default) { [weak self, weak a] _ in
+            let title = a?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty, title != t.displayTitle else { return }
+            self?.run {
+                if t.isRoom { try await self?.model.client.renameRoom(id: t.id, title: title) }
+                else if let role = t.role { try await self?.model.client.renameSession(role: role, id: t.id, title: title) }
+            }
+        })
+        present(a, animated: true)
+    }
+
+    private func confirmDelete(_ t: ThreadRow) {
+        let a = UIAlertController(title: "删除「\(t.displayTitle)」？", message: t.isRoom ? "群聊会移到已删除，可以恢复。" : "会话记录会一起删除。",
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "取消", style: .cancel))
+        a.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+            self?.run {
+                if t.isRoom { try await self?.model.client.deleteRoom(id: t.id) }
+                else if let role = t.role { try await self?.model.client.deleteSession(role: role, id: t.id) }
+                self?.onDeleted?(t)
+            }
+        })
+        present(a, animated: true)
+    }
+
+    private func run(_ body: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await body()
+                try? await model.refreshThreads()
+            } catch {
+                let a = UIAlertController(title: "操作失败", message: error.localizedDescription, preferredStyle: .alert)
+                a.addAction(UIAlertAction(title: "好", style: .default))
+                present(a, animated: true)
+            }
+        }
     }
 }

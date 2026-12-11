@@ -93,7 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             model.startEvents()
+            Task { await model.refreshApprovals() }
             c.openFirst()
+            Task { await maybeShowOnboarding(model) }
         } catch {
             status.message = "无法连接 Crane Core：\(error.localizedDescription)"
         }
@@ -112,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "关于 Crane", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "设置…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏 Crane", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "退出 Crane", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -121,6 +124,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main.addItem(fileItem)
         let file = NSMenu(title: "文件")
         file.addItem(withTitle: "新会话", action: #selector(newSession(_:)), keyEquivalent: "n")
+        let bots = file.addItem(withTitle: "Bot…", action: #selector(showBots(_:)), keyEquivalent: "B")
+        bots.keyEquivalentModifierMask = [.command, .shift]
+        let pool = file.addItem(withTitle: "号池…", action: #selector(showPool(_:)), keyEquivalent: "P")
+        pool.keyEquivalentModifierMask = [.command, .shift]
+        let code = file.addItem(withTitle: "代码工作区…", action: #selector(showCode(_:)), keyEquivalent: "K")
+        code.keyEquivalentModifierMask = [.command, .shift]
+        let guide = file.addItem(withTitle: "开始使用…", action: #selector(showOnboarding(_:)), keyEquivalent: "O")
+        guide.keyEquivalentModifierMask = [.command, .shift]
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = file
 
@@ -146,6 +157,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func newSession(_ sender: Any?) { coordinator?.newSession() }
+
+    /// First run: show the guide until its steps are done (from Core's data) or the user skipped it.
+    private func maybeShowOnboarding(_ model: ChatModel) async {
+        guard ProcessInfo.processInfo.environment["CRANE_SKIP_ONBOARDING"] != "1",
+              UserDefaults.standard.string(forKey: FirstRun.storageKey) != FirstRunState.skipped.rawValue,
+              let steps = try? await FirstRun.load(model.client), steps.contains(where: { !$0.done }) else { return }
+        showOnboarding(nil)
+    }
+
+    private var windows: [String: NSWindowController] = [:]
+    private func show(_ key: String, _ make: (ChatModel) -> NSViewController) {
+        guard let model = coordinator?.model else { return }
+        if windows[key] == nil {
+            let vc = make(model)
+            let w = NSWindow(contentViewController: vc)
+            w.title = vc.title ?? key
+            windows[key] = NSWindowController(window: w)
+        }
+        windows[key]?.showWindow(nil)
+    }
+    @objc private func showCode(_ sender: Any?) {
+        show("code") { CodeWorkspaceViewController(model: $0) }
+        guard let c = coordinator, let vc = windows["code"]?.contentViewController as? CodeWorkspaceViewController else { return }
+        vc.threadKey = c.conversation.state.flatMap { c.model.thread(withPath: $0.path)?.key }
+    }
+    @objc private func showSettings(_ sender: Any?) { show("settings") { SettingsViewController(model: $0) } }
+    @objc private func showOnboarding(_ sender: Any?) { show("onboarding") { OnboardingViewController(model: $0) } }
+
+    private var poolWindow: NSWindowController?
+    @objc private func showPool(_ sender: Any?) {
+        guard let model = coordinator?.model else { return }
+        if poolWindow == nil {
+            let w = NSWindow(contentViewController: PoolViewController(model: model))
+            w.title = "号池"
+            poolWindow = NSWindowController(window: w)
+        }
+        poolWindow?.showWindow(nil)
+    }
+
+    private var botsWindow: NSWindowController?
+    @objc private func showBots(_ sender: Any?) {
+        guard let model = coordinator?.model else { return }
+        if botsWindow == nil {
+            let w = NSWindow(contentViewController: BotsViewController(model: model))
+            w.title = "Bot"
+            w.identifier = .init("bots-window")
+            botsWindow = NSWindowController(window: w)
+        }
+        botsWindow?.showWindow(nil)
+    }
 }
 
 /// Owns the split view: sidebar on the left, the conversation on the right.
@@ -167,11 +228,23 @@ final class MainCoordinator: PerfDriver {
         split.addSplitViewItem(NSSplitViewItem(viewController: conversation))
         model.onThreadsChanged = { [weak self] in self?.sidebar.reload() }
         model.onTimelineChanged = { [weak self] s, c in self?.conversation.timelineChanged(s, c) }
+        model.onApprovalsChanged = { [weak self] in self?.conversation.approvalsChanged() }
         sidebar.onSelect = { [weak self] t in self?.open(t) }
         sidebar.onNewSession = { [weak self] in self?.newSession() }
     }
 
+    private var roomWindows: [String: NSWindowController] = [:]
+
     func open(_ t: ThreadRow) {
+        if t.isRoom {
+            if roomWindows[t.id] == nil {
+                let w = NSWindow(contentViewController: RoomViewController(model: model, room: t))
+                w.title = "# " + t.displayTitle
+                roomWindows[t.id] = NSWindowController(window: w)
+            }
+            roomWindows[t.id]?.showWindow(nil)
+            return
+        }
         guard let path = t.sessionPath else { return }
         Task { try? await conversation.open(path: path, title: t.displayTitle) }
     }
