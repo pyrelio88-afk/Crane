@@ -79,7 +79,9 @@ public class FeatureUiTests
         using var s = new AppSession();
         s.WaitReady();
         s.ById("NewRoom").AsButton().Invoke();
+        // Core：非项目群聊至少两个角色（rooms.create minMembers=2）；只勾一个会 400，RoomComposer 永远不会出现。
         s.ById("member:coder", 30).AsCheckBox().IsChecked = true;
+        s.ById("member:companion", 30).AsCheckBox().IsChecked = true;
         s.DialogButton("创建");
         s.ById("RoomComposer", 30);
         s.SetText("RoomComposer", "UI 测试：大家好");

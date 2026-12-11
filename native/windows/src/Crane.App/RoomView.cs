@@ -136,6 +136,9 @@ internal sealed partial class RoomView : Grid
         var dialog = new ContentDialog { Title = "新建群聊", Content = new ScrollViewer { Content = panel, MaxHeight = 420 }, PrimaryButtonText = "创建", CloseButtonText = "取消", XamlRoot = root };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
         var members = boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Id).ToList();
+        // 与 Core rooms.create 一致：普通群聊至少 2 个角色；不足时直接告诉用户，避免静默 400 后界面停在原页。
+        if (members.Count < 2)
+            throw new CoreApiException(400, null, "新建群聊至少选择两个角色", null);
         var fields = new List<(string, object?)> { ("members", members) };
         if (title.Text.Trim().Length > 0) fields.Add(("title", title.Text.Trim()));
         using var created = await w.Host!.Client.PostAsync("/api/rooms", JsonBody.Object([.. fields]));
