@@ -1,0 +1,298 @@
+using System.Diagnostics;
+using Crane.Client.Timeline;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+
+namespace Crane.App;
+
+/// <summary>每个会话自己的滚动位置与行高缓存（来回切换会话时原样恢复，不重新量）。</summary>
+internal sealed class TimelineViewState
+{
+    public string? AnchorKey;
+    public double AnchorOffset;
+    public bool Pinned = true;
+    public readonly Dictionary<string, (double Width, Block Block, double Height)> Heights = [];
+}
+
+/// <summary>
+/// 对话区：自己做的虚拟化列表（锚点布局见 <see cref="AnchorLayout"/>），不用 ItemsRepeater / ListView。
+/// 只为视口内外各半屏的行建控件；行高是控件真实 Measure 出来的；滚动条是估算值。
+/// 所有布局在 CompositionTarget.Rendering 里每帧至多做一次（滚轮、流式输出都合并到一帧）。
+/// </summary>
+internal sealed class TimelineView : Grid
+{
+    private readonly Canvas _canvas = new();
+    private readonly ScrollBar _bar = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.MouseIndicator, Minimum = 0, SmallChange = 40 };
+    private readonly RectangleGeometry _clip = new();
+    private readonly AnchorLayout _layout = new();
+    private readonly Dictionary<string, RowElement> _realized = [];
+    private readonly Dictionary<RowShape, Stack<RowElement>> _pool = [];
+    private readonly Dictionary<int, string> _passKeys = [];
+    private readonly HashSet<string> _used = [];
+    private RowIndex? _rows;
+    private TimelineViewState _state = new();
+    private double[] _estimates = [];
+    private double _width, _height;
+    private bool _scheduled;
+    private double _pendingScroll;
+    private bool _barUpdating;
+    private string? _automationPrefix;
+
+    public TimelineView()
+    {
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); // 空白处也接滚轮
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _canvas.Clip = _clip;
+        Children.Add(_canvas);
+        SetColumn(_bar, 1);
+        Children.Add(_bar);
+        AutomationProperties.SetAutomationId(this, "Timeline");
+        AutomationProperties.SetName(this, "对话");
+        _canvas.SizeChanged += (_, e) =>
+        {
+            _width = e.NewSize.Width;
+            _height = e.NewSize.Height;
+            _clip.Rect = new Rect(0, 0, _width, _height);
+            Schedule();
+        };
+        PointerWheelChanged += OnWheel;
+        _bar.Scroll += OnBarScroll;
+    }
+
+    /// <summary>最近一次布局摆了几行、建了几个控件（bench、UI 测试用）。</summary>
+    public int RealizedCount => _realized.Count;
+    public int PlacedCount { get; private set; }
+    public long LayoutPasses { get; private set; }
+    public double LastPassMs { get; private set; }
+    public bool Pinned => _layout.Pinned;
+    public int RowCount => _rows?.Count ?? 0;
+    public int FirstVisibleRow { get; private set; } = -1;
+    public int LastVisibleRow { get; private set; } = -1;
+    /// <summary>每次布局完成后（在本帧渲染之前）触发。</summary>
+    public event Action? Arranged;
+
+    public void Show(RowIndex rows, TimelineViewState state, string automationPrefix)
+    {
+        _rows = rows;
+        _state = state;
+        _automationPrefix = automationPrefix;
+        _pendingScroll = 0;
+        if (state.Pinned || state.AnchorKey == null) _layout.JumpToEnd();
+        else
+        {
+            var index = rows.IndexOfKey(state.AnchorKey);
+            if (index < 0) _layout.JumpToEnd(); else _layout.ScrollToRow(index, state.AnchorOffset);
+        }
+        RebuildEstimates();
+        RecycleAll();
+        Schedule();
+    }
+
+    public void Clear()
+    {
+        _rows = null;
+        RecycleAll();
+        _bar.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>模型改了。structural = 行可能增删（重新找锚点那一行的行号）。</summary>
+    public void RowsChanged(bool structural)
+    {
+        if (_rows == null) return;
+        if (structural || _estimates.Length != _rows.Count)
+        {
+            if (!_layout.Pinned && _state.AnchorKey != null) _layout.Rebase(_rows.IndexOfKey(_state.AnchorKey));
+            RebuildEstimates();
+        }
+        Schedule();
+    }
+
+    public void ScrollBy(double dy) { _pendingScroll += dy; Schedule(); }
+    public void JumpToStart() { _pendingScroll = 0; _layout.JumpToStart(); Schedule(); }
+    public void JumpToEnd() { _pendingScroll = 0; _layout.JumpToEnd(); Schedule(); }
+
+    /// <summary>某一行（key）当前顶部在视口里的位置；没摆出来返回 null。</summary>
+    public double? TopOf(string key) => _realized.TryGetValue(key, out var el) && el.Root.Visibility == Visibility.Visible ? Canvas.GetTop(el.Root) : null;
+    public string? KeyOfRow(int row) => _rows != null && row >= 0 && row < _rows.Count ? _rows.KeyOf(row) : null;
+
+    private void OnWheel(object sender, PointerRoutedEventArgs e)
+    {
+        var delta = e.GetCurrentPoint(this).Properties.MouseWheelDelta;
+        ScrollBy(-delta / 120.0 * 96);
+        e.Handled = true;
+    }
+
+    private void OnBarScroll(object sender, ScrollEventArgs e)
+    {
+        if (_barUpdating || _rows == null) return;
+        var (index, offset) = AnchorLayout.Locate(e.NewValue, _rows.Count, i => _estimates[i]);
+        if (e.NewValue >= _bar.Maximum - 1) _layout.JumpToEnd(); else _layout.ScrollToRow(index, offset);
+        _pendingScroll = 0;
+        Schedule();
+    }
+
+    private void Schedule()
+    {
+        if (_scheduled) return;
+        _scheduled = true;
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    private void OnRendering(object? sender, object e)
+    {
+        CompositionTarget.Rendering -= OnRendering;
+        _scheduled = false;
+        Pass();
+    }
+
+    private string Key(int row)
+    {
+        if (!_passKeys.TryGetValue(row, out var key))
+        {
+            key = _rows!.KeyOf(row);
+            _passKeys[row] = key;
+        }
+        return key;
+    }
+
+    /// <summary>量一行：建（或复用）它的控件，Measure 出高度；同宽同内容直接用缓存。</summary>
+    private double Height(int row)
+    {
+        var key = Key(row);
+        var (_, _, block) = _rows!.Row(row);
+        var el = Realize(key, block);
+        if (_state.Heights.TryGetValue(key, out var c) && c.Width == _width && Equals(c.Block, block)) return c.Height;
+        el.Root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var h = Math.Max(1, el.Root.DesiredSize.Height);
+        _state.Heights[key] = (_width, block, h);
+        if (row < _estimates.Length) _estimates[row] = h;
+        return h;
+    }
+
+    private RowElement Realize(string key, Block block)
+    {
+        _used.Add(key);
+        var shape = RowFactory.ShapeOf(block.Kind);
+        if (_realized.TryGetValue(key, out var el) && el.Shape == shape)
+        {
+            RowFactory.Configure(el, block, _width, _automationPrefix + key);
+            return el;
+        }
+        if (el != null) Recycle(key, el);
+        if (!_pool.TryGetValue(shape, out var stack)) _pool[shape] = stack = new Stack<RowElement>();
+        if (stack.Count > 0) el = stack.Pop();
+        else
+        {
+            el = RowFactory.Create(shape);
+            _canvas.Children.Add(el.Root);
+        }
+        el.Root.Visibility = Visibility.Visible;
+        RowFactory.Configure(el, block, _width, _automationPrefix + key);
+        _realized[key] = el;
+        return el;
+    }
+
+    private void Recycle(string key, RowElement el)
+    {
+        _realized.Remove(key);
+        el.Root.Visibility = Visibility.Collapsed;
+        if (!_pool.TryGetValue(el.Shape, out var stack)) _pool[el.Shape] = stack = new Stack<RowElement>();
+        stack.Push(el);
+    }
+
+    private void RecycleAll()
+    {
+        foreach (var (key, el) in _realized.ToList()) Recycle(key, el);
+    }
+
+    private void RebuildEstimates()
+    {
+        if (_rows == null) { _estimates = []; return; }
+        var n = _rows.Count;
+        var est = new double[n];
+        var contentWidth = Math.Max(200, (_width > 0 ? _width : 900) - 2 * RowFactory.SidePadding);
+        for (var i = 0; i < n; i++)
+        {
+            if (i < _estimates.Length && _estimates.Length == n) { est[i] = _estimates[i]; continue; }
+            var block = _rows.Row(i).Block;
+            est[i] = Estimate(block, contentWidth);
+        }
+        _estimates = est;
+    }
+
+    /// <summary>没量过的行按字数估一个高度（只给滚动条用）。</summary>
+    private static double Estimate(Block b, double width)
+    {
+        var lineHeight = b.Kind == BlockKind.Code ? 19 : 23;
+        var charWidth = b.Kind == BlockKind.Code ? 7.8 : 11.5;
+        var perLine = Math.Max(10, width / charWidth);
+        var lines = 0.0;
+        foreach (var line in b.Text.Split('\n')) lines += Math.Max(1, Math.Ceiling(line.Length / perLine));
+        var chrome = b.Kind switch { BlockKind.Code => 50, BlockKind.UserText => 40, BlockKind.Tool => 20, _ => 8 };
+        return lines * lineHeight + chrome;
+    }
+
+    private void Pass()
+    {
+        var sw = Stopwatch.StartNew();
+        _passKeys.Clear();
+        _used.Clear();
+        if (_rows == null || _width <= 0 || _height <= 0) return;
+        var count = _rows.Count;
+        if (_estimates.Length != count) RebuildEstimates();
+        if (_pendingScroll != 0)
+        {
+            // 滚轮平滑：每帧走剩余的 45%，最后几像素一次走完
+            var step = Math.Abs(_pendingScroll) < 6 ? _pendingScroll : _pendingScroll * 0.45;
+            _pendingScroll -= step;
+            _layout.ScrollBy(step, count, Height);
+            if (_pendingScroll != 0) Schedule();
+        }
+        var placed = _layout.Arrange(count, _height, _height * 0.5, Height);
+        FirstVisibleRow = -1;
+        LastVisibleRow = -1;
+        var placedKeys = new HashSet<string>();
+        foreach (var p in placed)
+        {
+            var key = Key(p.Index);
+            placedKeys.Add(key);
+            var el = _realized[key];
+            Canvas.SetTop(el.Root, Math.Round(p.Top));
+            if (p.Top + p.Height > 0 && p.Top < _height)
+            {
+                if (FirstVisibleRow < 0) FirstVisibleRow = p.Index;
+                LastVisibleRow = p.Index;
+            }
+        }
+        foreach (var (key, el) in _realized.Where(kv => !placedKeys.Contains(kv.Key)).ToList())
+            Recycle(key, el);
+        PlacedCount = placed.Count;
+        _state.Pinned = _layout.Pinned;
+        _state.AnchorKey = Key(_layout.Anchor);
+        _state.AnchorOffset = _layout.Offset;
+        UpdateBar(count);
+        LayoutPasses++;
+        LastPassMs = sw.Elapsed.TotalMilliseconds;
+        Arranged?.Invoke();
+    }
+
+    private void UpdateBar(int count)
+    {
+        var (pos, total) = AnchorLayout.Estimate(_layout.Anchor, _layout.Offset, count, i => _estimates[i]);
+        var max = Math.Max(0, total - _height);
+        _barUpdating = true;
+        _bar.Visibility = max > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _bar.Maximum = max;
+        _bar.ViewportSize = _height;
+        _bar.LargeChange = _height * 0.9;
+        _bar.Value = _layout.Pinned ? max : Math.Min(max, pos);
+        _barUpdating = false;
+    }
+}
