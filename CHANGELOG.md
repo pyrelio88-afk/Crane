@@ -10,6 +10,7 @@
 - **桌面版支持带专用代理的 Bot 网页**（可带用户名密码）：不做本机中转，系统 WebView 直接连 Bot 自己的代理且只走它（WebView2 独立环境 + `--proxy-server` + 认证事件；macOS 14+ `WKWebsiteDataStore.proxyConfigurations` + `nw_proxy_config_set_username_and_password`；WebKitGTK 分区上下文代理 + `authenticate`），代理不通或认证失败即加载失败，不回落系统代理或本机网络，WebRTC 关闭。平台限制如实拒绝并说明：Windows 不支持带认证的 SOCKS5（Chromium 无 SOCKS5 认证），macOS 13 及更早不支持，Linux 暂不支持 HTTPS 代理。Core 新增只给桌面壳进程的 `POST /api/bots/<id>/desktop-proxy`、`/api/bot-accounts/<id>/desktop-proxy`；网页会话的 `proxyPath` 改指向它。Linux 上 Bot 的「直连」现在真的直连。
 
 ### Fixed
+- **仓库清理**：`.gitignore` 补上 `ui/dist/`、`**/target/`、`desktop/tauri/src-tauri/gen/`；eslint 忽略 `**/target/**`、`**/core-dist/**`、Tauri gen，避免本地打过包后 lint 扫到构建产物；英文 README 去掉「带专用代理的 Bot 网页尚不能打开」的过时说法。
 - **桌面版（Tauri）Linux：Bot 网页下载没有事件**。两处叠加：① WebKitGTK 对无法显示的 MIME 在 Bot 视图里不会走到下载，Response 策略里对不支持的 MIME 调用 `download()`（`dlprogress.rs`）；② 冒烟 / 无图形会话里 `download_dir` 可能为空，原先直接取消下载，改为回退到 `~/Downloads` 或应用数据目录下的 `downloads`（`bots.rs`）。三项下载检查（过程字节、总字节、完成大小）恢复。不降低 TLS 校验、不做中转。
 - **桌面版（Tauri）：主窗口里有 Bot 网页后，壳找不到主窗口**。Tauri 的 `get_webview_window` 在一个窗口挂了多个 webview 时返回空，于是打开过一个 Bot 网页后：第二个 Bot 打不开（报「main window closed」）、Bot 网页的加载状态不再推到界面、托盘「打开 Crane」、主题、缩放、全屏和主窗口看门狗都静默失效。改为分别取窗口（`get_window`）和 Core 页面（`get_webview`）。e2e 新增「Bot 状态事件到达主界面」，并在三平台真实验证带专用代理的 Bot（第二个起的 Bot 都依赖这个修复）。
 - **Windows：每次读写加密凭证都让 Core 卡住十几秒**。DPAPI 经 PowerShell 的 `Add-Type` 加载 `System.Security`，在 Crane 给它的精简环境里每次都会重新「准备模块」（CI 实测 17–28 秒/次），期间 Core 不响应：保存 Key、建带代理的 Bot 超时，退出时等不到 Core 正常关闭。改为按强名称直接加载程序集（约 0.2 秒），环境仍不放行其他变量。Windows 的 tauri 作业新增真实 DPAPI 的 secret-store 测试。
