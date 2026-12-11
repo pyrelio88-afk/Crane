@@ -259,7 +259,7 @@ class ChatController(
     /** 运行中再发：排队（下一轮）或插话（本轮内）。 */
     fun enqueue(text: String, steer: Boolean) = act({ api.enqueue(rid, sid, text, steer) })
     fun cancel() = act({ api.cancel(rid, sid) })
-    fun setMode(next: String) = act({ val actual = api.setMode(rid, sid, next); main.post { mode = actual } })
+    fun changeMode(next: String) = act({ val actual = api.setMode(rid, sid, next); main.post { mode = actual } })
     fun decide(requestId: String, allow: Boolean, scope: String, mode: String? = null, feedback: String? = null) = act({ api.decide(requestId, allow, scope, mode, feedback) })
     fun compact(focus: String?) = act({ api.compact(rid, sid, focus) })
 }

@@ -334,7 +334,7 @@ private fun ApprovalCard(a: TRow.Approval, chat: ChatController) {
 private fun ModeBar(chat: ChatController) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((id, label) in listOf("plan" to tr("规划", "Plan"), "ask" to tr("询问", "Ask"), "act" to tr("执行", "Act"))) {
-            Chip(label, chat.mode == id, Modifier.testTag("mode_$id")) { if (chat.mode != id) chat.setMode(id) }
+            Chip(label, chat.mode == id, Modifier.testTag("mode_$id")) { if (chat.mode != id) chat.changeMode(id) }
         }
         if (chat.pendingInSession > 0) Text(tr("${chat.pendingInSession} 项待批准", "${chat.pendingInSession} pending"), color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
     }

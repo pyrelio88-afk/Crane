@@ -74,7 +74,14 @@ if lb and nb:
     better_or_equal("冷启动中位（benchmark）", lb["coldStartMedianMs"], nb["coldStartMedianMs"])
     better_or_equal("首屏 PSS（benchmark）", lb["firstScreenPssKb"], nb["firstScreenPssKb"])
 better_or_equal("PSS 流式结束后", g(pl, "pssAfterStreamKb"), g(pn, "pssAfterStreamKb"))
-lines.append("| 门槛项（新版不差于老版） | 结果 | 依据 |")
+def absolute(name, v, limit, scale=1, unit="ms"):
+    if v is None or (isinstance(v, (int, float)) and v < 0): checks.append((name, False, "新版没有数据或超时")); return
+    checks.append((name, v <= limit, f"新版 {v*scale:.2f}{unit}（线 {limit*scale:g}{unit}）" if scale != 1 else f"新版 {v} {unit}（线 {limit} {unit}）"))
+absolute("绝对线：打开长会话 ≤1500 ms", g(pn, "openLongSessionMs"), 1500)
+absolute("绝对线：流式 >33 ms 帧 ≤1%", rb, 0.01, 100, "%")
+absolute("绝对线：跳到最早 ≤500 ms", g(pn, "jumpToEarliestMs"), 500)
+absolute("绝对线：切换会话中位 ≤150 ms", g(pn, "switchMedianMs"), 150)
+lines.append("| 门槛项（新版不差于老版 + 绝对线） | 结果 | 依据 |")
 lines.append("|---|---|---|")
 for name, ok, why in checks: lines.append(f"| {name} | {'通过' if ok else '**未通过**'} | {why} |")
 allok = all(ok for _, ok, _ in checks) and bool(checks)
