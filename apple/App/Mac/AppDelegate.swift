@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: CoreProcess?
     private var coordinator: MainCoordinator?
     private var status: StatusViewController!
+    private var perfActivity: NSObjectProtocol?
 
     /// Created from main.swift before the run loop starts.
     nonisolated override init() { super.init() }
@@ -15,13 +16,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LaunchMarks.mark("didFinishLaunching")
         buildMenu()
         status = StatusViewController()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
+        let size = Self.windowSize(perf: LaunchMode.isPerf)
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.animationBehavior = .none          // the open animation adds ~100 ms before first paint
         window.title = "Crane"
         window.contentViewController = status
-        window.setContentSize(NSSize(width: 1400, height: 900))
+        window.setContentSize(size)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -62,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let c = MainCoordinator(model: model)
             coordinator = c
             window.contentViewController = c.split
-            window.setContentSize(NSSize(width: 1400, height: 900))
+            window.setContentSize(Self.windowSize(perf: perf != nil))
             c.sidebar.reload()
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
@@ -75,10 +77,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let perf {
                 let (reporter, fixture) = perf
+                // the measured app is the one the user looks at: keep it out of App Nap (a background app's timers
+                // and display link are throttled) for the run, as the headed browser page is during its run
+                perfActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "perf gate")
+                NSApp.activate()
+                window.orderFrontRegardless()
                 c.conversation.keepClockRunning = true
                 c.conversation.clock.start(on: c.conversation.view)
-                await PerfScenario.run(driver: c, reporter: reporter, fixture: fixture, platform: "macOS",
-                                       coldStart: ProcessMetrics.coldStart(firstScreen: firstScreen))
+                let coldStart = ProcessMetrics.coldStart(firstScreen: firstScreen)
+                await reporter.log("env active=\(NSApp.isActive) visible=\(window.occlusionState.contains(.visible)) marks=\((try? coldStart.encoded()).map { String(decoding: $0, as: UTF8.self) } ?? "")")
+                await PerfScenario.run(driver: c, reporter: reporter, fixture: fixture, platform: "macOS", coldStart: coldStart)
+                await reporter.log("env active=\(NSApp.isActive) visible=\(window.occlusionState.contains(.visible)); jump: \(c.conversation.lastJumpNote)")
+                await reporter.log("long frames while streaming: \(c.conversation.clock.longFrames.joined(separator: " | "))")
                 NSApp.terminate(nil)
                 return
             }
@@ -87,6 +97,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             status.message = "无法连接 Crane Core：\(error.localizedDescription)"
         }
+    }
+
+    /// 1400×900 like the web bench's viewport in the perf gate; otherwise as large as that but inside the screen.
+    static func windowSize(perf: Bool) -> NSSize {
+        let want = NSSize(width: 1400, height: 900)
+        guard !perf, let visible = NSScreen.main?.visibleFrame.size else { return want }
+        return NSSize(width: min(want.width, visible.width - 40), height: min(want.height, visible.height - 60))
     }
 
     private func buildMenu() {

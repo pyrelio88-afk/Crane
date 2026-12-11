@@ -188,6 +188,8 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
 
     func jumpToEarliest() {
         guard !items.isEmpty else { return }
+        let t0 = CACurrentMediaTime()
+        defer { lastJumpNote = "total \(Int((CACurrentMediaTime() - t0) * 1000)) ms; " + lastJumpNote }
         following = false
         var acc: CGFloat = 0
         var r = 0
@@ -202,9 +204,16 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
             }
             r += 1
         }
+        let t1 = CACurrentMediaTime()
         if !changed.isEmpty { withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: changed) } }
+        let t2 = CACurrentMediaTime()
         scroll(toY: 0)
+        let t3 = CACurrentMediaTime()
+        lastJumpNote = "measured \(r) rows (\(changed.count) changed), note \(Int((t2 - t1) * 1000)) ms, scroll \(Int((t3 - t2) * 1000)) ms"
     }
+
+    /// Where the last jump spent its time (perf diagnostics).
+    var lastJumpNote = ""
 
     // MARK: sending
 
@@ -223,6 +232,9 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         composer.string = ""
         following = true
         updateButtons(sending: true)
+        // a streaming turn keeps the app out of App Nap even when its window is in the background
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Crane 正在接收回复")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         do {
             try await model.send(path: s.path, text: text)
         } catch {
@@ -283,10 +295,14 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         if structuralPending {
             structuralPending = false
             livePending = false
+            let t0 = CACurrentMediaTime()
             applyStructural(s.items)
+            clock.note += "structural(\(Int((CACurrentMediaTime() - t0) * 1000)) ms, rows \(items.count)) "
         } else if livePending {
             livePending = false
+            let t0 = CACurrentMediaTime()
             applyLive(s.items)
+            clock.note += "live(\(Int((CACurrentMediaTime() - t0) * 1000)) ms, len \(items.last?.text.utf16.count ?? 0)) "
         }
     }
 
@@ -299,6 +315,12 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         items = newItems
         let updated = updatedIds
         updatedIds.removeAll()
+        // the streamed row becomes the final assistant row with the same text: it is already laid out at that height
+        if prefix == old.count - 1, old[prefix].id == "live", prefix < newItems.count, !newItems[prefix].isStreaming,
+           newItems[prefix].kind == old[prefix].kind, newItems[prefix].text == old[prefix].text,
+           let h = cache.cachedHeight(old[prefix]) {
+            cache.setHeight(h, for: newItems[prefix])
+        }
         // rows that are new or replaced: measure before the table asks for their heights
         for r in prefix..<newItems.count where cache.cachedHeight(newItems[r]) == nil { cache.measure(newItems[r]) }
         var reload = IndexSet()

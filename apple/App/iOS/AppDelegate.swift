@@ -69,8 +69,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 let (reporter, fixture) = perf
                 c.conversation.keepClockRunning = true
                 c.conversation.clock.start()
-                await PerfScenario.run(driver: c, reporter: reporter, fixture: fixture, platform: "iOS",
-                                       coldStart: ProcessMetrics.coldStart(firstScreen: firstScreen))
+                let coldStart = ProcessMetrics.coldStart(firstScreen: firstScreen)
+                await reporter.log("marks=\((try? coldStart.encoded()).map { String(decoding: $0, as: UTF8.self) } ?? "")")
+                await PerfScenario.run(driver: c, reporter: reporter, fixture: fixture, platform: "iOS", coldStart: coldStart)
+                await reporter.log("long frames while streaming: \(c.conversation.clock.longFrames.joined(separator: " | "))")
                 exit(0)
             }
             model.startEvents()

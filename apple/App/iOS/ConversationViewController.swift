@@ -203,10 +203,14 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
         if structuralPending {
             structuralPending = false
             livePending = false
+            let t0 = CACurrentMediaTime()
             applyStructural(s.items)
+            clock.note += "structural(\(Int((CACurrentMediaTime() - t0) * 1000)) ms, rows \(items.count)) "
         } else if livePending {
             livePending = false
+            let t0 = CACurrentMediaTime()
             applyLive(s.items)
+            clock.note += "live(\(Int((CACurrentMediaTime() - t0) * 1000)) ms, len \(items.last?.text.utf16.count ?? 0)) "
         }
     }
 
@@ -218,6 +222,12 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
         items = newItems
         let updated = updatedIds
         updatedIds.removeAll()
+        // the streamed row becomes the final assistant row with the same text: it is already laid out at that height
+        if prefix == old.count - 1, old[prefix].id == "live", prefix < newItems.count, !newItems[prefix].isStreaming,
+           newItems[prefix].kind == old[prefix].kind, newItems[prefix].text == old[prefix].text,
+           let h = cache.cachedHeight(old[prefix]) {
+            cache.setHeight(h, for: newItems[prefix])
+        }
         for r in prefix..<newItems.count where cache.cachedHeight(newItems[r]) == nil { cache.measure(newItems[r]) }
         var reload: [IndexPath] = []
         if !updated.isEmpty {

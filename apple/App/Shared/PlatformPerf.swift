@@ -16,6 +16,9 @@ final class FrameClock: NSObject {
     var recording = false
     private var frameWaiters: [CheckedContinuation<Void, Never>] = []
     var onFrame: (() -> Void)?
+    /// What the last flush did (set by the conversation view); frames over 33 ms are kept with it for diagnosis.
+    var note = ""
+    private(set) var longFrames: [String] = []
 
     #if os(macOS)
     func start(on view: NSView) {
@@ -36,7 +39,7 @@ final class FrameClock: NSObject {
     func stop() { link?.invalidate(); link = nil; last = 0 }
     var isRunning: Bool { link != nil }
 
-    func beginRecording() { stats.reset(); last = 0; recording = true }
+    func beginRecording() { stats.reset(); longFrames.removeAll(); last = 0; recording = true }
     func endRecording() -> FrameStats { recording = false; return stats }
 
     /// Resolves after the next display refresh (the counterpart of awaiting requestAnimationFrame).
@@ -48,7 +51,12 @@ final class FrameClock: NSObject {
 
     @objc private func tick(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
-        if recording, last > 0 { stats.record((now - last) * 1000) }
+        if recording, last > 0 {
+            let ms = (now - last) * 1000
+            stats.record(ms)
+            if ms > 33.4, longFrames.count < 60 { longFrames.append("\(Int(ms)) ms after #\(stats.count) \(note)") }
+        }
+        note = ""
         last = now
         onFrame?()
         if !frameWaiters.isEmpty {
@@ -109,6 +117,7 @@ enum LaunchMode {
 
     /// CI launches the app once before the measured run (first launch after install pays one-time system work:
     /// signature / malware scan, dyld and font caches). That launch reports its own cold start and exits.
+    static var isPerf: Bool { ProcessInfo.processInfo.environment["CRANE_PERF_CONTROL"] != nil }
     static var isWarmup: Bool { ProcessInfo.processInfo.environment["CRANE_PERF_WARMUP"] == "1" }
 
     static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> LaunchMode {
