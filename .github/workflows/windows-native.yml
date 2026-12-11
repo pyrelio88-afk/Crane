@@ -159,8 +159,8 @@ jobs:
           retention-days: 7
 
   native:
-    name: native app (build / unit / ui / package / measure)
-    needs: [core, tauri]
+    name: native app (build / unit / ui / package)
+    needs: core
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -174,32 +174,16 @@ jobs:
         with:
           name: crane-core-windows
           path: native/windows/.core
-      - uses: actions/download-artifact@v4
-        with:
-          name: crane-tauri-windows-unbundled
-          path: native/windows/.tauri
-      # WebView2 150+ 在提权进程里不开 CDP（wry#1782），而 runner 以管理员运行：bench/run.mjs 用 gsudo 降权。
-      - name: De-elevation tool (gsudo)
-        shell: pwsh
-        run: |
-          winget install gerardog.gsudo --accept-source-agreements --accept-package-agreements --disable-interactivity
-          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH','User')
-          $gsudo = (Get-Command gsudo -ErrorAction Stop).Source
-          Split-Path $gsudo | Add-Content -Path $env:GITHUB_PATH
-          & $gsudo --version
-      # 每一步是 native/windows/ci/<step>.ps1。
-      # 约定：脚本以 $env:CRANE_CORE_DIR（打包好的 Core + node.exe）为输入，产物写到 native/windows/out/，
-      # 实测数据（冷启动、内存、长列表滚动）写到 native/windows/out/metrics.json。
+      # 每一步是 native/windows/ci/<step>.ps1；输入 $env:CRANE_CORE_DIR，产物写 native/windows/out/。
       - name: Run hooks
         shell: pwsh
         env:
           CRANE_CORE_DIR: ${{ github.workspace }}/native/windows/.core
-          CRANE_TAURI_DIR: ${{ github.workspace }}/native/windows/.tauri
         run: |
           $ErrorActionPreference = "Stop"
           $summary = @("### Windows native hooks", "", "| step | result |", "|---|---|")
           $failed = $false
-          foreach ($step in "build", "unit", "ui", "package", "measure") {
+          foreach ($step in "build", "unit", "ui", "package") {
             $script = Join-Path "native/windows/ci" "$step.ps1"
             if (-not (Test-Path $script)) { $summary += "| $step | 未接入（$script 不存在） |"; continue }
             Write-Host "::group::$step"
@@ -210,8 +194,6 @@ jobs:
             if ($code -ne 0) { $summary += "| $step | 失败（exit $code） |"; $failed = $true; if ($step -eq "build") { break } else { continue } }
             $summary += "| $step | 通过 |"
           }
-          $metrics = "native/windows/out/metrics.json"
-          if (Test-Path $metrics) { $summary += ""; $summary += "<details><summary>metrics.json</summary>"; $summary += ""; $summary += '```json'; $summary += (Get-Content $metrics -Raw); $summary += '```'; $summary += "</details>" }
           $summary -join "`n" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           if ($failed) { exit 1 }
       - uses: actions/upload-artifact@v4
@@ -223,6 +205,61 @@ jobs:
             native/windows/out/*.json
             native/windows/out/*.binlog
             native/windows/out/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  measure:
+    # 性能门槛：原生版（native 作业的 zip）与 Tauri 版（tauri 作业）下载到同一台 runner 上跑同一套场景。
+    name: perf gate (native vs tauri, same runner)
+    needs: [core, native, tauri]
+    # UI 测试失败时 native 作业算失败，但 zip 已经上传：门槛照样测
+    if: ${{ !cancelled() && needs.core.result == 'success' && needs.tauri.result == 'success' && needs.native.result != 'skipped' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-core-windows
+          path: native/windows/.core
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-windows-native
+          path: native/windows/.native
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-tauri-windows-unbundled
+          path: native/windows/.tauri
+      - name: Unpack the native zip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem native/windows/.native -Filter "Crane-*-windows-x64.zip" | Select-Object -First 1
+          if (-not $zip) { throw "没有原生版 zip" }
+          Expand-Archive -Path $zip.FullName -DestinationPath native/windows/.native/unpacked
+      # WebView2 150+ 在提权进程里不开 CDP（wry#1782），而 runner 以管理员运行：bench/run.mjs 用 gsudo 降权。
+      - name: De-elevation tool (gsudo)
+        shell: pwsh
+        run: |
+          winget install gerardog.gsudo --accept-source-agreements --accept-package-agreements --disable-interactivity
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH','User')
+          $gsudo = (Get-Command gsudo -ErrorAction Stop).Source
+          Split-Path $gsudo | Add-Content -Path $env:GITHUB_PATH
+          & $gsudo --version
+      - name: measure
+        shell: pwsh
+        env:
+          CRANE_CORE_DIR: ${{ github.workspace }}/native/windows/.core
+          CRANE_TAURI_DIR: ${{ github.workspace }}/native/windows/.tauri
+          CRANE_NATIVE_DIR: ${{ github.workspace }}/native/windows/.native/unpacked/Crane
+        run: pwsh -NoProfile -File native/windows/ci/measure.ps1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: crane-windows-perf
+          path: |
+            native/windows/out/metrics.json
             native/windows/out/bench/*.json
           if-no-files-found: ignore
           retention-days: 14
