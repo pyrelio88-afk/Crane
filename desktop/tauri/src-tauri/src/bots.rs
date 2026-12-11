@@ -715,7 +715,15 @@ impl Bots {
                     g.dl_seq += 1;
                     format!("dl-{}", g.dl_seq)
                 };
-                let Some(dir) = app.path().download_dir().ok().map(|d| d.join("Crane Bots").join(safe_segment(bot_id))) else {
+                // Prefer the OS Downloads folder; under xvfb / CI / locked-down homes
+                // PathResolver::download_dir can be missing — fall back so the download is not cancelled.
+                let base = app
+                    .path()
+                    .download_dir()
+                    .ok()
+                    .or_else(|| app.path().home_dir().ok().map(|h| h.join("Downloads")))
+                    .or_else(|| app.path().app_local_data_dir().ok().map(|d| d.join("downloads")));
+                let Some(dir) = base.map(|d| d.join("Crane Bots").join(safe_segment(bot_id))) else {
                     self.emit_download(app, json!({ "botId": bot_id, "id": id, "filename": name, "state": "interrupted", "receivedBytes": 0, "totalBytes": 0 }));
                     return false;
                 };
