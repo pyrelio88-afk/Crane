@@ -277,6 +277,10 @@ class CodeWorkspaceUiTest {
         waitTag("code_unstage_README.md")
         compose.onNodeWithTag("code_changes").performScrollToNode(hasTestTag("code_commit_message"))
         compose.onNodeWithTag("code_commit_message").performTextInput("ci: 手机上提交")
+        // Commit 按钮在 message 非空且有已暂存项时才 enable；未写入 state 时 tap 会空点。
+        compose.waitUntil(10_000) {
+            try { compose.onNodeWithTag("code_commit").assertIsEnabled(); true } catch (_: Throwable) { false }
+        }
         compose.tap("code_commit")
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("code_file_README.md").fetchSemanticsNodes().isEmpty() }
         waitTag("code_file_notes.txt")

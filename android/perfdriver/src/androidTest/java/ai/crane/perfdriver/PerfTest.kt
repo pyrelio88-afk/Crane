@@ -97,18 +97,14 @@ class PerfTest {
         must(By.pkg(pkg).depth(0), 15_000, "应用首屏")
     }
 
-    /** Compose OutlinedTextField 的 state 不会吃 UiAutomator 的 `obj.text = …`；要点进框再 shell input。 */
+    /**
+     * Compose OutlinedTextField 不吃 `obj.text = …`（只改无障碍节点、不改 state）。
+     * UiObject2.setText 走 ACTION_SET_TEXT，Compose 基础组件会更新 value。
+     */
     private fun typeInto(res: String, value: String, what: String) {
         val o = must(By.res(res), 10_000, what)
         o.click()
-        SystemClock.sleep(200)
-        // 清空：全选 + 删除（Compose 上 clear()/text= 经常无效）
-        sh("input keyevent 123") // move end
-        repeat(40) { sh("input keyevent 67") } // DEL
-        // 空格等特殊字符用 %s；http:// 里的 : / 也要 escape
-        val escaped = value.replace(" ", "%s").replace("'", "")
-        sh("input text $escaped")
-        SystemClock.sleep(200)
+        o.setText(value)
     }
 
     private fun pair(core: String, code: String) {
@@ -125,8 +121,7 @@ class PerfTest {
             must(By.res("pair_open"), 15_000, "配对入口").click()
             typeInto("pair_origin", core, "地址输入框")
             typeInto("pair_code", code, "配对码输入框")
-            must(By.res("pair_submit"), 5_000, "提交配对").click()
-            // 配对中有 BusyOverlay；成功后 AlertDialog 按钮 testTag=pair_check_ok
+            device.findObject(By.res("pair_submit")).click()
             must(By.res("pair_check_ok"), 30_000, "核对码弹窗").click()
             must(By.res("tab_1"), 15_000, "主页").click()
         }
