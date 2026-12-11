@@ -222,7 +222,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             let a = NSAlert()
             a.messageText = "操作失败"
             a.informativeText = error.localizedDescription
-            if let w = view.window { a.beginSheetModal(for: w) } else { a.runModal() }
+            if let w = view.window { await a.beginSheetModal(for: w) } else { a.runModal() }
         }
     }
 }
