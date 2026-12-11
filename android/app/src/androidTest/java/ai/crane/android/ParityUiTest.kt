@@ -49,9 +49,9 @@ class ParityUiTest {
     @Before fun clean() { TestStore.wipe(); UiPrefs.zh = false; ImagePickerHook.override = null }
     @After fun close() { scenario?.close(); ImagePickerHook.override = null }
 
-    private fun waitTag(tag: String, ms: Long = 20_000) = compose.waitUntil(ms) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-    private fun goneTag(tag: String, ms: Long = 20_000) = compose.waitUntil(ms) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
-    private fun waitText(t: String, ms: Long = 30_000) = compose.waitUntil(ms) { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitTag(tag: String, ms: Long = 20_000) = compose.waitOrDump(ms, "tag $tag") { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    private fun goneTag(tag: String, ms: Long = 20_000) = compose.waitOrDump(ms, "tag 消失 $tag") { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
+    private fun waitText(t: String, ms: Long = 30_000) = compose.waitOrDump(ms, "文字 $t") { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     private fun pairedLaunch(): ServerRecord {
         CiCore.require()
@@ -238,8 +238,8 @@ class CodeWorkspaceUiTest {
     @Before fun clean() { TestStore.wipe(); UiPrefs.zh = false }
     @After fun close() { scenario?.close() }
 
-    private fun waitTag(tag: String, ms: Long = 20_000) = compose.waitUntil(ms) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-    private fun waitText(t: String, ms: Long = 30_000) = compose.waitUntil(ms) { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitTag(tag: String, ms: Long = 20_000) = compose.waitOrDump(ms, "tag $tag") { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitText(t: String, ms: Long = 30_000) = compose.waitOrDump(ms, "文字 $t") { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun bindRepoReviewStageCommitRunCommandAndPr() {
         CiCore.require()

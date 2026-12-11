@@ -47,8 +47,8 @@ class FeatureUiTest {
     @After fun close() { scenario?.close() }
 
     private fun launch() { scenario = ActivityScenario.launch(MainActivity::class.java) }
-    private fun waitTag(tag: String, ms: Long = 20_000) = compose.waitUntil(ms) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-    private fun waitText(t: String, ms: Long = 30_000) = compose.waitUntil(ms) { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitTag(tag: String, ms: Long = 20_000) = compose.waitOrDump(ms, "tag $tag") { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitText(t: String, ms: Long = 30_000) = compose.waitOrDump(ms, "文字 $t") { compose.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
     /** 不经界面直接配好一台电脑（写进 SecureStore），再启动应用点进去。 */
     private fun pairedLaunch(): ServerRecord {
@@ -101,6 +101,7 @@ class FeatureUiTest {
         compose.onNodeWithTag("channel_create").assertIsNotEnabled()
         compose.onNodeWithTag("channel_name").performTextInput("UI 渠道")
         compose.onNodeWithTag("channel_key").performTextInput("sk-ui-synthetic-placeholder-0000")
+        compose.onNodeWithTag("channel_base").performTextInput("http://127.0.0.1:9/v1") // Core 要求 http(s) baseUrl（不填 400）
         compose.onNodeWithTag("channel_create").assertIsNotEnabled() // 用途默认不选
         compose.tap("purpose_bot")
         compose.onNodeWithTag("channel_create").assertIsEnabled(); compose.tap("channel_create")

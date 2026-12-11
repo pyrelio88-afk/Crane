@@ -138,7 +138,7 @@ fun NewChannelScreen(model: AppModel) {
         Muted(tr("Key 只发给你的电脑保存，手机上不留明文。", "The key is sent to your computer and never kept in plain text on this phone."), size = 12)
         Gap(12)
         Button(
-            enabled = purpose != null && name.isNotBlank(),
+            enabled = purpose != null && name.isNotBlank() && baseUrl.isNotBlank(), // Core 要求 http(s) 的 baseUrl，不填会 400
             onClick = {
                 val spec = ChannelSpec(name.trim(), purpose!!, baseUrl.trim(), key.trim(), preset, model2.trim())
                 model.exec({ it.createChannel(spec) }) { created -> key = ""; model.back(); model.push(Screen.Channel(created.string("id"))) }

@@ -177,10 +177,11 @@ class ChatController(
         val rows = reducer.rows
         var first = 0
         if (!full) {
-            first = rows.size
+            // 第一处不同的行；前 n 行都没变时从 n 开始（新追加的行、或尾部被删掉的行）。
+            // 之前初值写成 rows.size，新会话里追加的行（用户消息、回复）永远发布不出去。
             val n = minOf(rows.size, publishedRows.size)
+            first = n
             for (i in 0 until n) if (rows[i] !== publishedRows[i]) { first = i; break }
-            if (first == n && rows.size < publishedRows.size) first = rows.size
         }
         val streamGone = reducer.stream == null
         if (streamGone) chunker = StreamChunker()

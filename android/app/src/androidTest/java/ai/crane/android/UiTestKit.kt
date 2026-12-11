@@ -32,6 +32,17 @@ fun ComposeTestRule.tapInList(list: String, tag: String, ms: Long = 30_000) {
     onNodeWithTag(tag).performClick()
 }
 
+/** 等条件成立；超时先把当前语义树打到 logcat 再抛（规则层的 TestWatcher 触发时界面已被 @After 关掉，打不出来）。 */
+fun ComposeTestRule.waitOrDump(ms: Long, what: String, cond: () -> Boolean) {
+    try { waitUntil(ms, cond) } catch (e: Throwable) {
+        try {
+            Log.e("CraneUiDump", "等不到：$what")
+            onRoot(useUnmergedTree = true).printToString(maxDepth = 60).chunked(3500).forEach { Log.e("CraneUiDump", it) }
+        } catch (t: Throwable) { Log.e("CraneUiDump", "dump failed: $t") }
+        throw AssertionError("等不到：$what", e)
+    }
+}
+
 /** 测试失败时把当前界面的语义树打到 logcat（CI 的测试结果里带着 logcat），便于定位。 */
 class DumpOnFailure(private val compose: () -> ComposeTestRule) : TestWatcher() {
     override fun failed(e: Throwable?, description: Description?) {
