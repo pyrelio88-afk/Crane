@@ -26,6 +26,8 @@ pub struct ShellState {
 
 struct ShellInner {
     phone_access: bool,
+    /// Phone connects over HTTPS (Core `--tls`); remembered while phone access is off.
+    phone_tls: bool,
     zoom: f64,
     theme: String,
     preference: String,
@@ -34,7 +36,7 @@ struct ShellInner {
 
 impl Default for ShellState {
     fn default() -> Self {
-        Self { inner: Mutex::new(ShellInner { phone_access: false, zoom: 1.0, theme: "light".into(), preference: "system".into(), quitting: false }) }
+        Self { inner: Mutex::new(ShellInner { phone_access: false, phone_tls: false, zoom: 1.0, theme: "light".into(), preference: "system".into(), quitting: false }) }
     }
 }
 
@@ -44,6 +46,9 @@ impl ShellState {
     }
     pub fn phone_access(&self) -> bool {
         self.inner.lock().map(|g| g.phone_access).unwrap_or(false)
+    }
+    fn prefs(&self) -> prefs::Prefs {
+        self.inner.lock().map(|g| prefs::Prefs { phone_access: g.phone_access, phone_tls: g.phone_tls }).unwrap_or_default()
     }
     pub fn set_quitting(&self) {
         if let Ok(mut g) = self.inner.lock() {
@@ -68,18 +73,23 @@ fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn load_preferences(app: &AppHandle) {
-    let (phone, note) = app.path().app_config_dir().map(|d| prefs::load(&d)).unwrap_or((false, None));
+    let (mut p, note) = app.path().app_config_dir().map(|d| prefs::load(&d)).unwrap_or_default();
+    // Smoke test (e2e/smoke.mjs): phone access over HTTPS for this run only, without the user's preferences file.
+    if crate::smoke::enabled() && std::env::var("CRANE_DESKTOP_SMOKE_PHONE").is_ok_and(|v| v == "https") {
+        p = prefs::Prefs { phone_access: true, phone_tls: true };
+    }
     if let Some(note) = note {
         core::log_line(&note);
     }
     if let Ok(mut g) = app.state::<ShellState>().inner.lock() {
-        g.phone_access = phone;
+        g.phone_access = p.phone_access;
+        g.phone_tls = p.phone_tls;
     }
 }
 
-fn save_preferences(app: &AppHandle, phone: bool) {
+fn save_preferences(app: &AppHandle, p: prefs::Prefs) {
     if let Some(path) = prefs_path(app) {
-        prefs::write(&path, phone);
+        prefs::write(&path, p);
     }
 }
 
@@ -168,8 +178,8 @@ fn show_startup_error(app: &AppHandle, message: &str) {
 
 /// Start Core off the main thread, then point the main window at it.
 pub fn boot(app: &AppHandle) {
-    let phone = app.state::<ShellState>().phone_access();
-    match app.state::<Core>().start(app, phone) {
+    let p = app.state::<ShellState>().prefs();
+    match app.state::<Core>().start(app, p.phone_access, p.phone_tls) {
         Ok(url) => {
             navigate_main(app, &url);
             if crate::smoke::enabled() {
@@ -216,8 +226,13 @@ pub fn create_tray(app: &AppHandle) {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
-            "phone" => {
-                let next = !app.state::<ShellState>().phone_access();
+            id @ ("phone" | "phone_tls") => {
+                let mut next = app.state::<ShellState>().prefs();
+                if id == "phone" {
+                    next.phone_access = !next.phone_access;
+                } else {
+                    next.phone_tls = !next.phone_tls;
+                }
                 let handle = app.clone();
                 std::thread::spawn(move || {
                     if let Err(e) = apply_phone_access(&handle, next) {
@@ -240,13 +255,14 @@ pub fn create_tray(app: &AppHandle) {
 }
 
 fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let phone = app.state::<ShellState>().phone_access();
+    let p = app.state::<ShellState>().prefs();
     let open = MenuItem::with_id(app, "open", "打开 Crane", true, None::<&str>)?;
-    let phone_item = CheckMenuItem::with_id(app, "phone", "允许手机连接 (LAN / Tailscale)", true, phone, None::<&str>)?;
+    let phone_item = CheckMenuItem::with_id(app, "phone", "允许手机连接 (LAN / Tailscale)", true, p.phone_access, None::<&str>)?;
+    let tls_item = CheckMenuItem::with_id(app, "phone_tls", "手机连接加密 (HTTPS)", true, p.phone_tls, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出 Crane", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    Menu::with_items(app, &[&open, &sep1, &phone_item, &sep2, &quit])
+    Menu::with_items(app, &[&open, &sep1, &phone_item, &tls_item, &sep2, &quit])
 }
 
 pub fn refresh_tray(app: &AppHandle) {
@@ -254,38 +270,61 @@ pub fn refresh_tray(app: &AppHandle) {
         if let Ok(menu) = tray_menu(app) {
             let _ = tray.set_menu(Some(menu));
         }
-        let port = app.state::<Core>().port();
-        let tip = if app.state::<ShellState>().phone_access() { format!("Crane (LAN on :{port})") } else { "Crane (This computer only)".into() };
+        let tip = tray_tip(app.state::<ShellState>().prefs(), app.state::<Core>().phone_port());
         let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
+fn tray_tip(p: prefs::Prefs, phone_port: u16) -> String {
+    match (p.phone_access, p.phone_tls) {
+        (false, _) => "Crane (This computer only)".into(),
+        (true, false) => format!("Crane (LAN on :{phone_port}, HTTP)"),
+        (true, true) => format!("Crane (LAN on :{phone_port}, HTTPS)"),
     }
 }
 
 // ---------------------------------------------------------------- phone access
 
-fn apply_phone_access(app: &AppHandle, next: bool) -> Result<Value, String> {
-    let state = app.state::<ShellState>();
-    let prev = state.phone_access();
-    if let Ok(mut g) = state.inner.lock() {
-        g.phone_access = next;
+fn set_prefs(app: &AppHandle, p: prefs::Prefs) {
+    if let Ok(mut g) = app.state::<ShellState>().inner.lock() {
+        g.phone_access = p.phone_access;
+        g.phone_tls = p.phone_tls;
     }
-    save_preferences(app, next);
+    save_preferences(app, p);
+}
+
+fn phone_json(p: prefs::Prefs) -> Value {
+    json!({ "phoneAccess": p.phone_access, "phoneTls": p.phone_tls })
+}
+
+fn needs_restart(prev: prefs::Prefs, next: prefs::Prefs) -> bool {
+    prev.phone_access != next.phone_access || (next.phone_access && prev.phone_tls != next.phone_tls)
+}
+
+/// Apply new phone-access switches. Core is restarted only when what it serves changes: phone access
+/// itself, or HTTPS while phone access is on (HTTPS alone with phone access off is only remembered).
+fn apply_phone_access(app: &AppHandle, next: prefs::Prefs) -> Result<Value, String> {
+    let state = app.state::<ShellState>();
+    let prev = state.prefs();
+    set_prefs(app, next);
+    if !needs_restart(prev, next) {
+        refresh_tray(app);
+        return Ok(json!({ "ok": true, "phoneAccess": next.phone_access, "phoneTls": next.phone_tls, "navigating": false }));
+    }
     app.state::<Bots>().dispose_all(app);
     app.state::<crate::watchdog::Watchdog>().disarm();
     let core = app.state::<Core>();
     core.stop();
-    match core.start(app, next) {
+    match core.start(app, next.phone_access, next.phone_tls) {
         Ok(url) => {
             navigate_main(app, &url);
             refresh_tray(app);
-            Ok(json!({ "ok": true, "phoneAccess": next, "phoneTls": false, "url": url, "navigating": true }))
+            Ok(json!({ "ok": true, "phoneAccess": next.phone_access, "phoneTls": next.phone_tls, "url": url, "navigating": true }))
         }
         Err(err) => {
             core.stop();
-            if let Ok(mut g) = state.inner.lock() {
-                g.phone_access = prev;
-            }
-            save_preferences(app, prev);
-            if let Ok(url) = core.start(app, prev) {
+            set_prefs(app, prev);
+            if let Ok(url) = core.start(app, prev.phone_access, prev.phone_tls) {
                 navigate_main(app, &url);
             }
             refresh_tray(app);
@@ -296,17 +335,15 @@ fn apply_phone_access(app: &AppHandle, next: bool) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn crane_get_phone_access(state: State<'_, ShellState>) -> Value {
-    json!({ "phoneAccess": state.phone_access(), "phoneTls": false })
+    phone_json(state.prefs())
 }
 
 #[tauri::command]
+/// HTTPS for the phone: Core serves the LAN over TLS (Crane's self-signed certificate) and this window over a
+/// separate plain listener on 127.0.0.1 only, so the system WebView never has to trust that certificate.
 pub async fn crane_set_phone_access(app: AppHandle, phone_access: bool, phone_tls: bool) -> Result<Value, String> {
-    if phone_tls {
-        // The system WebView cannot be told to trust only Crane's self-signed certificate for the
-        // main window, so HTTPS LAN mode is refused instead of weakening certificate checks.
-        return Err("桌面版暂不支持「手机连接加密 (HTTPS TLS)」。需要加密时请用 `crane serve --lan --tls` 单独启动 Core。".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || apply_phone_access(&app, phone_access)).await.map_err(|e| e.to_string())?
+    let next = prefs::Prefs { phone_access, phone_tls };
+    tauri::async_runtime::spawn_blocking(move || apply_phone_access(&app, next)).await.map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------- theme / window env / zoom / quit
@@ -452,4 +489,31 @@ pub async fn crane_pty_ports(app: AppHandle) -> Result<Value, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prefs::Prefs;
+
+    const fn p(phone_access: bool, phone_tls: bool) -> Prefs {
+        Prefs { phone_access, phone_tls }
+    }
+
+    #[test]
+    fn core_restarts_only_when_what_it_serves_changes() {
+        assert!(needs_restart(p(false, false), p(true, false)), "phone access on");
+        assert!(needs_restart(p(true, true), p(false, true)), "phone access off");
+        assert!(needs_restart(p(true, false), p(true, true)), "HTTPS on while serving the phone");
+        assert!(needs_restart(p(true, true), p(true, false)), "HTTPS off while serving the phone");
+        assert!(!needs_restart(p(false, false), p(false, true)), "HTTPS alone is only remembered");
+        assert!(!needs_restart(p(true, true), p(true, true)));
+    }
+
+    #[test]
+    fn tray_tip_names_the_scheme() {
+        assert_eq!(tray_tip(p(false, true), 7788), "Crane (This computer only)");
+        assert_eq!(tray_tip(p(true, false), 7788), "Crane (LAN on :7788, HTTP)");
+        assert_eq!(tray_tip(p(true, true), 7788), "Crane (LAN on :7788, HTTPS)");
+    }
 }

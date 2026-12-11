@@ -7,7 +7,7 @@ import { resolveProfileDir, validateExternalRuntime } from "./runtimes/catalog.t
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { createServer as createTlsServer } from "node:https";
-import { readFileSync, createReadStream, existsSync, readdirSync, statSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
+import { readFileSync, createReadStream, existsSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { join, dirname, extname, resolve, sep } from "node:path";
 import { cleanImagePaths, MAX_IMAGES, MAX_IMAGE_BYTES, uploadName } from "./vision.ts";
@@ -15,7 +15,6 @@ import { fileURLToPath } from "node:url";
 import { networkInterfaces, hostname, platform, release, arch, cpus, totalmem } from "node:os";
 import type { Crane } from "./engine.ts";
 import { DeviceStore, LocalSessions, type Device, pairCheckCode } from "./auth.ts";
-import { writeJsonAtomic } from "./fs/atomic.ts";
 import type { AnyEvent, SessionLog } from "./session.ts";
 import { validateRules } from "./permissions.ts";
 import { PRESETS } from "./providers/presets.ts";
@@ -55,6 +54,7 @@ import { installShutdownSignals } from "./shutdown-signals.ts";
 import { localConfigRoute } from "./local-config-import.ts";
 import { poolIndexRoute } from "./pool-index-route.ts";
 import { desktopWebProxyRoute } from "./net/desktop-web-proxy.ts";
+import { desktopLoopback, removeDesktopRecord, writeDesktopRecord } from "./desktop-listener.ts";
 
 const UI_DIST_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".png": "image/png", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".map": "application/json", ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".txt": "text/plain; charset=utf-8" };
@@ -192,7 +192,8 @@ export interface ServerOptions {
   port?: number; host?: string; devices?: DeviceStore; recover?: boolean; automations?: boolean;
   /** Connect the saved IM channels (频道) on start. Default true. */
   channels?: boolean;
-  /** Desktop mode: on EADDRINUSE fall back to a random free port and record {pid, port, startedAt} in state/desktop.json. */
+  /** Desktop mode: on EADDRINUSE fall back to a random free port and record {pid, port, startedAt} in state/desktop.json.
+   * With `tls` as well, phones get the TLS port and the desktop window a plain loopback one (src/desktop-listener.ts). */
   desktop?: boolean;
   /** One-time secret the desktop launcher trades for its device token (POST /api/desktop/bootstrap). Desktop mode only. */
   desktopSecret?: string;
@@ -1334,12 +1335,12 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         if (parts[1] === "snippet" && !parts[2] && m === "GET") {
           const agent = (url.searchParams.get("agent") ?? "claude") as "claude" | "codex" | "gemini" | "opencode";
           if (!["claude", "codex", "gemini", "opencode"].includes(agent)) return json(res, 400, { error: "agent must be claude, codex, gemini, or opencode" });
-          const address = server.address();
-          const localPort = typeof address === "object" && address ? address.port : opts.port ?? 7788;
+          const localPort = req.socket.localPort ?? opts.port ?? 7788;
           // These values are copied into shell snippets, so allow only literal host/port syntax.
           const host = req.headers.host && /^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$/i.test(req.headers.host)
             ? req.headers.host : `127.0.0.1:${localPort}`;
-          const scheme = opts.tls || req.headers.origin?.startsWith("https://") ? "https" : "http";
+          // The connection this request came over decides the scheme (desktop + TLS serves both on different ports).
+          const scheme = (req.socket as { encrypted?: boolean }).encrypted || req.headers.origin?.startsWith("https://") ? "https" : "http";
           return json(res, 200, crane.gateway.cliSnippet(agent, `${scheme}://${host}`));
         }
       }
@@ -2995,6 +2996,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
     }
   };
   const server = opts.tls ? createTlsServer({ key: opts.tls.key, cert: opts.tls.cert }, handler) : createServer(handler);
+  const local = opts.desktop && opts.tls ? desktopLoopback(handler) : null; // the desktop window's loopback listener
 
   const statePath = desktopStatePath(crane.home);
   function stopScheduling() {
@@ -3006,12 +3008,12 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
     }
   }
   server.on("close", () => {
+    if (local) { void local.close(); local.closeAllConnections(); }
     stopScheduling();
     unsubBus?.();
     void channels?.stopAll().catch(() => {});
     if (gatewayStart) void gatewayStart.then(() => crane.gateway.stop()).catch(() => {});
-    // Remove the desktop record only if it is ours (a newer instance may have replaced it).
-    if (opts.desktop) try { if (JSON.parse(readFileSync(statePath, "utf8")).pid === process.pid) unlinkSync(statePath); } catch {}
+    if (opts.desktop) removeDesktopRecord(statePath);
   });
   function shutdown() { return (shuttingDown ??= stopEverything()); }
   async function stopEverything() {
@@ -3021,10 +3023,10 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
     for (const id of [...streams.keys()]) closeDeviceStreams(id);
     // abort turns (killing their tool process groups) right away, not only after the HTTP server has drained (BX-S04)
     const craneClosed = crane.close().catch(() => {});
-    const closed = new Promise<void>((r) => server.close(() => r()));
+    const closed = Promise.all([new Promise<void>((r) => server.close(() => r())), local?.close()]);
     server.closeIdleConnections();
     // Give in-flight responses a moment, then cut whatever is left (e.g. a stuck client).
-    const force = setTimeout(() => server.closeAllConnections(), 2000);
+    const force = setTimeout(() => { server.closeAllConnections(); local?.closeAllConnections(); }, 2000);
     await closed;
     clearTimeout(force);
     await craneClosed;
@@ -3033,7 +3035,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
   if (opts.handleSignals) installShutdownSignals(shutdown);
   const host = opts.host ?? "127.0.0.1";
   const port = opts.port ?? 7788;
-  return new Promise<{ server: typeof server; port: number; devices: DeviceStore; recovered: ReturnType<Crane["recover"]>; fellBack: boolean }>((resolve, reject) => {
+  return new Promise<{ server: typeof server; port: number; localPort?: number; devices: DeviceStore; recovered: ReturnType<Crane["recover"]>; fellBack: boolean }>((resolve, reject) => {
     let fellBack = false;
     const onError = (e: NodeJS.ErrnoException) => {
       if (e.code === "EADDRINUSE" && opts.desktop && port !== 0 && !fellBack) {
@@ -3046,15 +3048,13 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         ? Object.assign(new Error(`port ${port} on ${host} is already in use (another Crane or another program). Use --port <n>, or --port 0 for any free port.`), { code: e.code })
         : e);
     };
-    const onListening = () => {
+    const onListening = async () => {
       server.off("error", onError);
       const addr = server.address();
       const actual = typeof addr === "object" && addr ? addr.port : port;
       try {
-        if (opts.desktop) {
-          mkdirSync(dirname(statePath), { recursive: true });
-          writeJsonAtomic(statePath, { pid: process.pid, port: actual, startedAt: Date.now() });
-        }
+        const localPort = await local?.listen();
+        if (opts.desktop) writeDesktopRecord(statePath, actual, localPort);
         // Recovery may update session logs. Wait until this server actually owns its port.
         if (opts.recover !== false) recovered = crane.recover();
         channels = createChannels();
@@ -3073,7 +3073,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           if (gateway.enabled && !gateway.running) gatewayStart = Promise.resolve().then(() => crane.gateway.start()).catch(() => {});
         }
         if (opts.channels !== false) void channels.startAll().catch(() => {});
-        resolve({ server, port: actual, devices, recovered, fellBack });
+        resolve({ server, port: actual, ...(local ? { localPort } : {}), devices, recovered, fellBack });
       } catch (e) {
         server.close(() => reject(e));
       }

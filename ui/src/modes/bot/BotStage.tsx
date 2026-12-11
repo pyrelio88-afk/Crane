@@ -1,9 +1,10 @@
 import { newId } from "../../lib/ids.ts";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, BookUser, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Code2, Ellipsis, ExternalLink, FolderOpen, Globe, History, MessageSquareText, PanelRight, Pin, PinOff, Plus, RefreshCw, Share, ShieldAlert, Square, X, AppWindow, MessagesSquare, RotateCcw, Server, ArrowDownToLine, FolderSearch, CheckCheck, Import, LogIn, Mic, Route, Camera, Bell } from "../../components/Icons.tsx";
+import { ArrowUp, BookUser, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Code2, Ellipsis, ExternalLink, FolderOpen, Globe, History, MessageSquareText, PanelRight, Pin, PinOff, Plus, RefreshCw, Share, ShieldAlert, Square, X, AppWindow, MessagesSquare, RotateCcw, Server, CheckCheck, Import, LogIn, Mic, Route, Camera, Bell } from "../../components/Icons.tsx";
 import { apiFetch, streamPostSSE } from "../../lib/api.ts";
 import type { NativeDownloadState, NativePageBounds, NativePageState, NativePermissionPrompt } from "../../lib/bot-native-view.ts";
 import "../../styles/r177-bot-net.css";
+import { NativeDownloadChip } from "./NativeDownloadChip.tsx";
 import { NETWORK_LABELS, botNetworkOf } from "./bot-network.ts";
 import { appendVoiceSegment } from "../../lib/use-voice-caret.ts";
 import { readWorkspacePreference, useWorkspaceDraft, writeWorkspacePreference } from "../../lib/workspace-preferences.ts";
@@ -642,26 +643,6 @@ function NativePermissionBar({ prompt, platformLabel, botName, more, onAnswer }:
       <button type="button" className="crane-pill-primary" onClick={() => onAnswer("always")}><CheckCheck aria-hidden />始终允许（此 Bot）</button>
     </span>
   </div>;
-}
-
-function NativeDownloadChip({ download, onShow, onDismiss }: {
-  download: NativeDownloadState;
-  onShow?: () => void;
-  onDismiss: () => void;
-}) {
-  const total = download.totalBytes ?? 0;
-  const pct = total > 0 ? Math.min(100, Math.round(((download.receivedBytes ?? 0) / total) * 100)) : null;
-  const label = download.state === "progressing" ? `正在下载${pct === null ? "" : ` ${pct}%`}`
-    : download.state === "completed" ? "已下载" : download.state === "cancelled" ? "已取消" : "下载中断";
-  return <span className="crane-native-download" data-state={download.state} role="status" aria-live="polite"
-    style={pct === null ? undefined : { "--dl": `${pct}%` } as React.CSSProperties}>
-    <ArrowDownToLine aria-hidden />
-    <span className="truncate" title={download.filename}>{label} · {download.filename}</span>
-    <span className="crane-native-download-short" aria-hidden>{download.state === "progressing" ? (pct === null ? "…" : `${pct}%`)
-      : download.state === "completed" ? "完成" : download.state === "cancelled" ? "取消" : "中断"}</span>
-    {onShow && <button type="button" className="crane-native-download-btn crane-native-download-show" onClick={onShow} title="在文件夹中显示" aria-label={`在文件夹中显示 ${download.filename}`}><FolderSearch aria-hidden /></button>}
-    {download.state !== "progressing" && <button type="button" className="crane-native-download-btn" onClick={onDismiss} title="关闭" aria-label="关闭下载提示"><X aria-hidden /></button>}
-  </span>;
 }
 
 const BOT_AGENT_STARTERS = [

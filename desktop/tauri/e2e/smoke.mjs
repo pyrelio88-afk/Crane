@@ -17,10 +17,14 @@
 //    the job object; everywhere: Core watches the pipe the shell holds and the shell's pid, src/shutdown-signals.ts).
 // 4. Plants a fake leftover Core (`… serve --desktop`, whose recorded shell is gone) in desktop.json and starts
 //    the app: it must stop the leftover and start normally instead of refusing.
+// 5. Starts it with phone access over HTTPS (CRANE_DESKTOP_SMOKE_PHONE=https): the window stays on plain loopback,
+//    phones get TLS with Crane's own certificate on the phone port, and that port refuses plain HTTP.
 // On Linux run it under xvfb-run. Prints a table and appends it to $GITHUB_STEP_SUMMARY; exits 1 on a failed check.
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { X509Certificate } from "node:crypto";
 import { createServer, request } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { connect as netConnect, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +55,16 @@ async function goneWithin(pid, ms) {
   return !alive(pid);
 }
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
+// HTTPS to a self-signed server: accept it here, hand back the certificate it showed so the caller can compare.
+const httpsPing = (port) => new Promise((resolve) => {
+  const req = httpsRequest({ host: "127.0.0.1", port, path: "/api/ping", timeout: 5000, rejectUnauthorized: false, agent: false }, (res) => {
+    const fingerprint = res.socket.getPeerCertificate()?.fingerprint256 ?? null;
+    res.resume(); resolve({ ok: res.statusCode === 200, fingerprint });
+  });
+  req.on("error", () => resolve({ ok: false, fingerprint: null }));
+  req.on("timeout", () => { req.destroy(); resolve({ ok: false, fingerprint: null }); });
+  req.end();
+});
 const ping = (port) => new Promise((resolve) => {
   const req = request({ host: "127.0.0.1", port, path: "/api/ping", timeout: 2000 }, (res) => { res.resume(); resolve(res.statusCode === 200); });
   req.on("error", () => resolve(false));
@@ -60,9 +74,23 @@ const ping = (port) => new Promise((resolve) => {
 
 // A page for the Bot webview. Only a real browser engine fetches it (the shell itself never does).
 const hits = [];
+const DOWNLOAD_BYTES = 4 * 1024 * 1024;
 const pageServer = createServer((req, res) => {
   hits.push({ path: req.url, ua: String(req.headers["user-agent"] ?? "") });
   if (req.url === "/favicon.ico") { res.writeHead(404).end(); return; }
+  // A slow download with a known size: the shell must report bytes while it comes in.
+  if (req.url === "/download") {
+    res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(DOWNLOAD_BYTES), "content-disposition": 'attachment; filename="crane-e2e.bin"', "cache-control": "no-store" });
+    let sent = 0;
+    const chunk = Buffer.alloc(DOWNLOAD_BYTES / 16, 7);
+    const timer = setInterval(() => {
+      res.write(chunk); sent += chunk.length;
+      if (sent >= DOWNLOAD_BYTES) { clearInterval(timer); res.end(); }
+    }, 200);
+    req.on("close", () => clearInterval(timer));
+    return;
+  }
+  if (req.url.startsWith("/perm-result")) { res.writeHead(204).end(); return; }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
   res.end("<!doctype html><title>Crane E2E Bot</title><h1>Crane E2E Bot page</h1>");
 });
@@ -185,7 +213,7 @@ const logTail = (home) => { try { return readFileSync(join(home, "state", "deskt
 
 // ---------------------------------------------------------------- 1. smoke run
 const home1 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-"));
-const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_CRASH: "1", CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
+const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_CRASH: "1", CRANE_DESKTOP_SMOKE_BOT_EXTRAS: "1", CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
 const timeout = sleep(300_000).then(() => "timeout");
 const outcome = await Promise.race([run.exited, timeout]);
 if (outcome === "timeout") run.child.kill("SIGKILL");
@@ -206,11 +234,30 @@ check("Bot 使用独立分区 / Bot on its own partition", typeof bot.partition 
 check("Bot 网页加载完成 / Bot page finished loading", bot.loads > 0 && bot.ok === true, `loads=${bot.loads} url=${bot.viewUrl}`);
 const botStates = Array.isArray(smoke?.botStates) ? smoke.botStates : [];
 check("Bot 状态事件到达主界面 / Bot state events reach the Core page", botStates.includes(`${bot.botId}:ready`), JSON.stringify(botStates).slice(0, 200));
-const pageHits = hits.filter((h) => h.path === "/bot");
+const pageHits = hits.filter((h) => h.path === "/bot" || h.path.startsWith("/bot?"));
 check("测试页确由 WebView 请求 / test page fetched by the WebView", pageHits.length > 0 && pageHits.every((h) => /Mozilla\//.test(h.ua)), pageHits[0]?.ua ?? "no request");
 const crash = smoke?.crash ?? {};
 check("Bot 网页进程崩溃后显示中断提示 / crash state shown after the page process died", crash.crashStates > 0, JSON.stringify(crash).slice(0, 260));
 check("点刷新后 Bot 网页恢复 / refresh brings the page back", crash.recovered === true, `loads ${crash.loadsBefore} → ${crash.loadsAfter}`);
+
+// ---- back / forward from the WebView's own history
+const nav = smoke?.nav ?? {};
+check("Bot 网页后退后可前进 / forward is offered after going back", nav.afterBack?.[1] === true && nav.afterBack?.[0] === false, JSON.stringify(nav).slice(0, 260));
+check("前进回到第二页、不再可前进 / forward goes back to page 2", nav.afterForward?.[0] === true && nav.afterForward?.[1] === false && hits.some((h) => h.path === "/bot?page=2"), JSON.stringify(nav.afterForward ?? null));
+check("界面收到可前进的状态 / the Core page got canGoForward", Array.isArray(nav.states) && nav.states.includes(`${bot.botId}:ready:fwd`), JSON.stringify(nav.states ?? null).slice(0, 200));
+// ---- download with byte progress
+const dl = smoke?.download ?? {};
+const dlEvents = Array.isArray(dl.events) ? dl.events : [];
+const midway = dlEvents.filter((e) => e.state === "progressing" && e.receivedBytes > 0 && e.receivedBytes < DOWNLOAD_BYTES);
+const doneEvent = dlEvents.find((e) => e.state === "completed");
+check("下载过程中报告已收字节 / bytes reported while downloading", midway.length > 0, `${midway.length} progress event(s): ${midway.map((e) => e.receivedBytes).slice(0, 6).join(", ")}`);
+check("下载过程中报告总字节（Windows / Linux）/ total bytes known (Windows / Linux)", isMac || midway.some((e) => e.totalBytes === DOWNLOAD_BYTES), JSON.stringify(midway[0] ?? null), !isMac);
+check("下载完成且字节数正确 / download completed with the right size", doneEvent?.receivedBytes === DOWNLOAD_BYTES && dl.size === DOWNLOAD_BYTES, `event=${doneEvent?.receivedBytes} file=${dl.size}`);
+// ---- permission prompt answered without a reload (Windows / Linux; macOS still reloads after an allow)
+const perm = smoke?.permission ?? {};
+const permHit = hits.find((h) => h.path.startsWith("/perm-result"));
+const immediate = perm.prompted === true && perm.reloaded === false && permHit?.path === "/perm-result?granted";
+check("权限允许后立即生效、不刷新页面（Windows / Linux）/ allow applies at once (Windows / Linux)", isMac || immediate, `${JSON.stringify(perm).slice(0, 200)} hit=${permHit?.path ?? "none"}`, !isMac);
 
 // ---- dedicated proxy (no relay: the WebView itself talks to the proxy)
 const pb = Object.fromEntries((smoke?.proxyBots ?? []).map((b) => [b.name, b]));
@@ -283,9 +330,38 @@ await run3.exited;
 if (state3?.pid) await goneWithin(state3.pid, 15_000);
 try { process.kill(fake.pid, "SIGKILL"); } catch {}
 
+// ---------------------------------------------------------------- 4. phone access over HTTPS
+// The window keeps plain loopback (the system WebView never sees Crane's self-signed certificate); phones get
+// TLS on the phone port with the certificate from $CRANE_HOME/tls.
+const home4 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-https-"));
+const run4 = launch(home4, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_PHONE: "https" });
+let state4 = null, tlsPing = null, plainOnTls = null, peer = null;
+const end4 = Date.now() + 120_000;
+while (Date.now() < end4 && !state4) {
+  const s = readJson(join(home4, "state", "desktop.json"));
+  if (s?.pid && s?.phonePort && s?.port && (await ping(s.port))) state4 = s;
+  else await sleep(300);
+}
+if (state4) {
+  const r = await httpsPing(state4.phonePort);
+  tlsPing = r.ok; peer = r.fingerprint;
+  plainOnTls = await ping(state4.phonePort);
+}
+const timeout4 = sleep(180_000).then(() => "timeout");
+if ((await Promise.race([run4.exited, timeout4])) === "timeout") run4.child.kill("SIGKILL");
+const smoke4 = readJson(join(home4, "state", "desktop-smoke.json"));
+let certFp = null;
+try { certFp = new X509Certificate(readFileSync(join(home4, "tls", "cert.pem"))).fingerprint256; } catch {}
+check("HTTPS 手机连接：desktop.json 分出窗口端口与手机端口 / window and phone ports recorded", Boolean(state4 && state4.phoneTls === true && state4.phonePort !== state4.port), state4 ? `port=${state4.port} phonePort=${state4.phonePort}` : logTail(home4));
+check("HTTPS 手机连接：主窗口经明文回环进入 Core 页面 / window on plain loopback", smoke4?.ok === true && /^http:\/\/127\.0\.0\.1:/.test(smoke4?.page?.origin ?? ""), JSON.stringify(smoke4?.page ?? smoke4 ?? null).slice(0, 200));
+check("HTTPS 手机连接：手机端口是 TLS、证书即 Crane 自签证书 / phone port serves TLS with Crane's certificate", tlsPing === true && Boolean(certFp) && peer === certFp, `ping=${tlsPing} peer=${peer?.slice(0, 20)} cert=${certFp?.slice(0, 20)}`);
+check("HTTPS 手机连接：手机端口不接受明文 / no plain HTTP on the phone port", plainOnTls === false, String(plainOnTls));
+check("HTTPS 手机连接：壳记下的手机端口与 Core 一致 / shell knows the phone port", smoke4?.phone?.phonePort === state4?.phonePort && smoke4?.phone?.port === state4?.port, JSON.stringify(smoke4?.phone ?? null));
+if (state4?.pid) await goneWithin(state4.pid, 15_000);
+
 pageServer.close();
 for (const srv of [canary, viaServer, httpProxy, socks]) srv.close();
-for (const dir of [home1, home2, home3]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
+for (const dir of [home1, home2, home3, home4]) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
 
 const rows = results.map((r) => `| ${r.ok ? "✅" : r.required ? "❌" : "ℹ️"} | ${r.name} | ${r.detail.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`);
 const md = [`### Tauri e2e smoke (${process.platform})`, "", "| | check | detail |", "|---|---|---|", ...rows, ""].join("\n");

@@ -27,9 +27,11 @@
 
 /* Download chip: ≤560px collapses to icon + percent; the host stays readable. */
 .crane-native-download-short { display: none; font-variant-numeric: tabular-nums; }
+.crane-native-download-bytes { flex: none; font-variant-numeric: tabular-nums; opacity: .75; }
 @container bot-stage (max-width: 560px) {
   .crane-native-download { max-width: none; flex: none; padding: 0 8px 0 7px; gap: 4px; }
   .crane-native-download > .truncate { display: none; }
+  .crane-native-download-bytes { display: none; }
   .crane-native-download-short { display: inline; }
   .crane-native-download-btn:not(.crane-native-download-show) { display: none; }
   .crane-bot-center[data-bot-view="native"] .crane-bc-sub { gap: 6px; }

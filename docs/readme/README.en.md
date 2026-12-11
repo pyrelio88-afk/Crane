@@ -253,7 +253,7 @@ npm start
 | **Windows / macOS / Linux** (Tauri v2, system WebView) | `npm ci && npm --prefix ui ci && npm run build:ui && node scripts/prepare-tauri.mjs && npm --prefix desktop/tauri ci && npm --prefix desktop/tauri run icons && npm --prefix desktop/tauri run build` (needs Rust, see [desktop/tauri/README.md](../../desktop/tauri/README.md)) | `desktop/tauri/src-tauri/target/release/bundle/` (NSIS / dmg / deb / AppImage) |
 | **Windows portable** | `node desktop/build.mjs` | `dist/Crane/Crane.exe` |
 
-The Tauri app is the only desktop build (the Electron app was removed in 0.11.x). What it does not support yet is listed in [desktop/tauri/README.md](../../desktop/tauri/README.md#功能现状--status); notably, **a Bot web page that uses a dedicated proxy cannot be opened in the desktop app yet**.
+The Tauri app is the only desktop build (the Electron app was removed in 0.11.x). Gaps and platform limits are listed in [desktop/tauri/README.md](../../desktop/tauri/README.md#功能现状--status). Bot pages with a dedicated proxy (optional username/password) and phone access over HTTPS are supported; see that section for OS-specific limits.
 
 ### 3. Connect your phone
 

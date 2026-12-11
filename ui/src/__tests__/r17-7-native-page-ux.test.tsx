@@ -82,4 +82,30 @@ describe("R17.7 native page UX", () => {
     act(() => emit({ botId: webBot.id, id: "dl-2", filename: "big.zip", state: "interrupted" }));
     expect(await screen.findByText("下载未完成 · big.zip")).toBeInTheDocument();
   });
+
+  it("shows the bytes received while a download comes in, with or without a known total", async () => {
+    let emit!: (d: NativeDownloadState) => void;
+    window.CraneDesktop = { botView: {
+      mount: vi.fn().mockResolvedValue({ ok: true, state: { botId: webBot.id, status: "ready", revision: 1 } }),
+      hide: vi.fn(),
+      watchDownloads: (fn: (d: NativeDownloadState) => void) => { emit = fn; return () => {}; },
+    } };
+    render(<BotStage {...base} bot={webBot} />);
+    await waitFor(() => expect(emit).toBeTypeOf("function"));
+    act(() => emit({ botId: webBot.id, id: "dl-3", filename: "data.bin", state: "progressing", receivedBytes: 0, totalBytes: 0 }));
+    expect(screen.getByText("正在下载 · data.bin")).toBeInTheDocument();
+    expect(screen.queryByTestId("native-download-bytes")).toBeNull();
+    act(() => emit({ botId: webBot.id, id: "dl-3", filename: "data.bin", state: "progressing", receivedBytes: 1.5 * 1024 * 1024, totalBytes: 4 * 1024 * 1024 }));
+    expect(screen.getByText("正在下载 38% · data.bin")).toBeInTheDocument();
+    expect(screen.getByTestId("native-download-bytes")).toHaveTextContent("1.50 MB / 4.00 MB");
+    // macOS (and servers without Content-Length): bytes only, also in the narrow chip.
+    act(() => emit({ botId: webBot.id, id: "dl-4", filename: "stream.bin", state: "progressing", receivedBytes: 900, totalBytes: 0 }));
+    expect(screen.getByText("正在下载 · stream.bin")).toBeInTheDocument();
+    expect(screen.getByTestId("native-download-bytes")).toHaveTextContent(/^900 B$/);
+    act(() => emit({ botId: webBot.id, id: "dl-4", filename: "stream.bin", state: "progressing", receivedBytes: 25 * 1024 * 1024, totalBytes: 0 }));
+    expect(screen.getByTestId("native-download-bytes")).toHaveTextContent(/^25\.0 MB$/);
+    act(() => emit({ botId: webBot.id, id: "dl-4", filename: "stream.bin", state: "completed", receivedBytes: 26 * 1024 * 1024, totalBytes: 26 * 1024 * 1024 }));
+    expect(screen.getByText("已下载 · stream.bin")).toBeInTheDocument();
+    expect(screen.queryByTestId("native-download-bytes")).toBeNull();
+  });
 });

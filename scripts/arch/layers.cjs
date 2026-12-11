@@ -52,7 +52,7 @@ const LAYERS = [
   {
     id: "L4",
     name: "接口：HTTP/SSE、本地网关、IM 频道、CLI",
-    paths: [f("server.ts"), f("bot-pool-routes.ts"), f("turn-review-route.ts"), f("local-config-import.ts"), f("pool-index-route.ts"), f("project-delete.ts"), d("gateway"), d("channels"), f("cli.ts"), f("rooms-cli.ts"), f("crash-guard.ts"), f("shutdown-signals.ts")],
+    paths: [f("server.ts"), f("bot-pool-routes.ts"), f("turn-review-route.ts"), f("local-config-import.ts"), f("pool-index-route.ts"), f("project-delete.ts"), d("gateway"), d("channels"), f("cli.ts"), f("rooms-cli.ts"), f("crash-guard.ts"), f("shutdown-signals.ts"), f("desktop-listener.ts")],
   },
 ];
 
