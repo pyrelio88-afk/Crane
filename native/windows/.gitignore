@@ -1,0 +1,8 @@
+bin/
+obj/
+out/
+.core/
+*.user
+TestResults/
+bench/.deps/
+.tauri/

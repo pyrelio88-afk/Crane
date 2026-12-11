@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 连接层与界面无关的逻辑：Core 托管（握手、Job Object、单 Core 检查）、HTTP + SSE、令牌失效恢复、日志脱敏、
+       时间线归并、Markdown 分块、对话区虚拟化的锚点布局。纯 .NET 8，Linux 上也能编译和跑单测。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Crane.Client</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Crane.Client.Tests" />
+  </ItemGroup>
+</Project>

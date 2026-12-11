@@ -1,0 +1,265 @@
+name: windows-native
+# Windows 原生客户端（native/windows/：WinUI 3、C# / .NET 8、NativeAOT、非打包、自包含，出 zip），分支 feat/native-windows。
+#   1. core：在 windows-latest 上打包 Core（core-dist/cli.mjs）+ 随附 node.exe，并真实跑一遍
+#      Tauri 版沿用的桌面握手约定（desktop.json → /api/ping → /api/desktop/bootstrap → crd_ 令牌 → /api/shutdown）。产物给 native 作业用。
+#   2. tauri：在 windows-latest 上编译 Tauri 版（不出安装包，只要 crane-desktop.exe + node.exe + core\ 资源），给性能门槛做对照。
+#   3. native：按步骤调用 native/windows/ci/<步骤>.ps1（build / unit / ui / package / measure）。
+#      measure 在同一台 runner 上跑原生版与 Tauri 版的同一套场景（bench/run.mjs），门槛不过则作业失败。
+#      脚本不存在的步骤在摘要里记一行「未接入」并跳过。
+# Core（src/）不改；不提交任何 Key（测试只用合成占位值）。
+on:
+  push:
+    branches: [feat/native-windows]
+    paths:
+      - "native/windows/**"
+      - ".github/workflows/windows-native.yml"
+  pull_request:
+    paths:
+      - "native/windows/**"
+      - ".github/workflows/windows-native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core bundle + desktop handshake (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm --prefix ui ci  # esbuild for bundle-core comes with ui's vite
+      - name: Bundle Core (core-dist/)
+        run: node scripts/bundle-core.mjs
+      - name: Stage Core + node.exe for the native app
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "crane-core"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse core-dist, roles, package.json -Destination $stage
+          Copy-Item (Get-Command node).Source -Destination (Join-Path $stage "node.exe")
+          Get-ChildItem -Recurse $stage | Measure-Object -Property Length -Sum | ForEach-Object { "staged bytes: $($_.Sum)" }
+      - name: Desktop handshake contract (desktop.json / ping / bootstrap / shutdown)
+        shell: bash
+        env:
+          CORE_STAGE: ${{ runner.temp }}/crane-core
+        run: |
+          node --input-type=module -e '
+          import { spawn } from "node:child_process";
+          import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+          import { randomBytes } from "node:crypto";
+          import { tmpdir } from "node:os";
+          import { join } from "node:path";
+          import { request as httpRequest } from "node:http";
+          // node:http, not fetch: undici adds Sec-Fetch-* headers, and Core refuses the desktop bootstrap to anything that looks
+          // like a browser. A native HTTP client (no Origin, no Sec-Fetch-*) is what this contract is about.
+          const fetch = (url, init = {}) => new Promise((resolve, reject) => {
+            const body = init.body ?? null;
+            const req = httpRequest(url, { method: init.method ?? "GET", headers: { ...(init.headers ?? {}), ...(body ? { "content-length": Buffer.byteLength(body) } : {}) } }, (res) => {
+              let text = ""; res.setEncoding("utf8"); res.on("data", (d) => (text += d));
+              res.on("end", () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, json: async () => JSON.parse(text || "null") }));
+            });
+            req.on("error", reject); if (body) req.write(body); req.end();
+          });
+          const stage = process.env.CORE_STAGE;
+          const home = mkdtempSync(join(tmpdir(), "crane-win-home-"));
+          const secret = randomBytes(32).toString("hex");
+          const t0 = performance.now();
+          const child = spawn(join(stage, "node.exe"), ["--no-warnings", join(stage, "core-dist", "cli.mjs"), "serve", "--desktop", "--port", "7788"], {
+            cwd: stage, env: { ...process.env, CRANE_HOME: home, CRANE_DESKTOP_SECRET: secret, CRANE_DESKTOP_PARENT_PID: String(process.pid), USERPROFILE: home, HOME: home },
+            stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+          });
+          let log = ""; child.stdout.on("data", (d) => (log += d)); child.stderr.on("data", (d) => (log += d));
+          const fail = (m) => { console.error(m + "\n" + log.slice(-4000)); child.kill(); process.exit(1); };
+          const stateFile = join(home, "state", "desktop.json");
+          let port = 0;
+          for (const deadline = Date.now() + 60_000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 150))) {
+            if (child.exitCode !== null) fail("Core exited during startup: " + child.exitCode);
+            if (!existsSync(stateFile)) continue;
+            let s; try { s = JSON.parse(readFileSync(stateFile, "utf8")); } catch { continue; }
+            if (s.pid !== child.pid || !s.port) continue;
+            try { if ((await fetch(`http://127.0.0.1:${s.port}/api/ping`)).ok) { port = s.port; break; } } catch {}
+          }
+          if (!port) fail("desktop.json + /api/ping not ready within 60 s");
+          const readyMs = Math.round(performance.now() - t0);
+          const boot = await fetch(`http://127.0.0.1:${port}/api/desktop/bootstrap`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret }) });
+          const { token } = await boot.json();
+          if (!boot.ok || typeof token !== "string" || !token.startsWith("crd_")) fail("bootstrap did not return a crd_ token: HTTP " + boot.status);
+          const again = await fetch(`http://127.0.0.1:${port}/api/desktop/bootstrap`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret }) });
+          if (again.ok) fail("bootstrap secret was accepted twice");
+          const auth = { authorization: `Bearer ${token}` };
+          const threads = await fetch(`http://127.0.0.1:${port}/api/threads`, { headers: auth });
+          if (!threads.ok) fail("GET /api/threads with the desktop token: HTTP " + threads.status);
+          const unauth = await fetch(`http://127.0.0.1:${port}/api/threads`);
+          if (unauth.status !== 401) fail("GET /api/threads without a token should be 401, got " + unauth.status);
+          await fetch(`http://127.0.0.1:${port}/api/shutdown`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: "{}" });
+          const exited = await new Promise((r) => { if (child.exitCode !== null) return r(true); const t = setTimeout(() => r(false), 5000); child.once("exit", () => { clearTimeout(t); r(true); }); });
+          if (!exited) fail("Core did not exit within 5 s of /api/shutdown");
+          if (existsSync(stateFile)) fail("desktop.json left behind after shutdown");
+          const line = `| Core ready (spawn → desktop.json + ping) | ${readyMs} ms |`;
+          console.log("HANDSHAKE_OK " + line);
+          if (process.env.GITHUB_STEP_SUMMARY) (await import("node:fs")).appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Core desktop handshake (windows)\n\n| metric | value |\n|---|---:|\n${line}\n\n`);
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crane-core-windows
+          path: ${{ runner.temp }}/crane-core
+          retention-days: 7
+
+  tauri:
+    name: tauri build for comparison (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/tauri/src-tauri -> target
+          shared-key: windows-native-tauri
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build:ui
+      - name: Bundle Core and stage the Node sidecar
+        run: node scripts/prepare-tauri.mjs
+      - run: npm --prefix desktop/tauri ci
+      - name: Icons from ui/public/icon.png
+        run: npm --prefix desktop/tauri run icons
+      - name: tauri build (no installer)
+        run: npm --prefix desktop/tauri run build -- --ci --no-bundle
+      - name: Stage crane-desktop.exe + node.exe + core resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = "desktop/tauri/src-tauri/target/release"
+          $stage = Join-Path $env:RUNNER_TEMP "crane-tauri"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item (Join-Path $rel "crane-desktop.exe") $stage
+          $node = Join-Path $rel "node.exe"
+          if (-not (Test-Path $node)) { $node = (Get-ChildItem desktop/tauri/src-tauri/binaries -Filter "node-*.exe" | Select-Object -First 1).FullName }
+          Copy-Item $node (Join-Path $stage "node.exe")
+          if (Test-Path (Join-Path $rel "core")) { Copy-Item -Recurse (Join-Path $rel "core") $stage }
+          else { throw "target/release/core（Tauri 资源）不存在" }
+          Get-ChildItem $stage | Format-Table Name, Length
+          Get-ChildItem -Recurse -File $stage | Measure-Object -Property Length -Sum | ForEach-Object { "staged bytes: $($_.Sum)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crane-tauri-windows-unbundled
+          path: ${{ runner.temp }}/crane-tauri
+          retention-days: 7
+
+  native:
+    name: native app (build / unit / ui / package)
+    needs: core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-core-windows
+          path: native/windows/.core
+      # 每一步是 native/windows/ci/<step>.ps1；输入 $env:CRANE_CORE_DIR，产物写 native/windows/out/。
+      - name: Run hooks
+        shell: pwsh
+        env:
+          CRANE_CORE_DIR: ${{ github.workspace }}/native/windows/.core
+        run: |
+          $ErrorActionPreference = "Stop"
+          $summary = @("### Windows native hooks", "", "| step | result |", "|---|---|")
+          $failed = $false
+          foreach ($step in "build", "unit", "ui", "package") {
+            $script = Join-Path "native/windows/ci" "$step.ps1"
+            if (-not (Test-Path $script)) { $summary += "| $step | 未接入（$script 不存在） |"; continue }
+            Write-Host "::group::$step"
+            & pwsh -NoProfile -File $script
+            $code = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            # build 失败后面都没法跑；其他步骤失败照样往下跑（一次 CI 拿到全部结果）
+            if ($code -ne 0) { $summary += "| $step | 失败（exit $code） |"; $failed = $true; if ($step -eq "build") { break } else { continue } }
+            $summary += "| $step | 通过 |"
+          }
+          $summary -join "`n" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          if ($failed) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: crane-windows-native
+          path: |
+            native/windows/out/*.zip
+            native/windows/out/*.json
+            native/windows/out/*.binlog
+            native/windows/out/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  measure:
+    # 性能门槛：原生版（native 作业的 zip）与 Tauri 版（tauri 作业）下载到同一台 runner 上跑同一套场景。
+    name: perf gate (native vs tauri, same runner)
+    needs: [core, native, tauri]
+    # UI 测试失败时 native 作业算失败，但 zip 已经上传：门槛照样测
+    if: ${{ !cancelled() && needs.core.result == 'success' && needs.tauri.result == 'success' && needs.native.result != 'skipped' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-core-windows
+          path: native/windows/.core
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-windows-native
+          path: native/windows/.native
+      - uses: actions/download-artifact@v4
+        with:
+          name: crane-tauri-windows-unbundled
+          path: native/windows/.tauri
+      - name: Unpack the native zip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem native/windows/.native -Filter "Crane-*-windows-x64.zip" | Select-Object -First 1
+          if (-not $zip) { throw "没有原生版 zip" }
+          Expand-Archive -Path $zip.FullName -DestinationPath native/windows/.native/unpacked
+      # WebView2 150+ 在提权进程里不开 CDP（wry#1782），而 runner 以管理员运行：bench/run.mjs 用 gsudo 降权。
+      - name: De-elevation tool (gsudo)
+        shell: pwsh
+        run: |
+          winget install gerardog.gsudo --accept-source-agreements --accept-package-agreements --disable-interactivity
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH','Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH','User')
+          $gsudo = (Get-Command gsudo -ErrorAction Stop).Source
+          Split-Path $gsudo | Add-Content -Path $env:GITHUB_PATH
+          & $gsudo --version
+      - name: measure
+        shell: pwsh
+        env:
+          CRANE_CORE_DIR: ${{ github.workspace }}/native/windows/.core
+          CRANE_TAURI_DIR: ${{ github.workspace }}/native/windows/.tauri
+          CRANE_NATIVE_DIR: ${{ github.workspace }}/native/windows/.native/unpacked/Crane
+        run: pwsh -NoProfile -File native/windows/ci/measure.ps1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: crane-windows-perf
+          path: |
+            native/windows/out/metrics.json
+            native/windows/out/bench/*.json
+          if-no-files-found: ignore
+          retention-days: 14
