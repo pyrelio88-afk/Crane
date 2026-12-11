@@ -16,6 +16,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 webkit = { package = "webkit6", version = "0.6", optional = true }
 async-channel = "2"
+libc = "0.2"
 serde_json = "1"
 
 [features]

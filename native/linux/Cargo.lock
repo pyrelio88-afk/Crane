@@ -109,6 +109,7 @@ dependencies = [
  "crane-client",
  "gtk4",
  "libadwaita",
+ "libc",
  "serde_json",
  "webkit6",
 ]
