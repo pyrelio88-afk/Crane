@@ -103,8 +103,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 await reporter.log("long frames while streaming: \(c.conversation.clock.longFrames.joined(separator: " | "))")
                 exit(0)
             }
-            model.startEvents()
-            Task { await model.refreshApprovals() }
+            // Let the first screen commit before opening /api/events (Debug+XCUITest was dying with an empty AX tree).
+            Task { @MainActor in
+                await Task.yield()
+                model.startEvents()
+                await model.refreshApprovals()
+            }
         } catch {
             window?.rootViewController = status
             status.message = "无法连接 Crane Core：\(error.localizedDescription)"

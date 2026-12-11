@@ -135,4 +135,5 @@ schemes:
         CraneMobile: all
         CraneMobileUITests: [test]
     test:
+      config: Release
       targets: [CraneMobileUITests]

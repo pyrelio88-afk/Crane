@@ -1,16 +1,16 @@
 import CraneKit
 import UIKit
 
-/// Sessions and group chats: pinned first, handled last, newest first inside each. Search in the navigation bar;
+/// Sessions and group chats: pinned first, handled last, newest first inside each. Search in the table header;
 /// swipe left to pin / mark handled, long-press for rename and delete.
 @MainActor
-final class SidebarViewController: UITableViewController, UISearchResultsUpdating {
+final class SidebarViewController: UITableViewController {
     let model: ChatModel
     var onSelect: ((ThreadRow) -> Void)?
     var onNewSession: (() -> Void)?
     var onDeleted: ((ThreadRow) -> Void)?
     private(set) var rows: [ThreadRow] = []
-    private let search = UISearchController(searchResultsController: nil)
+    private let searchField = UISearchTextField()
 
     init(model: ChatModel) {
         self.model = model
@@ -33,26 +33,36 @@ final class SidebarViewController: UITableViewController, UISearchResultsUpdatin
         })
         bots.accessibilityIdentifier = "open-bots"
         navigationItem.leftBarButtonItem = bots
-        search.searchResultsUpdater = self
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "搜索会话"
-        search.searchBar.searchTextField.accessibilityIdentifier = "sidebar-search"
-        // Install after the nav is in a window. Setting searchController too early under XCUITest has
-        // terminated ai.crane.mobile before any thread- cell appeared.
-        navigationItem.hidesSearchBarWhenScrolling = false
+        // Plain search field — UISearchController under XCUITest was terminating ai.crane.mobile before any cell appeared.
+        searchField.placeholder = "搜索会话"
+        searchField.accessibilityIdentifier = "sidebar-search"
+        searchField.addTarget(self, action: #selector(searchChanged), for: .editingChanged)
+        let wrap = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(searchField)
+        NSLayoutConstraint.activate([
+            searchField.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 16),
+            searchField.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
+            searchField.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            searchField.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        tableView.tableHeaderView = wrap
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if navigationItem.searchController == nil {
-            navigationItem.searchController = search
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let h = tableView.tableHeaderView else { return }
+        let w = tableView.bounds.width
+        if abs(h.frame.width - w) > 0.5 {
+            h.frame.size.width = w
+            tableView.tableHeaderView = h
         }
     }
 
-    func updateSearchResults(for searchController: UISearchController) { reload() }
+    @objc private func searchChanged() { reload() }
 
     func reload() {
-        rows = SidebarFilter.arrange(model.threads, query: search.searchBar.text ?? "")
+        rows = SidebarFilter.arrange(model.threads, query: searchField.text ?? "")
         tableView.reloadData()
     }
 

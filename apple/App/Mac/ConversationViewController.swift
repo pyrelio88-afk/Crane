@@ -477,22 +477,40 @@ final class ConversationViewController: NSViewController, NSTableViewDataSource,
         let previous = lastRowHeight
         if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? MessageRowView,
            cell.appendLive(fullText: item.text) {
-            let h = Theme.rowHeight(textHeight: cell.laidOutTextHeight(), kind: item.kind)
+            // Full TextKit ensureLayout on a multi-k char row spikes past 33 ms; estimate most frames and
+            // only measure when the text gained a newline or grew enough that a wrap is likely.
+            let measureNow = item.text.hasSuffix("\n") || item.text.utf16.count % 120 < 12 || previous < 1
+            let textH = measureNow ? cell.laidOutTextHeight()
+                : max(0, previous - Theme.textInsets(for: item.kind).y * 2)
+            let h = measureNow ? Theme.rowHeight(textHeight: textH, kind: item.kind)
+                : max(previous, Theme.rowHeight(textHeight: CGFloat(Theme.estimate.height(of: item.text, width: Double(Theme.textWidth(for: item, rowWidth: rowWidth)))), kind: item.kind))
             cache.setHeight(h, for: item)
             lastRowHeight = h
-            if abs(h - previous) > 0.5 {
+            if h - previous > 12 {  // ≥ ~half a line before asking NSTableView to reflow 6k rows
                 contentHeight += h - previous
                 withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) }
                 if following { scrollToBottom() }
+            } else if h > previous {
+                contentHeight += h - previous
+                // Grow the document without a full noteHeight pass (expensive with 6k rows).
+                if tableView.frame.height < contentHeight {
+                    var f = tableView.frame
+                    f.size.height = contentHeight
+                    tableView.frame = f
+                }
+                if following { scrollToBottom() }
             }
-            // same line height: glyphs already updated in the text storage; skip tile/scroll
         } else {
             // not on screen (the user is reading further up): remember an estimate; it is measured when shown
             let h = cache.heightOrEstimate(item)
             cache.setHeight(h, for: item)
-            contentHeight += h - previous
-            lastRowHeight = h
-            withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) }
+            if abs(h - previous) > 0.5 {
+                contentHeight += h - previous
+                lastRowHeight = h
+                withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) }
+            } else {
+                lastRowHeight = h
+            }
             if following { scrollToBottom() }
         }
     }
