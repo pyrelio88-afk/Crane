@@ -37,7 +37,16 @@ internal sealed partial class TimelineView : Grid
     private readonly HashSet<string> _used = [];
     private RowIndex? _rows;
     private TimelineViewState _state = new();
-    private double[] _estimates = [];
+    /// <summary>滚动条估高，分块存放、原地增长（不进大对象堆，见 <see cref="ChunkedDoubles"/>）。</summary>
+    private readonly ChunkedDoubles _estimates = new();
+    // 布局循环里复用的临时集合（每帧不分配）
+    private readonly HashSet<string> _placedKeys = [];
+    private readonly List<KeyValuePair<string, RowElement>> _scratch = [];
+    // 滚动条上次设的值：没变就不重设（每设一次都触发它自己的布局）
+    private double _barMax = -1, _barViewport = -1, _barLarge = -1, _barValue = -1;
+    private Visibility _barVisibility = Visibility.Collapsed;
+    // 方法组每用一次都新建一个委托：建一次复用
+    private readonly Func<int, double> _measureRow, _estimateAt;
     private double _width, _height;
     private bool _scheduled;
     private double _pendingScroll;
@@ -46,6 +55,8 @@ internal sealed partial class TimelineView : Grid
 
     public TimelineView()
     {
+        _measureRow = MeasureRow;
+        _estimateAt = EstimateAt;
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); // 空白处也接滚轮
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -110,14 +121,14 @@ internal sealed partial class TimelineView : Grid
     {
         _rows = null;
         RecycleAll();
-        _bar.Visibility = Visibility.Collapsed;
+        _bar.Visibility = _barVisibility = Visibility.Collapsed;
     }
 
     /// <summary>模型改了。structural = 行可能增删（重新找锚点那一行的行号）。</summary>
     public void RowsChanged(bool structural)
     {
         if (_rows == null) return;
-        if (structural || _estimates.Length != _rows.Count)
+        if (structural || _estimates.Count != _rows.Count)
         {
             if (!_layout.Pinned && _state.AnchorKey != null) _layout.Rebase(_rows.IndexOfKey(_state.AnchorKey));
             RebuildEstimates();
@@ -143,7 +154,8 @@ internal sealed partial class TimelineView : Grid
     private void OnBarScroll(object sender, ScrollEventArgs e)
     {
         if (_barUpdating || _rows == null) return;
-        var (index, offset) = AnchorLayout.Locate(e.NewValue, _rows.Count, i => _estimates[i]);
+        _barValue = e.NewValue; // 用户拖动改了值，缓存跟上
+        var (index, offset) = AnchorLayout.Locate(e.NewValue, _rows.Count, _estimateAt);
         if (e.NewValue >= _bar.Maximum - 1) _layout.JumpToEnd(); else _layout.ScrollToRow(index, offset);
         _pendingScroll = 0;
         Schedule();
@@ -183,7 +195,7 @@ internal sealed partial class TimelineView : Grid
         el.Root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var h = Math.Max(1, el.Root.DesiredSize.Height);
         _state.Heights[key] = (_width, block, h);
-        if (row < _estimates.Length) _estimates[row] = h;
+        if (row < _estimates.Count) _estimates[row] = h;
         return h;
     }
 
@@ -220,8 +232,13 @@ internal sealed partial class TimelineView : Grid
 
     private void RecycleAll()
     {
-        foreach (var (key, el) in _realized.ToList()) Recycle(key, el);
+        _scratch.Clear();
+        foreach (var kv in _realized) _scratch.Add(kv);
+        foreach (var (key, el) in _scratch) Recycle(key, el);
+        _scratch.Clear();
     }
+
+    private double EstimateAt(int i) => _estimates[i];
 
     /// <summary>
     /// 滚动条用的行高估计。打开会话时全部估一遍；之后（流式输出、新事件）行只在末尾变：保留前面的估计（含量过的真实高度），
@@ -229,15 +246,12 @@ internal sealed partial class TimelineView : Grid
     /// </summary>
     private void RebuildEstimates(bool full = false)
     {
-        if (_rows == null) { _estimates = []; return; }
+        if (_rows == null) { _estimates.Resize(0); return; }
         var n = _rows.Count;
-        var old = _estimates;
-        var keep = full ? 0 : Math.Max(0, Math.Min(old.Length, n) - TailWindow);
-        var est = new double[n];
-        if (keep > 0) Array.Copy(old, est, keep);
+        var keep = full ? 0 : Math.Max(0, Math.Min(_estimates.Count, n) - TailWindow);
+        _estimates.Resize(n);
         var contentWidth = Math.Max(200, (_width > 0 ? _width : 900) - 2 * RowFactory.SidePadding);
-        for (var i = keep; i < n; i++) est[i] = Estimate(_rows.Row(i).Block, contentWidth);
-        _estimates = est;
+        for (var i = keep; i < n; i++) _estimates[i] = Estimate(_rows.Row(i).Block, contentWidth);
     }
 
     /// <summary>增量重估时从末尾往前重估多少行（末尾的流式那一项拆出来的行在这个范围里）。</summary>
@@ -279,26 +293,28 @@ internal sealed partial class TimelineView : Grid
             _pendingScroll = 0;
             _state.Pinned = true;
             _state.AnchorKey = null;
-            _bar.Visibility = Visibility.Collapsed;
+            _bar.Visibility = _barVisibility = Visibility.Collapsed;
             LayoutPasses++;
             Arranged?.Invoke();
             return;
         }
-        if (_estimates.Length != count) RebuildEstimates();
+        if (_estimates.Count != count) RebuildEstimates();
         if (_pendingScroll != 0)
         {
             // 滚轮平滑：每帧走剩余的 45%，最后几像素一次走完
             var step = Math.Abs(_pendingScroll) < 6 ? _pendingScroll : _pendingScroll * 0.45;
             _pendingScroll -= step;
-            _layout.ScrollBy(step, count, MeasureRow);
+            _layout.ScrollBy(step, count, _measureRow);
             if (_pendingScroll != 0) Schedule();
         }
-        var placed = _layout.Arrange(count, _height, _height * 0.5, MeasureRow);
+        var placed = _layout.Arrange(count, _height, _height * 0.5, _measureRow);
         FirstVisibleRow = -1;
         LastVisibleRow = -1;
-        var placedKeys = new HashSet<string>();
-        foreach (var p in placed)
+        var placedKeys = _placedKeys;
+        placedKeys.Clear();
+        for (var n = 0; n < placed.Count; n++)
         {
+            var p = placed[n];
             var key = Key(p.Index);
             placedKeys.Add(key);
             var el = _realized[key];
@@ -309,8 +325,11 @@ internal sealed partial class TimelineView : Grid
                 LastVisibleRow = p.Index;
             }
         }
-        foreach (var (key, el) in _realized.Where(kv => !placedKeys.Contains(kv.Key)).ToList())
-            Recycle(key, el);
+        _scratch.Clear();
+        foreach (var kv in _realized)
+            if (!placedKeys.Contains(kv.Key)) _scratch.Add(kv);
+        foreach (var (key, el) in _scratch) Recycle(key, el);
+        _scratch.Clear();
         PlacedCount = placed.Count;
         _state.Pinned = _layout.Pinned;
         _state.AnchorKey = Key(_layout.Anchor);
@@ -323,14 +342,17 @@ internal sealed partial class TimelineView : Grid
 
     private void UpdateBar(int count)
     {
-        var (pos, total) = AnchorLayout.Estimate(_layout.Anchor, _layout.Offset, count, i => _estimates[i]);
+        var (pos, total) = AnchorLayout.Estimate(_layout.Anchor, _layout.Offset, count, _estimateAt);
         var max = Math.Max(0, total - _height);
+        var visibility = max > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var value = _layout.Pinned ? max : Math.Min(max, pos);
+        // 只设变了的属性：值不变也去设，ScrollBar 每次都会重新布局自己的滑块
         _barUpdating = true;
-        _bar.Visibility = max > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _bar.Maximum = max;
-        _bar.ViewportSize = _height;
-        _bar.LargeChange = _height * 0.9;
-        _bar.Value = _layout.Pinned ? max : Math.Min(max, pos);
+        if (visibility != _barVisibility) { _bar.Visibility = _barVisibility = visibility; }
+        if (max != _barMax) { _bar.Maximum = _barMax = max; _barValue = -1; } // 改最大值可能把 Value 夹住，下一句一定重设
+        if (_height != _barViewport) { _bar.ViewportSize = _barViewport = _height; }
+        if (_height * 0.9 != _barLarge) { _bar.LargeChange = _barLarge = _height * 0.9; }
+        if (value != _barValue) { _bar.Value = _barValue = value; }
         _barUpdating = false;
     }
 }

@@ -26,6 +26,8 @@
     <Product>Crane</Product>
     <Company>Crane</Company>
     <DebugType>embedded</DebugType>
+    <!-- 后台（并发）GC：SustainedLowLatency 依赖它 -->
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />

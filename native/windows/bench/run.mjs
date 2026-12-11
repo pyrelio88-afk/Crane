@@ -251,13 +251,15 @@ async function tauriFull(tauriDir, home, manifest, cdpPort) {
 
 // ------------------------------------------------------------------ 门槛
 const GATES = [
-  // [名字, 取值, 越小越好, 绝对线]
+  // [名字, 取值（越小越好）, 绝对线, { compare: false = 只看绝对线、不与 Tauri 比 }]
   ["冷启动中位数（拉起 → 侧栏出现会话，含 Core）ms", (m) => m.coldStart?.medianMs, null],
   ["打开长会话 ms", (m) => m.openLongMs, 1500],
   ["跳到最早 ms", (m) => m.jumpToEarliestMs, 500],
   ["切换会话中位数 ms", (m) => m.switch?.medianMs, 150],
   ["切换会话最大 ms", (m) => m.switch?.maxMs, 500],
-  ["流式输出时 >33 ms 帧占比 %", (m) => (m.stream?.frames ? (m.stream.framesOver33ms / m.stream.frames) * 100 : null), 1],
+  // 流式掉帧（用户 2026-12-10 定）：占比守 ≤1% 绝对线即可，不要求不比 Tauri 多；改为另加一条「最长帧不超过 Tauri」
+  ["流式输出时 >33 ms 帧占比 %", (m) => (m.stream?.frames ? (m.stream.framesOver33ms / m.stream.frames) * 100 : null), 1, { compare: false }],
+  ["流式输出时最长帧 ms", (m) => m.stream?.maxFrameMs, null],
   ["内存：打开长会话后 App 私有 MB（不含 Core）", (m) => m.memoryAfterOpen?.appPrivateMB, null],
   ["内存：切换后 App 私有 MB", (m) => m.memoryAfterSwitch?.appPrivateMB, null],
   ["内存：流式后 App 私有 MB", (m) => m.memoryAfterStream?.appPrivateMB, null],
@@ -265,9 +267,9 @@ const GATES = [
 ];
 
 function gate(native, tauri) {
-  const checks = GATES.map(([name, get, limit]) => {
+  const checks = GATES.map(([name, get, limit, opts]) => {
     const n = get(native), t = get(tauri);
-    const notWorse = n != null && (t == null || n <= t);
+    const notWorse = n != null && (opts?.compare === false || t == null || n <= t);
     const underLimit = limit == null || (n != null && n <= limit);
     return { name, native: r1(n), tauri: r1(t), limit, notWorse, underLimit, pass: notWorse && underLimit, tauriMissing: t == null };
   });

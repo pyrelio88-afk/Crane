@@ -148,3 +148,34 @@ public class StreamingSplitTests
         AssertSame(Crane.Client.Timeline.Markdown.SplitStreaming("全新内容\n\n第二段", ref state), Crane.Client.Timeline.Markdown.Split("全新内容\n\n第二段"), "snapshot");
     }
 }
+
+public class ChunkedDoublesTests
+{
+    [Fact]
+    public void GrowsInPlaceKeepsValuesAndChunksStayOffLargeObjectHeap()
+    {
+        var a = new Crane.Client.Timeline.ChunkedDoubles();
+        a.Resize(10);
+        for (var i = 0; i < 10; i++) a[i] = i;
+        a.Resize(30000);
+        for (var i = 0; i < 10; i++) Assert.Equal(i, a[i]);
+        Assert.Equal(0, a[29999]);
+        a[29999] = 7;
+        a.Resize(30001);
+        Assert.Equal(7, a[29999]);
+        Assert.Equal(30001, a.Count);
+        Assert.True(Crane.Client.Timeline.ChunkedDoubles.ChunkSize * sizeof(double) < 85000);
+        Assert.Equal(45 + 7, a.Sum(a.Count));
+    }
+
+    [Fact]
+    public void ShrinkThenGrowZeroesTheReusedSlots()
+    {
+        var a = new Crane.Client.Timeline.ChunkedDoubles();
+        a.Resize(9000);
+        for (var i = 0; i < 9000; i++) a[i] = 1;
+        a.Resize(100);
+        a.Resize(9000);
+        Assert.Equal(100, a.Sum(9000));
+    }
+}

@@ -292,6 +292,7 @@ internal sealed class Bench
         var cpu0 = self.TotalProcessorTime;
         var wall = Stopwatch.StartNew();
         var passes0 = _w.Timeline.LayoutPasses;
+        int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
         await _w.SendAsync("BENCH-STREAM:600:50 性能门槛：流式输出");
         if (await Task.WhenAny(firstDelta.Task, Task.Delay(30_000)) != firstDelta.Task) throw new TimeoutException("no streaming delta within 30 s");
         var firstDeltaMs = wall.ElapsedMilliseconds;
@@ -307,6 +308,10 @@ internal sealed class Bench
         stream["appCpuPercentOfOneCore"] = Math.Round(cpu / wall.Elapsed.TotalMilliseconds * 100, 1);
         stream["layoutPasses"] = _w.Timeline.LayoutPasses - passes0;
         stream["pinnedAtEnd"] = _w.Timeline.Pinned;
+        stream["gcGen0"] = GC.CollectionCount(0) - gc0;
+        stream["gcGen1"] = GC.CollectionCount(1) - gc1;
+        stream["gcGen2"] = GC.CollectionCount(2) - gc2;
+        stream["gcLatencyMode"] = System.Runtime.GCSettings.LatencyMode.ToString();
         feed.LiveEvent -= OnLive;
         _report["stream"] = stream;
         _report["memoryAfterStream"] = Memory(host.CorePid);
