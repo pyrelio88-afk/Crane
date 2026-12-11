@@ -271,7 +271,7 @@ node bin/crane.js serve --lan --tls
 
 | 快捷键（Windows / macOS） | 功能 |
 | :--- | :--- |
-| `Ctrl+K` / `⌘K` | 搜索与命令面板（命令和对话全文检索） |
+| `Ctrl+K` / `⌘K` | 按项目、会话、命令或消息检索。选「需处理」查看待审批项和未读 Bot，再用 ↑ ↓ 选择、Enter 打开 |
 | `Ctrl+Shift+P` / `⌘⇧P` | 同上，打开命令面板 |
 | `Ctrl+N` / `⌘N` | 新建会话 |
 | `Ctrl+U` / `⌘U` | 打开算力舱与额度 |

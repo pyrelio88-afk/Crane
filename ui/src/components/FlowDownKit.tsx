@@ -2,14 +2,11 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
   Copy,
-  CornerDownLeft,
-  TextSearch,
   Download,
   KeyRound,
   Keyboard,
   Play,
   Plus,
-  Search,
   LockKeyhole,
   Trash2,
   Upload,
@@ -22,7 +19,6 @@ import { Dialog } from "./ui/Dialog.tsx";
 import { PersonaAvatar, VendorBrandIcon } from "./BrandIcons.tsx";
 import { ConfirmActionButton, FieldError, InlineBanner } from "./InlineFeedback.tsx";
 import { Button } from "./ui/Button.tsx";
-import { paletteActions, paletteMatches } from "./palette-actions.ts";
 import { SHORTCUTS } from "../lib/shortcut-catalog.ts";
 import { ReviewerSettings } from "./ReviewerSettings.tsx";
 
@@ -345,161 +341,7 @@ export function EvaluationRunnerModal() {
 // 4. Global Command Palette & Search (Ctrl+K)
 // ---------------------------------------------------------------------------
 
-export function CommandPaletteModal({
-  onNavigateThread,
-}: {
-  onNavigateThread?: (item: any) => void;
-}) {
-  const open = useAppStore((s) => s.paletteOpen);
-  const mode = useAppStore((s) => s.mode);
-  const setModal = useAppStore((s) => s.setModal);
-
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<any[]>([]);
-  const [hitsQuery, setHitsQuery] = useState("");
-  const [activeIdx, setActiveIdx] = useState(0);
-  const searchSeqRef = useRef(0);
-  const paletteListId = useId().replace(/:/g, "");
-
-  const actions = paletteActions(mode);
-
-  useEffect(() => {
-    const seq = ++searchSeqRef.current;
-    if (!open) {
-      setQuery("");
-      setHits([]);
-      setHitsQuery("");
-      return;
-    }
-    const q = query.trim();
-    if (!q) {
-      setHits([]);
-      setHitsQuery("");
-      return;
-    }
-    const timer = setTimeout(() => {
-      apiFetch<any>(`/api/search?q=${encodeURIComponent(q)}`)
-        .then((res) => {
-          if (seq !== searchSeqRef.current) return;
-          setHits(Array.isArray(res) ? res : Array.isArray(res?.hits) ? res.hits : []);
-          setHitsQuery(q);
-        })
-        .catch(() => {
-          if (seq !== searchSeqRef.current) return;
-          setHits([]);
-          setHitsQuery(q);
-        });
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [open, query]);
-
-  const trimmedQuery = query.trim();
-  const needle = trimmedQuery.toLowerCase();
-  const filteredActions = actions.filter((a) => paletteMatches(a, needle));
-  const activeHits = hitsQuery === trimmedQuery ? hits : [];
-  const rows = [
-    ...filteredActions.map((a) => ({ kind: "action" as const, id: a.id, title: a.title, item: a })),
-    ...activeHits.map((h, i) => ({
-      kind: "search" as const,
-      id: `hit-${i}`,
-      title: h.title || h.sessionId || h.roomId || "对话记录",
-      sub: h.snippet || h.role || h.roleId || "",
-      item: h,
-    })),
-  ];
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActiveIdx((i) => Math.min(rows.length - 1, i + 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActiveIdx((i) => Math.max(0, i - 1));
-    } else if (e.key === "Enter" && rows[activeIdx]) {
-      e.preventDefault();
-      const row = rows[activeIdx];
-      if (row.kind === "action") {
-        setModal("paletteOpen", false);
-        row.item.run();
-      } else {
-        onNavigateThread?.(row.item);
-        setModal("paletteOpen", false);
-      }
-    }
-  };
-
-  const runRow = (row: (typeof rows)[number]) => {
-    setModal("paletteOpen", false);
-    if (row.kind === "action") row.item.run();
-    else onNavigateThread?.(row.item);
-  };
-  const renderRow = (row: (typeof rows)[number], idx: number) => {
-    const active = idx === activeIdx;
-    const Icon = row.kind === "action" ? row.item.icon : TextSearch;
-    return (
-      <button
-        key={row.id}
-        type="button"
-        role="option"
-        aria-selected={active}
-        data-active={active ? "true" : "false"}
-        onMouseMove={() => { if (!active) setActiveIdx(idx); }}
-        onClick={() => runRow(row)}
-        className="crane-palette-item"
-      >
-        <span className="crane-palette-icon" aria-hidden><Icon aria-hidden /></span>
-        <span className="crane-palette-text">
-          <span className="crane-palette-title">{row.title}</span>
-          {row.kind === "search" && row.sub ? <span className="crane-palette-sub">{row.sub}</span> : null}
-        </span>
-        {row.kind === "action" && row.item.keys && (
-          <span className="crane-palette-keys" aria-label={`快捷键 ${row.item.keys}`}>
-            {row.item.keys.split(" ").map((k) => <kbd key={k} className="crane-kbd">{k}</kbd>)}
-          </span>
-        )}
-        <span className="crane-palette-enter" aria-hidden><CornerDownLeft /></span>
-      </button>
-    );
-  };
-  const actionCount = rows.filter((r) => r.kind === "action").length;
-
-  return (
-    <Dialog open={open} onClose={() => setModal("paletteOpen", false)} title="搜索与命令" maxWidth="max-w-2xl">
-      <div className="crane-palette" onKeyDown={handleKeyDown}>
-        <div className="crane-palette-search">
-          <Search className="crane-palette-search-icon" aria-hidden />
-          <input
-            type="text"
-            autoFocus
-            value={query}
-            aria-label="搜索对话或命令"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={`${paletteListId}-list`}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActiveIdx(0);
-            }}
-            placeholder="输入关键字检索全部对话，或选择快捷命令…"
-            className="crane-palette-input"
-          />
-        </div>
-
-        <div className="crane-palette-list" role="listbox" id={`${paletteListId}-list`} aria-label="结果">
-          {actionCount > 0 && <div className="crane-palette-group" role="presentation">命令</div>}
-          {rows.slice(0, actionCount).map((row, idx) => renderRow(row, idx))}
-          {rows.length > actionCount && <div className="crane-palette-group" role="presentation">对话记录</div>}
-          {rows.slice(actionCount).map((row, i) => renderRow(row, actionCount + i))}
-          {rows.length === 0 && (
-            <div className="crane-palette-empty">
-              <p className="crane-palette-empty-title">没有匹配「{trimmedQuery}」的命令或对话</p>
-            </div>
-          )}
-        </div>
-      </div>
-    </Dialog>
-  );
-}
+export { CommandPaletteModal } from "./CommandPaletteModal.tsx";
 
 // ---------------------------------------------------------------------------
 // 5. System & Connection Settings Modal (Ctrl+,)

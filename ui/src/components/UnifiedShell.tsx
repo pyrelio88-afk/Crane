@@ -1,3 +1,4 @@
+import { ActivityBar } from "../features/sidebar/ActivityBar.tsx";
 import React, { useEffect, useRef, useState } from "react";
 import { CraneBot, CraneProjectAdd, CraneQuill, CraneSettings, DatabaseBackup, Plus, Search, Smartphone, X } from "./Icons.tsx";
 import { useAppStore } from "../store/app-store.ts";
@@ -138,6 +139,7 @@ export function UnifiedShell({ children }: { children: React.ReactNode }) {
                 className="crane-shell-menu crane-shell-menu-plus">{newItems()}</Menu>
             </div>}
           </div>
+          <ActivityBar search={search} filter={filter} onChange={updateFilter} />
           <FilterChips filter={filter} onChange={updateFilter} />
           <div className="crane-shell-scroll min-h-0 flex-1 overflow-y-auto">
             <UnifiedSidebar search={search} folding={folding} filter={filter}
