@@ -97,19 +97,36 @@ class PerfTest {
         must(By.pkg(pkg).depth(0), 15_000, "应用首屏")
     }
 
+    /** Compose OutlinedTextField 的 state 不会吃 UiAutomator 的 `obj.text = …`；要点进框再 shell input。 */
+    private fun typeInto(res: String, value: String, what: String) {
+        val o = must(By.res(res), 10_000, what)
+        o.click()
+        SystemClock.sleep(200)
+        // 清空：全选 + 删除（Compose 上 clear()/text= 经常无效）
+        sh("input keyevent 123") // move end
+        repeat(40) { sh("input keyevent 67") } // DEL
+        // 空格等特殊字符用 %s；http:// 里的 : / 也要 escape
+        val escaped = value.replace(" ", "%s").replace("'", "")
+        sh("input text $escaped")
+        SystemClock.sleep(200)
+    }
+
     private fun pair(core: String, code: String) {
         if (legacy) {
             must(By.text("Pair with QR / code"), 15_000, "老版配对入口").click()
             val fields = device.wait(Until.findObjects(By.clazz("android.widget.EditText")), 10_000)
-            fields[0].text = core; fields[1].text = code
+            require(fields != null && fields.size >= 2) { "老版配对页缺少输入框" }
+            fields[0].click(); fields[0].text = core
+            fields[1].click(); fields[1].text = code
             device.findObject(By.text("Pair this phone")).click()
             must(By.text("They match"), 30_000, "老版核对码弹窗").click()
             must(By.text("Open"), 30_000, "老版角色列表")
         } else {
             must(By.res("pair_open"), 15_000, "配对入口").click()
-            must(By.res("pair_origin"), 10_000, "地址输入框").text = core
-            device.findObject(By.res("pair_code")).text = code
-            device.findObject(By.res("pair_submit")).click()
+            typeInto("pair_origin", core, "地址输入框")
+            typeInto("pair_code", code, "配对码输入框")
+            must(By.res("pair_submit"), 5_000, "提交配对").click()
+            // 配对中有 BusyOverlay；成功后 AlertDialog 按钮 testTag=pair_check_ok
             must(By.res("pair_check_ok"), 30_000, "核对码弹窗").click()
             must(By.res("tab_1"), 15_000, "主页").click()
         }

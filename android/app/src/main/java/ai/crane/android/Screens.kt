@@ -128,14 +128,14 @@ fun PairScreen(model: AppModel, s: Screen.Pair) {
 @Composable
 fun HomeScreen(model: AppModel, s: Screen.Home) {
     val server = model.server ?: return
-    var tab by remember { mutableIntStateOf(s.tab) }
+    var tab by remember(s.tab) { mutableIntStateOf(s.tab) }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(server.name, model.api?.client?.activeOrigin ?: server.origin, onBack = { model.back() })
         if (model.revoked) Text(tr("此手机授权已失效，请重新配对。", "This phone was revoked. Pair it again to reconnect."), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         if (model.pendingApprovals > 0) ApprovalBanner(model)
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             when (tab) {
-                0 -> ThreadsTab(model) { tab = it }
+                0 -> ThreadsTab(model) { tab = it; model.setHomeTab(it) }
                 1 -> RolesTab(model)
                 2 -> PoolTab(model)
                 else -> SettingsTab(model, server)
@@ -144,7 +144,7 @@ fun HomeScreen(model: AppModel, s: Screen.Home) {
         NavigationBar {
             val tabs = listOf(tr("会话", "Chats"), tr("角色", "Roles"), tr("号池", "Pool"), tr("设置", "Settings"))
             tabs.forEachIndexed { i, label ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(listOf("◉", "☺", "⚡", "⚙")[i]) }, label = { Text(label) }, modifier = Modifier.testTag("tab_$i"))
+                NavigationBarItem(selected = tab == i, onClick = { tab = i; model.setHomeTab(i) }, icon = { Text(listOf("◉", "☺", "⚡", "⚙")[i]) }, label = { Text(label) }, modifier = Modifier.testTag("tab_$i"))
             }
         }
     }

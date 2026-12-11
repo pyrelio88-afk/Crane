@@ -90,6 +90,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun ui(block: () -> Unit) { main.post(block) }
 
     fun push(s: Screen) { stack.add(s) }
+    /** 记住主页当前 tab，从子页返回后不要掉回会话列表。 */
+    fun setHomeTab(tab: Int) {
+        val i = stack.indexOfLast { it is Screen.Home }
+        if (i >= 0) stack[i] = Screen.Home(tab)
+    }
     fun replaceTop(s: Screen) { if (stack.size > 1) stack[stack.size - 1] = s else { stack.clear(); stack.add(s) } }
     fun resetTo(vararg s: Screen) { stack.clear(); stack.addAll(s) }
     /** 返回；返回 false 表示已在最底层，交给系统退出。 */

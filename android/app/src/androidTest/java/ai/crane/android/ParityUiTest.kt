@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -89,6 +90,13 @@ class ParityUiTest {
         waitText("png, jpg, gif or webp only", 5_000) // 非图片本地就拒绝
         compose.onNodeWithTag("composer").performTextInput("看这张图")
         compose.tap("send")
+        // reverseLayout 的 LazyColumn 在助手长回复时会把用户气泡滚出组合树；先滚到含图片计数的用户气泡。
+        compose.waitUntil(30_000) {
+            try {
+                compose.onNodeWithTag("chat_list").performScrollToNode(hasText("1 image(s)", substring = true))
+                true
+            } catch (_: Throwable) { false }
+        }
         waitText("1 image(s)", 30_000)
         goneTag("attachment_0")
         // Core 收到的 user 事件带着工作区里的图片路径
