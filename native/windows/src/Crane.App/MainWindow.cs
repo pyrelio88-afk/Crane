@@ -35,6 +35,16 @@ public sealed partial class MainWindow : Window
     internal SessionFeed? Feed { get; private set; }
     internal readonly Bench? Bench;
     internal readonly DesktopPrefs Prefs = new();
+    internal enum PageKind { Chat, Pool, Bots, Code, Settings, Room }
+    private readonly Grid _chat = new();
+    private readonly Border _pageHost = new() { Visibility = Visibility.Collapsed };
+    private PoolPage? _poolPage;
+    private BotsPage? _botsPage;
+    private CodePage? _codePage;
+    private SettingsPage? _settingsPage;
+    private RoomView? _roomView;
+    private FirstRunPanel? _firstRun;
+    internal PageKind Page { get; private set; } = PageKind.Chat;
     /// <summary>最多同时留几个会话在内存里（切回来不用重新读）。</summary>
     private const int FeedCache = 4;
 
@@ -58,6 +68,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildLayout()
     {
+        _root.Background = Theme.Window;
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -66,9 +77,36 @@ public sealed partial class MainWindow : Window
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.Children.Add(Sidebar);
-        var footer = new StackPanel { Padding = new Thickness(16, 6, 16, 12) };
+        var footer = new StackPanel { Padding = new Thickness(12, 6, 12, 12), Spacing = 6 };
         AutomationProperties.SetAutomationId(_phone, "PhoneAccess");
         AutomationProperties.SetName(_phone, "手机连接");
+        var nav = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+        nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        nav.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        nav.RowDefinitions.Add(new RowDefinition());
+        nav.RowDefinitions.Add(new RowDefinition());
+        var navItems = new (string Text, string Id, Action Go)[]
+        {
+            ("号池", "NavPool", () => ShowPage(PageKind.Pool)),
+            ("Bot", "NavBots", () => ShowPage(PageKind.Bots)),
+            ("代码", "NavCode", () => ShowPage(PageKind.Code)),
+            ("群聊", "NewRoom", () => _ = NewRoomAsync()),
+            ("设置", "NavSettings", () => ShowPage(PageKind.Settings)),
+        };
+        for (var i = 0; i < navItems.Length; i++)
+        {
+            var (text, id, go) = navItems[i];
+            var b = Ui.Button(text, id, go);
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.Padding = new Thickness(4, 4, 4, 5);
+            b.FontSize = 12.5;
+            if (id == "NewRoom") AutomationProperties.SetName(b, "新建群聊");
+            Grid.SetColumn(b, i % 3);
+            Grid.SetRow(b, i / 3);
+            nav.Children.Add(b);
+        }
+        footer.Children.Add(nav);
         footer.Children.Add(_phone);
         Grid.SetRow(footer, 1);
         left.Children.Add(footer);
@@ -78,7 +116,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(divider, 1);
         _root.Children.Add(divider);
 
-        var main = new Grid();
+        var main = _chat;
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -113,11 +151,16 @@ public sealed partial class MainWindow : Window
         main.Children.Add(_placeholder);
         Grid.SetRow(Composer, 3);
         main.Children.Add(Composer);
-        Grid.SetColumn(main, 2);
-        _root.Children.Add(main);
+        var area = new Grid();
+        area.Children.Add(main);
+        area.Children.Add(_pageHost);
+        _firstRun = new FirstRunPanel(this);
+        area.Children.Add(_firstRun);
+        Grid.SetColumn(area, 2);
+        _root.Children.Add(area);
 
         Composer.InputEnabled = false;
-        Sidebar.Selected += t => _ = OpenThreadAsync(t);
+        Sidebar.Selected += t => _ = (t.Kind == "room" ? OpenRoomAsync(t) : OpenThreadAsync(t));
         Sidebar.NewSession += () => _ = NewSessionAsync();
         Composer.Send += text => _ = SendAsync(text);
         Composer.Stop += () => { if (Feed != null) _ = Feed.CancelAsync(); };
@@ -166,6 +209,11 @@ public sealed partial class MainWindow : Window
         Sidebar.CanCreate = true;
         RestartBus();
         await RefreshThreadsAsync();
+        if (Bench == null)
+        {
+            await LoadAppearanceAsync();
+            _firstRun?.Start();
+        }
         Bench?.OnCoreReady();
     }
 
@@ -174,9 +222,10 @@ public sealed partial class MainWindow : Window
         _bus?.Dispose();
         if (Host == null) return;
         _bus = new EventBus(Host.Client, Post);
-        _bus.Event += (type, _) =>
+        _bus.Event += (type, data) =>
         {
             if (type is "thread_updated" or "turn_state" or "approval_updated" or "projects_updated") QueueRefresh();
+            if (type == "settings_updated" && Bench == null) _ = LoadAppearanceAsync();
         };
         _bus.Reconnected += QueueRefresh;
         _bus.Start();
@@ -213,6 +262,7 @@ public sealed partial class MainWindow : Window
     internal async Task OpenThreadAsync(ThreadInfo thread)
     {
         if (Host == null || thread.SessionPath == null) return;
+        ShowChat();
         Sidebar.Select(thread.Key, raise: false);
         _title.Text = thread.Title;
         _subtitle.Text = "";
@@ -300,9 +350,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task SetPhoneAccessAsync(bool on)
+    internal async Task SetPhoneAccessAsync(bool on)
     {
         if (Host == null) return;
+        _phoneUpdating = true;
+        _phone.IsOn = on;
+        _phoneUpdating = false;
+        _settingsPage?.PhoneChanged(on);
         try
         {
             Prefs.SetPhoneAccess(on); // 与 Tauri 版共用的那份设置
@@ -313,6 +367,89 @@ public sealed partial class MainWindow : Window
         {
             ShowInfo("切换手机连接失败：" + e.Message);
         }
+    }
+
+    private void ShowChat()
+    {
+        Page = PageKind.Chat;
+        _pageHost.Visibility = Visibility.Collapsed;
+        _chat.Visibility = Visibility.Visible;
+        _roomView?.Close();
+    }
+
+    /// <summary>主区换成某个页面（号池、Bot、代码、设置、群聊）。Bot 页的网页视图留着（切回来不用重新加载）。</summary>
+    internal void ShowPage(PageKind kind)
+    {
+        if (Host == null) return;
+        if (kind == PageKind.Chat) { ShowChat(); return; }
+        if (kind != PageKind.Room) _roomView?.Close();
+        UIElement page;
+        Func<Task>? refresh = null;
+        switch (kind)
+        {
+            case PageKind.Pool: page = _poolPage ??= new PoolPage(this); refresh = _poolPage.RefreshAsync; break;
+            case PageKind.Bots: page = _botsPage ??= new BotsPage(this); refresh = _botsPage.RefreshAsync; break;
+            case PageKind.Code: page = _codePage ??= new CodePage(this); refresh = _codePage.RefreshAsync; break;
+            case PageKind.Settings: page = _settingsPage ??= new SettingsPage(this); refresh = _settingsPage.RefreshAsync; break;
+            default: page = _roomView ??= new RoomView(this); break;
+        }
+        Page = kind;
+        _pageHost.Child = page;
+        _pageHost.Visibility = Visibility.Visible;
+        _chat.Visibility = Visibility.Collapsed;
+        if (refresh != null) _ = refresh();
+    }
+
+    private async Task OpenRoomAsync(ThreadInfo thread)
+    {
+        Sidebar.Select(thread.Key, raise: false);
+        ShowPage(PageKind.Room);
+        await _roomView!.OpenAsync(thread);
+    }
+
+    private async Task NewRoomAsync()
+    {
+        if (Host == null) return;
+        try
+        {
+            var id = await RoomView.CreateAsync(this, _root.XamlRoot);
+            if (id == null) return;
+            await RefreshThreadsAsync();
+            if (Sidebar.Threads.FirstOrDefault(t => t.Kind == "room" && t.Id == id) is { } t) await OpenRoomAsync(t);
+            _ = _firstRun?.RefreshAsync();
+        }
+        catch (Exception e) when (e is CoreApiException or HttpRequestException)
+        {
+            ShowInfo("新建群聊失败：" + e.Message);
+        }
+    }
+
+    internal void OnPoolChanged() => _ = _firstRun?.RefreshAsync();
+    internal void OnBotsChanged() => _ = _firstRun?.RefreshAsync();
+    internal void NewSessionFromGuide() => _ = NewSessionAsync();
+
+    private async Task LoadAppearanceAsync()
+    {
+        if (Host == null) return;
+        try
+        {
+            using var doc = await Host.Client.GetAsync("/api/settings");
+            ApplyAppearance(CoreSettings.Parse(doc.RootElement));
+        }
+        catch (Exception e) when (e is CoreApiException or HttpRequestException or TaskCanceledException) { AppLog.Write($"settings: {e.GetType().Name}"); }
+    }
+
+    /// <summary>设置里的主题与字号：整个窗口换主题，对话区自绘的行全部按新主题、新字号重建。</summary>
+    internal void ApplyAppearance(CoreSettings s)
+    {
+        var mode = s.Theme switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
+        if (mode == Theme.Mode && Math.Abs(Theme.BodySize - Math.Clamp(s.FontSize - 0.5, 11.5, 19.5)) < 0.01) return;
+        Theme.Set(mode, s.FontSize);
+        _root.RequestedTheme = mode;
+        _root.Background = Theme.Window;
+        foreach (var (_, state) in _feeds.Values) state.Heights.Clear();
+        Timeline.ResetVisuals();
+        Sidebar.SetThreads(Sidebar.Threads);
     }
 
     private async Task ShowDialogAsync(string title, string message)
@@ -327,6 +464,8 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _botsPage?.CloseAll();
+        _roomView?.Close();
         _bus?.Dispose();
         foreach (var (feed, _) in _feeds.Values) feed.Dispose();
         var host = Host;

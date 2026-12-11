@@ -95,6 +95,17 @@ internal sealed partial class TimelineView : Grid
         Schedule();
     }
 
+    /// <summary>主题或字号变了：丢掉所有行控件和量过的行高，下一帧全部重建。</summary>
+    public void ResetVisuals()
+    {
+        _canvas.Children.Clear();
+        _realized.Clear();
+        _pool.Clear();
+        _state.Heights.Clear();
+        RebuildEstimates(full: true);
+        Schedule();
+    }
+
     public void Clear()
     {
         _rows = null;

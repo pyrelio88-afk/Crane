@@ -29,6 +29,8 @@ internal sealed class RowElement
 internal static class RowFactory
 {
     public const double SidePadding = 28;
+    /// <summary>正文行高（随设置里的字号）。</summary>
+    public static double BodyLine => Math.Round(Theme.BodySize * 1.586);
 
     public static RowShape ShapeOf(BlockKind kind) => kind switch
     {
@@ -45,8 +47,8 @@ internal static class RowFactory
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             FontFamily = shape == RowShape.Code ? Theme.Mono : Theme.Body,
-            FontSize = shape == RowShape.Code ? 13 : 14.5,
-            LineHeight = shape == RowShape.Code ? 19 : 23,
+            FontSize = shape == RowShape.Code ? 13 : Theme.BodySize,
+            LineHeight = shape == RowShape.Code ? 19 : BodyLine,
             Foreground = Theme.Text,
         };
         switch (shape)
@@ -120,8 +122,9 @@ internal static class RowFactory
         }
         // 文本类：段落、标题、列表、引用、说明
         t.FontWeight = block.Kind == BlockKind.Heading ? FontWeights.SemiBold : FontWeights.Normal;
-        t.FontSize = block.Kind switch { BlockKind.Heading => block.Level <= 1 ? 20 : block.Level == 2 ? 17.5 : 15.5, BlockKind.AssistantMeta or BlockKind.Reasoning or BlockKind.Notice => 12, _ => 14.5 };
-        t.LineHeight = block.Kind is BlockKind.AssistantMeta or BlockKind.Reasoning or BlockKind.Notice ? 17 : block.Kind == BlockKind.Heading ? 26 : 23;
+        var size = Theme.BodySize;
+        t.FontSize = block.Kind switch { BlockKind.Heading => block.Level <= 1 ? size + 5.5 : block.Level == 2 ? size + 3 : size + 1, BlockKind.AssistantMeta or BlockKind.Reasoning or BlockKind.Notice => 12, _ => size };
+        t.LineHeight = block.Kind is BlockKind.AssistantMeta or BlockKind.Reasoning or BlockKind.Notice ? 17 : block.Kind == BlockKind.Heading ? Math.Round((size + 5.5) * 1.3) : BodyLine;
         t.Foreground = block.Kind switch
         {
             BlockKind.AssistantMeta or BlockKind.Reasoning or BlockKind.Notice => Theme.TextTertiary,
