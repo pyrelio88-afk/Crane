@@ -27,6 +27,10 @@ public final class ChatModel {
     public private(set) var threads: [ThreadRow] = []
     public private(set) var roles: [RoleSummary] = []
     public var onThreadsChanged: (() -> Void)?
+    /// Bots by id and by mapped role (sidebar faces); read after the first screen, and again on `bots_updated`.
+    public private(set) var faces: [String: BotFace] = [:]
+    public var onFacesChanged: (() -> Void)?
+    private var facesRefresh: Task<Void, Never>?
     /// A turn's rows changed: the session and what changed (streaming touches only the last row).
     public var onTimelineChanged: ((SessionState, TimelineChange) -> Void)?
     public var onError: ((String) -> Void)?
@@ -58,6 +62,16 @@ public final class ChatModel {
         onThreadsChanged?()
     }
 
+    public func refreshFaces() async {
+        guard let bots = try? await client.bots() else { return }
+        let idx = SidebarFaces.index(bots)
+        guard idx != faces else { return }
+        faces = idx
+        onFacesChanged?()
+    }
+
+    public func faces(for t: ThreadRow) -> [BotFace] { SidebarFaces.faces(for: t, in: faces) }
+
     public func loadRoles() async throws {
         roles = try await client.roles()
     }
@@ -79,6 +93,13 @@ public final class ChatModel {
         case "approval_updated":
             scheduleApprovalsRefresh()
             fallthrough
+        case "bots_updated":
+            facesRefresh?.cancel()
+            facesRefresh = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                await self?.refreshFaces()
+            }
         case "thread_updated", "turn_state", "threads_changed", "ready":
             threadsRefresh?.cancel()
             threadsRefresh = Task { [weak self] in

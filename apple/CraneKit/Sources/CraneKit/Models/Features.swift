@@ -113,6 +113,12 @@ public struct BotRow: Decodable, Hashable, Sendable {
     public var webProxyProtected: Bool?
     /// proxy | system | direct | blocked
     public var webNetworkMode: String?
+    public var kind: String?
+    /// The role a persona Bot maps (its sessions are that role's sessions).
+    public var roleId: String?
+    public var avatar: String?
+    public var avatarShape: String?
+    public var avatarColor: String?
 
     public var displayName: String { (name?.isEmpty == false ? name : nil) ?? id }
     public var isWeb: Bool { transport == "webview" }
