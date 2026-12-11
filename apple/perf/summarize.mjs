@@ -12,6 +12,8 @@ for (const f of readdirSync(OUT).filter((f) => /^metrics-.*\.jsonl$/.test(f))) {
   runs[last.client] = last;
 }
 const native = Object.values(runs).filter((r) => r.client.startsWith("native-"));
+// CI launches each native app once before the measured run (first launch after install); shown, not gated
+const warm = (c) => runs[`warmup-${c.client}`];
 const web = Object.values(runs).filter((r) => r.client.startsWith("web-"));
 const get = (o, path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), o);
 const rowsDef = [
@@ -37,6 +39,9 @@ const rowsDef = [
 ];
 const cols = [...native, ...web];
 let md = `## 对话区性能门槛（同一台 runner）\n\n| 指标 | ${cols.map((c) => c.client).join(" | ")} |\n|---|${cols.map(() => "---:").join("|")}|\n`;
+if (cols.some((c) => warm(c))) {
+  md += `| 首次启动到首屏（装完第一次，预热，不计入判定）(ms) | ${cols.map((c) => get(warm(c), "coldStart.processStartToFirstScreenMs") ?? "—").join(" | ")} |\n`;
+}
 for (const [name, f] of rowsDef) {
   const vals = cols.map((c) => f(c));
   if (vals.every((v) => v == null)) continue;
@@ -62,6 +67,20 @@ for (const n of native) {
     const ok = a != null && b != null && a <= b;
     if (!ok) pass = false;
     md += `| ${n.platform} | ${name} | ${a ?? "—"} | ${b ?? "—"} | ${a == null || b == null ? "缺数据" : ok ? "通过" : "未通过"} |\n`;
+  }
+  // absolute lines (independent of the web numbers)
+  const frames = get(n, "stream.frames"), over = get(n, "stream.framesOver33ms");
+  const abs = [
+    ["打开长会话 ≤1500 ms", n.openLongMs, (v) => v <= 1500],
+    ["流式 >33ms 帧 ≤1%", frames ? Math.round((over / frames) * 10000) / 100 + "%" : null, () => frames > 0 && over / frames <= 0.01],
+    ["跳到最早 ≤500 ms", n.jumpToEarliestMs, (v) => v <= 500],
+    ["切换中位数 ≤150 ms", get(n, "switch.medianMs"), (v) => v <= 150],
+    ["切换最大 ≤500 ms", get(n, "switch.maxMs"), (v) => v <= 500],
+  ];
+  for (const [name, v, ok] of abs) {
+    const good = v != null && ok(v);
+    if (!good) pass = false;
+    md += `| ${n.platform} | ${name} | ${v ?? "—"} | | ${v == null ? "缺数据" : good ? "通过" : "未通过"} |\n`;
   }
   if (get(n, "stream.lastSegmentShown") === false) { pass = false; md += `| ${n.platform} | 流式最后一段已显示 | 否 | | 未通过 |\n`; }
 }

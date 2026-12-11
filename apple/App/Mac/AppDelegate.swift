@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     nonisolated override init() { super.init() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchMarks.mark("didFinishLaunching")
         buildMenu()
         status = StatusViewController()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
@@ -41,8 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var perf: (PerfReporter, PerfFixture)?
             switch LaunchMode.fromEnvironment() {
             case .perf(let control):
-                let r = PerfReporter(control: control, client: "native-macos")
+                let r = PerfReporter(control: control, client: PerfWarmup.client("native-macos"))
                 let f = try await r.fixture()
+                LaunchMarks.mark("fixtureInfo")
                 perf = (r, f)
                 endpoint = f.endpoint
             case .direct(let ep):
@@ -54,17 +56,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 endpoint = try await p.start()
             }
             let model = ChatModel(client: CoreClient(endpoint: endpoint))
+            // the sidebar needs only the thread list; roles (for "new session") load after the first screen
             try await model.refreshThreads()
-            try? await model.loadRoles()
+            LaunchMarks.mark("threadsLoaded")
             let c = MainCoordinator(model: model)
             coordinator = c
             window.contentViewController = c.split
             window.setContentSize(NSSize(width: 1400, height: 900))
-            window.center()
             c.sidebar.reload()
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
             let firstScreen = Date()
+            Task { try? await model.loadRoles() }
+            if let perf, LaunchMode.isWarmup {
+                await PerfWarmup.report(perf.0, firstScreen: firstScreen)
+                NSApp.terminate(nil)
+                return
+            }
             if let perf {
                 let (reporter, fixture) = perf
                 c.conversation.keepClockRunning = true

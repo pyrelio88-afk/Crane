@@ -28,3 +28,17 @@ extension XCUIElementQuery {
         matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", s, s)).firstMatch
     }
 }
+
+extension XCUIElement {
+    /// waitForExistence that attaches the app's accessibility tree when the element never shows up.
+    func waitOrDump(_ app: XCUIApplication, timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        if waitForExistence(timeout: timeout) { return true }
+        let tree = app.debugDescription
+        print("---- accessibility tree (\(self)) ----\n\(tree.prefix(20_000))\n---- end ----")
+        let a = XCTAttachment(string: tree)
+        a.name = "accessibility-tree"
+        a.lifetime = .keepAlways
+        XCTContext.runActivity(named: "dump") { $0.add(a) }
+        return false
+    }
+}

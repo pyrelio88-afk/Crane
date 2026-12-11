@@ -82,11 +82,23 @@ enum ProcessMetrics {
         return Date(timeIntervalSince1970: TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000)
     }
 
+    @MainActor
     static func coldStart(firstScreen: Date) -> JSONValue {
         guard let start = processStart() else { return .null }
-        let ms = (firstScreen.timeIntervalSince(start) * 1000 * 10).rounded() / 10
-        return ["processStartToFirstScreenMs": .number(ms), "firstScreenEpochMs": .number((firstScreen.timeIntervalSince1970 * 1000).rounded())]
+        func rel(_ d: Date) -> JSONValue { .number((d.timeIntervalSince(start) * 1000 * 10).rounded() / 10) }
+        var marks: [String: JSONValue] = [:]
+        for (name, d) in LaunchMarks.marks { marks[name] = rel(d) }
+        return ["processStartToFirstScreenMs": rel(firstScreen), "firstScreenEpochMs": .number((firstScreen.timeIntervalSince1970 * 1000).rounded()),
+                "marksMs": .object(marks)]
     }
+}
+
+/// Wall-clock points on the way to the first screen (ms after process start in the cold-start metric), so a slow
+/// launch says where the time went.
+@MainActor
+enum LaunchMarks {
+    static var marks: [(String, Date)] = []
+    static func mark(_ name: String) { marks.append((name, Date())) }
 }
 
 /// How the app was asked to connect (environment, set by CI, the UI tests or the user).
@@ -95,9 +107,25 @@ enum LaunchMode {
     case direct(CoreEndpoint)
     case desktop
 
+    /// CI launches the app once before the measured run (first launch after install pays one-time system work:
+    /// signature / malware scan, dyld and font caches). That launch reports its own cold start and exits.
+    static var isWarmup: Bool { ProcessInfo.processInfo.environment["CRANE_PERF_WARMUP"] == "1" }
+
     static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> LaunchMode {
         if let c = env["CRANE_PERF_CONTROL"], let u = URL(string: c) { return .perf(control: u) }
         if let b = env["CRANE_ENDPOINT"], let u = URL(string: b) { return .direct(CoreEndpoint(baseURL: u, token: env["CRANE_TOKEN"])) }
         return .desktop
+    }
+}
+
+/// The warm-up launch CI does before the measured one: report the cold start of a first launch after install, exit.
+@MainActor
+enum PerfWarmup {
+    static func client(_ base: String) -> String { LaunchMode.isWarmup ? "warmup-" + base : base }
+
+    static func report(_ reporter: PerfReporter, firstScreen: Date) async {
+        await reporter.metric(["client": .string(reporter.client), "warmup": .bool(true), "ok": .bool(true),
+                               "coldStart": ProcessMetrics.coldStart(firstScreen: firstScreen)])
+        await reporter.log("done")
     }
 }

@@ -10,10 +10,10 @@ final class CraneMacUITests: XCTestCase {
         app.launch()
         let a = f.sessions[0]
         let row = app.descendants(matching: .any)["thread-\(a.title)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "sidebar shows \(a.title)")
+        XCTAssertTrue(row.waitOrDump(app), "sidebar shows \(a.title)")
         row.click()
         let marker = try XCTUnwrap(a.lastMarker)
-        XCTAssertTrue(app.textViews.containingText(marker).waitForExistence(timeout: 30), "newest row of \(a.title) is drawn")
+        XCTAssertTrue(app.textViews.containingText(marker).waitOrDump(app), "newest row of \(a.title) is drawn")
         XCTAssertEqual(app.staticTexts["conversation-title"].value as? String, a.title)
     }
 
@@ -24,11 +24,11 @@ final class CraneMacUITests: XCTestCase {
         app.launch()
         let b = f.sessions[1]
         let row = app.descendants(matching: .any)["thread-\(b.title)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertTrue(row.waitOrDump(app))
         row.click()
-        XCTAssertTrue(app.textViews.containingText(b.lastMarker ?? b.title).waitForExistence(timeout: 30))
+        XCTAssertTrue(app.textViews.containingText(b.lastMarker ?? b.title).waitOrDump(app))
         let composer = app.textViews["composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertTrue(composer.waitOrDump(app, timeout: 10))
         composer.click()
         composer.typeText("原生界面测试你好")
         app.buttons["send"].click()
@@ -42,10 +42,10 @@ final class CraneMacUITests: XCTestCase {
         app.launch()
         let a = f.sessions[0]
         let row = app.descendants(matching: .any)["thread-\(a.title)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertTrue(row.waitOrDump(app))
         row.click()
         let message = app.textViews.containingText(try XCTUnwrap(a.lastMarker))
-        XCTAssertTrue(message.waitForExistence(timeout: 30))
+        XCTAssertTrue(message.waitOrDump(app))
         message.click()
         message.typeKey("a", modifierFlags: .command)
         message.typeKey("c", modifierFlags: .command)

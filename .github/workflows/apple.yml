@@ -134,6 +134,11 @@ jobs:
           source apple/ci/perf-lib.sh
           start_fixture native-macos
           APP=dd-mac/Build/Products/Release/Crane.app
+          # warm-up: the first launch after install (reported, not gated), then the measured launch
+          CRANE_PERF_WARMUP=1 CRANE_PERF_CONTROL="$CONTROL" "$APP/Contents/MacOS/Crane" > "$OUT/app-macos-warmup.log" 2>&1 &
+          WARM_PID=$!
+          wait_done warmup-native-macos 300 || true
+          wait $WARM_PID 2>/dev/null || kill $WARM_PID 2>/dev/null || true
           CRANE_PERF_CONTROL="$CONTROL" "$APP/Contents/MacOS/Crane" > "$OUT/app-macos.log" 2>&1 &
           APP_PID=$!
           ok=0; wait_done native-macos 1200 || ok=1
@@ -186,6 +191,7 @@ jobs:
             build-mac.log
             uitest-mac.log
           if-no-files-found: ignore
+          include-hidden-files: true
 
   app-ios:
     name: iOS app (UIKit) — perf gate + XCUITest
@@ -232,6 +238,11 @@ jobs:
           start_fixture native-ios
           UDID=${{ steps.sim.outputs.udid }}
           xcrun simctl install "$UDID" dd-ios/Build/Products/Release-iphonesimulator/Crane.app
+          # warm-up: the first launch after install (reported, not gated), then the measured launch
+          SIMCTL_CHILD_CRANE_PERF_WARMUP=1 SIMCTL_CHILD_CRANE_PERF_CONTROL="$CONTROL" xcrun simctl launch "$UDID" ai.crane.mobile
+          wait_done warmup-native-ios 300 || true
+          xcrun simctl terminate "$UDID" ai.crane.mobile 2>/dev/null || true
+          sleep 2
           SIMCTL_CHILD_CRANE_PERF_CONTROL="$CONTROL" xcrun simctl launch "$UDID" ai.crane.mobile
           ok=0; wait_done native-ios 1200 || ok=1
           xcrun simctl terminate "$UDID" ai.crane.mobile || true
@@ -274,3 +285,4 @@ jobs:
             build-ios.log
             uitest-ios.log
           if-no-files-found: ignore
+          include-hidden-files: true

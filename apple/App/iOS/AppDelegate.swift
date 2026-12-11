@@ -4,7 +4,8 @@ import UIKit
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        true
+        LaunchMarks.mark("didFinishLaunching")
+        return true
     }
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
@@ -21,6 +22,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private let status = StatusViewController()
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        LaunchMarks.mark("sceneWillConnect")
         guard let ws = scene as? UIWindowScene else { return }
         let w = UIWindow(windowScene: ws)
         w.rootViewController = status
@@ -37,8 +39,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             var perf: (PerfReporter, PerfFixture)?
             switch LaunchMode.fromEnvironment() {
             case .perf(let control):
-                let r = PerfReporter(control: control, client: "native-ios")
+                let r = PerfReporter(control: control, client: PerfWarmup.client("native-ios"))
                 let f = try await r.fixture()
+                LaunchMarks.mark("fixtureInfo")
                 perf = (r, f)
                 endpoint = f.endpoint
             case .direct(let ep):
@@ -49,7 +52,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             }
             let model = ChatModel(client: CoreClient(endpoint: endpoint))
             try await model.refreshThreads()
-            try? await model.loadRoles()
+            LaunchMarks.mark("threadsLoaded")
             let c = MobileCoordinator(model: model)
             coordinator = c
             window?.rootViewController = c.split
@@ -57,6 +60,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window?.layoutIfNeeded()
             c.sidebar.tableView.layoutIfNeeded()
             let firstScreen = Date()
+            Task { try? await model.loadRoles() }
+            if let perf, LaunchMode.isWarmup {
+                await PerfWarmup.report(perf.0, firstScreen: firstScreen)
+                exit(0)
+            }
             if let perf {
                 let (reporter, fixture) = perf
                 c.conversation.keepClockRunning = true

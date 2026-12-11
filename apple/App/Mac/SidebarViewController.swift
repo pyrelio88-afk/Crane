@@ -103,8 +103,9 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         if t.isRoom { title = "# " + title }
         if (t.pendingApprovals ?? 0) > 0 { title = "◆ " + title } else if t.isRunning { title = "● " + title }
         cell.textField?.stringValue = title
-        cell.setAccessibilityIdentifier("thread-\(t.displayTitle)")
-        cell.textField?.setAccessibilityIdentifier("thread-title")
+        // NSTableCellView itself is not an accessibility element (it is skipped in the AX tree); its text field is,
+        // so the per-thread identifier goes there.
+        cell.textField?.setAccessibilityIdentifier("thread-\(t.displayTitle)")
         return cell
     }
 

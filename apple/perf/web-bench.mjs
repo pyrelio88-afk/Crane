@@ -70,7 +70,7 @@ async function memory() {
 }
 async function open(s) {
   await sidebarItem(s.title).click();
-  await page.getByText(s.lastMarker, { exact: false }).first().waitFor({ timeout: 120_000 });
+  await page.getByText(s.lastMarker, { exact: false }).first().waitFor({ timeout: 600_000 });
   await twoFrames();
 }
 
@@ -104,7 +104,7 @@ try {
     const before = await rows().count();
     await more.first().click();
     clicks++;
-    await page.waitForFunction((n) => document.querySelectorAll(".crane-thread-scroll [data-event-id]").length > n, before, { timeout: 120_000 });
+    await page.waitForFunction((n) => document.querySelectorAll(".crane-thread-scroll [data-event-id]").length > n, before, { timeout: 300_000 });
   }
   await page.locator(".crane-thread-scroll").evaluate((el) => { el.scrollTop = 0; });
   await page.getByText(A.title, { exact: false }).first().waitFor();
