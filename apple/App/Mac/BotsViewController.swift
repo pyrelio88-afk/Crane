@@ -129,14 +129,23 @@ enum BotPage {
         vc.view = web
         let window = NSWindow(contentViewController: vc)
         window.title = bot.displayName
-        window.setContentSize(NSSize(width: 1100, height: 760))
         window.identifier = .init("bot-window-\(bot.id)")
-        // Keep the Bot list hittable: park the page to the right of the list window instead of on top of it.
+        // Zero overlap with the Bot list (XCUITest treats any covering window as an interrupting element).
+        // On the 1024-pt CI screen a 1100-wide page gets clamped back over the list — size to what fits.
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         if let list = NSApp.windows.first(where: { $0.identifier?.rawValue == "bots-window" }) {
-            var origin = list.frame.origin
-            origin.x += list.frame.width + 24
-            origin.y = max(40, origin.y - 24)
-            window.setFrameOrigin(origin)
+            var lf = list.frame
+            if lf.origin.x > 24 {
+                lf.origin.x = 20
+                list.setFrame(lf, display: true)
+            }
+            let x = lf.maxX + 16
+            let width = max(420, min(720, screen.maxX - x - 16))
+            let height = min(640, screen.height - 48)
+            window.setContentSize(NSSize(width: width, height: height))
+            window.setFrameOrigin(NSPoint(x: x, y: max(screen.minY + 24, lf.origin.y - 20)))
+        } else {
+            window.setContentSize(NSSize(width: 900, height: 640))
         }
         web.load(URLRequest(url: url))
         return NSWindowController(window: window)

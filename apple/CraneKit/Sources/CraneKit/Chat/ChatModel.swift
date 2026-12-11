@@ -132,11 +132,56 @@ public final class ChatModel {
     }
 
     /// Allow or deny; the list drops it at once and is re-read from Core.
+    /// After an allow, Core continues the paused turn (tool result → model reply). The original
+    /// `/messages` stream usually ends when the gate opened, so we pick up from the session's live
+    /// events here — otherwise the conversation stays frozen on 「已允许」.
     public func decide(_ approval: PendingApproval, allow: Bool, scope: ApprovalScope = .once) async throws {
         try await client.decide(approval: approval.id, allow: allow, scope: scope)
         approvals.removeAll { $0.id == approval.id }
         onApprovalsChanged?()
         scheduleApprovalsRefresh()
+        // Only live-tail when the original /messages stream already ended (sending == false).
+        if allow, let s = sessions.values.first(where: { approval.belongs(to: $0.path) }), !s.sending {
+            await followAfterApproval(s)
+        }
+    }
+
+    /// Live-tail the open session after an approval until the turn is done and its queue has drained.
+    func followAfterApproval(_ s: SessionState) async {
+        s.sending = true
+        defer {
+            s.sending = false
+            if s.timeline.running {
+                let change = s.timeline.markStopped()
+                if !change.isEmpty { onTimelineChanged?(s, change) }
+            }
+        }
+        do {
+            for try await frame in client.sessionEvents(sessionPath: s.path, since: s.timeline.lastEventId) {
+                guard let e = SessionEvent.from(frame: frame) else { continue }
+                if e.type == "approval" || e.type == "approval_decision" { scheduleApprovalsRefresh() }
+                if e.type == "user", s.queued > 0 { s.queued -= 1 }
+                let change = s.timeline.apply(e)
+                if !change.isEmpty { onTimelineChanged?(s, change) }
+                if e.type == "done" {
+                    let left = (try? await client.queue(sessionPath: s.path))?.count ?? 0
+                    s.queued = left
+                    if left == 0 { break }
+                }
+            }
+        } catch {}
+        s.cursor = SessionCursor(id: s.timeline.lastEventId, epoch: s.cursor.epoch)
+        // Catch anything the live stream skipped (a short race after `done`).
+        if let synced = try? await Self.sync(client: client, path: s.path, timeline: s.timeline, cursor: s.cursor) {
+            s.timeline = synced.0
+            s.cursor = synced.1
+            if synced.2 {
+                s.generation += 1
+                var change = TimelineChange()
+                change.reset = true
+                onTimelineChanged?(s, change)
+            }
+        }
     }
 
     // MARK: queue / steer

@@ -42,13 +42,9 @@ export const agentRuntime: Runtime = async (input) => {
 
   for (let step = 1; step <= maxSteps; step++) {
     if (signal?.aborted) throw abortError();
-    if (step > 1) {
-      const steered = (input as { drainSteer?: () => string[] }).drainSteer?.() ?? [];
-      for (const text of steered) {
-        if (text.trim()) emit({ type: "user", text });
-      }
-      if (signal?.aborted) throw abortError();
-    }
+    // Steer is drained AFTER a model step that finishes without more tools (see below), not before
+    // the model sees tool results. Draining first made `last.role` a user message, so gated tools
+    // never got their follow-up reply (e.g. the fake model's 「工具已执行」).
     emit({ type: "status", text: `step ${step}` });
     // Everything is re-derived from disk each step: persona, memory, mode, todo, the (compacted) history.
     // Status events are live-only; also give the model the warning on its next request.
@@ -140,6 +136,12 @@ export const agentRuntime: Runtime = async (input) => {
       // identity drift probe on every final answer (deterministic rules; recorded, never blocks the reply)
       const drift = driftScore(reply.text, Array.isArray(role.identity) && role.identity.length ? role.identity : undefined);
       if (reply.text.trim() && drift.score < 1) emit({ type: "status", text: `identity drift ${drift.score}: ${drift.failed.join(", ")}` });
+      // Steer that arrived while a tool was gated: answer it in this same turn, after the tool follow-up.
+      const steered = ((input as { drainSteer?: () => string[] }).drainSteer?.() ?? []).filter((text) => text.trim());
+      if (steered.length) {
+        for (const text of steered) emit({ type: "user", text });
+        continue;
+      }
       return reply.text;
     }
     // Fingerprint the full ordered request before tools can mutate arguments. Fresh ids do not matter.
