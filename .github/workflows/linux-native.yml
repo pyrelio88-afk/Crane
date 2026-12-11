@@ -138,7 +138,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4 xvfb xauth dbus-daemon dbus-x11 at-spi2-core \
-            python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-pip
+            python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-xlib python3-pip
           sudo apt-get install -y ./dist/tauri/*.deb
           python3 -m pip install --break-system-packages dogtail==2.1.2
           chmod +x dist/native/crane-linux

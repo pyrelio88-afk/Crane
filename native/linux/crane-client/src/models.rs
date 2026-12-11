@@ -14,36 +14,73 @@ pub struct ToolCall {
     pub reason: Option<String>,
 }
 
+/// One field of one event: a value of the wrong type reads as `None` instead of failing the whole page, so one
+/// odd event (e.g. a `user` event whose `snapshot` is the workspace overview string, where a `delta`'s is `true`)
+/// never stops a session from opening.
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
 /// One session update (`src/session.ts`). Persisted ones carry `id`, `ts`, `turn`; `delta` / `thought` /
 /// `status` are live-only and carry none. Unknown types decode fine; the timeline ignores them.
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SessionEvent {
+    #[serde(deserialize_with = "lenient")]
     pub id: Option<u64>,
+    #[serde(deserialize_with = "lenient")]
     pub ts: Option<f64>,
+    #[serde(deserialize_with = "lenient")]
     pub turn: Option<u64>,
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(deserialize_with = "lenient")]
     pub text: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub reasoning: Option<String>,
+    /// `true` on a live `delta` that repeats the whole partial answer. (A `user` event uses the same key for the
+    /// workspace overview string; that is not a flag and reads as `None`.)
+    #[serde(deserialize_with = "lenient")]
     pub snapshot: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     pub status: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub model: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub account_label: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub provider_label: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(deserialize_with = "lenient")]
     pub call: Option<ToolCall>,
+    #[serde(deserialize_with = "lenient")]
     pub call_id: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub name: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub output: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub ok: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     pub request_id: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub reason: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub allow: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     pub running: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     pub message: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     pub summary: Option<String>,
     #[serde(rename = "kind")]
+    #[serde(deserialize_with = "lenient")]
     pub sub_kind: Option<String>,
 }
 
@@ -170,6 +207,24 @@ pub struct ConnectionInfo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_field_of_the_wrong_type_does_not_fail_the_page() {
+        let page: super::EventPage = serde_json::from_value(serde_json::json!({
+            "events": [
+                {"id": 1, "type": "user", "text": "hi", "snapshot": "[工作区速览]\n分支 x"},
+                {"id": 2, "type": "assistant", "text": "ok", "ok": "yes", "turn": "7"},
+                {"type": "delta", "text": "o", "snapshot": true}
+            ],
+            "running": false, "hasMore": false
+        })).unwrap();
+        assert_eq!(page.events.len(), 3);
+        assert_eq!(page.events[0].snapshot, None);
+        assert_eq!(page.events[0].text.as_deref(), Some("hi"));
+        assert_eq!(page.events[1].ok, None);
+        assert_eq!(page.events[1].turn, None);
+        assert_eq!(page.events[2].snapshot, Some(true));
+    }
+
     use super::*;
 
     #[test]
