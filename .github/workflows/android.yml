@@ -1,0 +1,147 @@
+name: android
+# Android 客户端（Kotlin + Compose）：构建、JVM 单测（连接层 :core）、模拟器上的 instrumented / Compose UI 测试（连真实 Core），
+# 三层迁移验证（JVM 编解码 / 模拟器老版 SecureStore 写新版读 / 装老版 APK 再覆盖安装新版），以及对话区性能门槛实测（与老版 Java 版同机对比）。
+on:
+  push:
+    branches: [main, "feat/native-android"]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  build:
+    name: assembleDebug + 单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon assembleDebug assembleBenchmark testDebugUnitTest :core:test :perfdriver:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-reports
+          path: |
+            android/app/build/reports/tests/
+            android/core/build/reports/tests/
+            android/core/build/test-results/
+          if-no-files-found: ignore
+
+  instrumented:
+    name: 模拟器 instrumented/UI 测试 + 迁移 + 性能门槛
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [34]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 真升级测试要构建老版（5270903）
+      - name: 启用 KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 安装 Core 依赖
+        working-directory: .
+        run: npm ci
+      - name: 起 CI Core（假模型 + 临时 CRANE_HOME，合成 Key）
+        working-directory: .
+        run: |
+          mkdir -p android/build
+          nohup node android/ci/start-core.mjs > android/build/ci-core.log 2>&1 &
+          for i in $(seq 1 60); do [ -f android/build/ci-core.json ] && break; sleep 1; done
+          test -f android/build/ci-core.json || { cat android/build/ci-core.log; exit 1; }
+          grep -v token android/build/ci-core.log | tail -5
+      - name: 灌长会话（4 × 12,500 事件）并起网页 Bot 测试代理
+        working-directory: .
+        run: |
+          node android/ci/seed-long-sessions.mjs
+          nohup node android/ci/test-proxies.mjs > android/build/test-proxies.log 2>&1 &
+          sleep 1; cat android/build/test-proxies.log
+      - name: 构建新版（debug / benchmark / 测试 / 性能驱动）与老版 APK（同一 debug 签名）
+        run: |
+          # 老版（AGP 8.7）与新版（AGP 9.5）各自找默认 debug keystore 的位置不一定相同：生成一把，两边显式共用
+          export CRANE_CI_DEBUG_KEYSTORE="$RUNNER_TEMP/crane-ci-debug.keystore"
+          keytool -genkeypair -keystore "$CRANE_CI_DEBUG_KEYSTORE" -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -storetype PKCS12 >/dev/null
+          echo "CRANE_CI_DEBUG_KEYSTORE=$CRANE_CI_DEBUG_KEYSTORE" >> "$GITHUB_ENV"
+          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest assembleBenchmark :perfdriver:assembleDebug :perfdriver:assembleDebugAndroidTest
+          bash ci/build-legacy.sh
+      - name: AVD 缓存
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ matrix.api-level }}-google_apis-x86_64-v1
+      - name: 生成 AVD 快照
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: android
+          script: echo "AVD 快照已生成"
+      - name: instrumented 测试 + 冷启动/内存实测
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          working-directory: android
+          script: ./ci/run-instrumented.sh
+      - name: 实测数据写入摘要
+        if: always()
+        run: |
+          if [ -f build/metrics/gate.md ]; then cat build/metrics/gate.md >> "$GITHUB_STEP_SUMMARY"; fi
+          for f in build/metrics/*.json; do [ -f "$f" ] && { echo "<details><summary>$f</summary>"; echo; echo '```json'; cat "$f"; echo '```'; echo "</details>"; } >> "$GITHUB_STEP_SUMMARY"; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumented-${{ matrix.api-level }}
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/outputs/androidTest-results/
+            android/build/metrics/
+            android/build/ci-core.log
+            android/build/test-proxies.log
+          if-no-files-found: ignore

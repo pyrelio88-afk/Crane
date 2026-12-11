@@ -1,4 +1,4 @@
-package ai.crane.android;
+package ai.crane.android.legacy;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -17,14 +17,15 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /** Stores server origins and device tokens in one authenticated AES-GCM blob. The AES key never leaves Android Keystore. */
-final class SecureStore {
+/** 老版 SecureStore.java 原文（5270903），只改了包名、类名与可见性，供迁移测试用真 Keystore 按老版写、读。 */
+public final class LegacySecureStore {
     private static final String ALIAS = "ai.crane.android.device-store.v1";
     private static final String PREFS = "crane_secure";
     private static final String BLOB = "encrypted_servers";
     private final SharedPreferences prefs;
     private final KeyStore keyStore;
 
-    SecureStore(Context context) throws Exception {
+    public LegacySecureStore(Context context) throws Exception {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         keyStore = KeyStore.getInstance("AndroidKeyStore");
         keyStore.load(null);
@@ -45,7 +46,7 @@ final class SecureStore {
         keyStore.load(null);
     }
 
-    JSONArray read() throws Exception {
+    public JSONArray read() throws Exception {
         String encoded = prefs.getString(BLOB, null);
         if (encoded == null) return new JSONArray();
         byte[] all = Base64.decode(encoded, Base64.NO_WRAP);
@@ -59,7 +60,7 @@ final class SecureStore {
         return new JSONArray(new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8));
     }
 
-    void write(JSONArray servers) throws Exception {
+    public void write(JSONArray servers) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, secretKey());
         byte[] iv = cipher.getIV();
