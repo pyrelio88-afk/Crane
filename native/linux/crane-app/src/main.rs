@@ -9,6 +9,7 @@
 
 mod app;
 mod bench;
+mod chunk;
 mod conversation;
 mod markup;
 mod procstat;
