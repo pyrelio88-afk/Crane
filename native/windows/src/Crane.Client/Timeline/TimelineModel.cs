@@ -18,6 +18,8 @@ public sealed class TimelineItem
     public int Version { get; set; }
     /// <summary>流式输出时已经分好块、不会再变的前半段（见 <see cref="Markdown.SplitStreaming"/>）。</summary>
     internal Markdown.StreamState? StreamParse { get; set; }
+    /// <summary>审批项的请求 id（界面上「允许 / 拒绝」要用）。</summary>
+    public string? RequestId { get; set; }
 }
 
 /// <summary>一批事件改动了哪些项。流式输出只改最后一项。</summary>
@@ -127,7 +129,7 @@ public sealed class TimelineModel
             }
             case "approval":
             {
-                var row = new TimelineItem { Id = RowId(e, "p"), Kind = ItemKind.Approval, Text = "等待审批：" + (e.Call?.Name ?? "操作"), Detail = e.Reason, EventId = e.Id };
+                var row = new TimelineItem { Id = RowId(e, "p"), Kind = ItemKind.Approval, Text = "等待审批：" + (e.Call?.Name ?? "操作"), Detail = e.Reason, EventId = e.Id, RequestId = e.RequestId };
                 Append(row, change);
                 if (e.RequestId != null) _approvalRows[e.RequestId] = row;
                 break;

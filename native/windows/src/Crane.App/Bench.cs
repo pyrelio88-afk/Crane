@@ -36,9 +36,52 @@ internal sealed class FrameRecorder
     {
         // 帧时间戳用 RenderingTime（这一帧的时刻，与网页版 requestAnimationFrame 回调参数同口径）；
         // 取不到时退回回调时刻（含回调本身的抖动）
-        var now = e is RenderingEventArgs r ? r.RenderingTime.TotalMilliseconds : _clock.Elapsed.TotalMilliseconds;
-        if (_last >= 0) _frames.Add(now - _last);
+        var callback = _clock.Elapsed.TotalMilliseconds;
+        var now = e is RenderingEventArgs r ? r.RenderingTime.TotalMilliseconds : callback;
+        if (_last >= 0)
+        {
+            _frames.Add(now - _last);
+            // 诊断：这一帧间隔里，上一次回调从进入到返回用了多久（界面线程在这一帧里干了多少活）
+            _work.Add(_lastEnd - _lastCallback);
+            _gap.Add(callback - _lastEnd);
+            _times.Add(now - _start);
+        }
         _last = now;
+        _lastCallback = callback;
+        _lastEnd = _clock.Elapsed.TotalMilliseconds;
+    }
+
+    /// <summary>本次回调返回后调用：记下回调结束时刻（同一帧里排在后面的 Rendering 处理函数也算进去，见 MarkFrameEnd）。</summary>
+    public void MarkFrameEnd()
+    {
+        if (_on) _lastEnd = _clock.Elapsed.TotalMilliseconds;
+    }
+
+    private readonly List<double> _work = [];
+    private readonly List<double> _gap = [];
+    private readonly List<double> _times = [];
+    private double _lastCallback, _lastEnd, _start;
+
+    public void StartTimed()
+    {
+        _work.Clear(); _gap.Clear(); _times.Clear();
+        _start = _clock.Elapsed.TotalMilliseconds;
+        Start();
+    }
+
+    /// <summary>最长的几帧：出现时刻、间隔、上一帧界面线程回调耗时、回调之外的空档。</summary>
+    public List<double[]> Longest(int n)
+    {
+        var idx = Enumerable.Range(0, _frames.Count).OrderByDescending(i => _frames[i]).Take(n).OrderBy(i => i).ToList();
+        return idx.Select(i => new[] { Math.Round(_times[i], 0), Math.Round(_frames[i], 1), Math.Round(_work[i], 1), Math.Round(_gap[i], 1) }).ToList();
+    }
+
+    /// <summary>回调耗时的分布。</summary>
+    public double[] WorkStats()
+    {
+        var sorted = _work.OrderBy(x => x).ToList();
+        double P(double q) => sorted.Count == 0 ? 0 : sorted[Math.Min(sorted.Count - 1, (int)Math.Floor(sorted.Count * q))];
+        return [Math.Round(P(0.5), 2), Math.Round(P(0.95), 2), Math.Round(P(0.99), 2), Math.Round(sorted.Count == 0 ? 0 : sorted[^1], 2)];
     }
 
     public static Dictionary<string, object?> Stats(List<double> frames)
@@ -296,7 +339,10 @@ internal sealed class Bench
         await _w.SendAsync("BENCH-STREAM:600:50 性能门槛：流式输出");
         if (await Task.WhenAny(firstDelta.Task, Task.Delay(30_000)) != firstDelta.Task) throw new TimeoutException("no streaming delta within 30 s");
         var firstDeltaMs = wall.ElapsedMilliseconds;
-        rec.Start();
+        var passMs0 = _w.Timeline.PassMsTotal;
+        var drainMs0 = feed.DrainMsTotal;
+        var drainMax0 = feed.DrainMsMax;
+        rec.StartTimed();
         if (await Task.WhenAny(done.Task, Task.Delay(180_000)) != done.Task) throw new TimeoutException("stream did not finish within 180 s");
         var frames = rec.Stop();
         self.Refresh();
@@ -312,6 +358,12 @@ internal sealed class Bench
         stream["gcGen1"] = GC.CollectionCount(1) - gc1;
         stream["gcGen2"] = GC.CollectionCount(2) - gc2;
         stream["gcLatencyMode"] = System.Runtime.GCSettings.LatencyMode.ToString();
+        stream["longestFrames"] = rec.Longest(12);
+        stream["callbackWorkMs"] = rec.WorkStats();
+        stream["passMsTotal"] = Math.Round(_w.Timeline.PassMsTotal - passMs0, 1);
+        stream["drainMsTotal"] = Math.Round(feed.DrainMsTotal - drainMs0, 1);
+        stream["drainMsMaxBefore"] = Math.Round(drainMax0, 1);
+        stream["drainMsMax"] = Math.Round(feed.DrainMsMax, 1);
         feed.LiveEvent -= OnLive;
         _report["stream"] = stream;
         _report["memoryAfterStream"] = Memory(host.CorePid);
@@ -393,6 +445,16 @@ internal sealed class Bench
             case IEnumerable<double> list:
                 w.WriteStartArray();
                 foreach (var x in list) w.WriteNumberValue(x);
+                w.WriteEndArray();
+                break;
+            case List<double[]> rows:
+                w.WriteStartArray();
+                foreach (var row in rows)
+                {
+                    w.WriteStartArray();
+                    foreach (var x in row) w.WriteNumberValue(Math.Round(x, 2));
+                    w.WriteEndArray();
+                }
                 w.WriteEndArray();
                 break;
             default: w.WriteStringValue(v.ToString()); break;

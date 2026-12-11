@@ -119,7 +119,23 @@ public sealed class SessionFeed : IDisposable
         _post(Drain);
     }
 
+    /// <summary>界面线程上归并实时事件的累计 / 最长耗时（bench 诊断用）。</summary>
+    public double DrainMsTotal { get; private set; }
+    public double DrainMsMax { get; private set; }
+
     private void Drain()
+    {
+        var t0 = Stopwatch.GetTimestamp();
+        try { DrainCore(); }
+        finally
+        {
+            var ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            DrainMsTotal += ms;
+            if (ms > DrainMsMax) DrainMsMax = ms;
+        }
+    }
+
+    private void DrainCore()
     {
         Interlocked.Exchange(ref _drainScheduled, 0);
         var change = new TimelineChange();

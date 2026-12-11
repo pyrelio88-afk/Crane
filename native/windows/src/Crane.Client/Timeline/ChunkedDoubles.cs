@@ -12,13 +12,54 @@ public sealed class ChunkedDoubles
     private const int Mask = ChunkSize - 1;
     private double[][] _chunks = [];
     private int _chunkCount;
+    /// <summary>每一块里各元素的和。滚动条每帧要整段的和：之前每帧把 2.8 万个元素逐个加一遍，现在只加每块的和（7 个）。</summary>
+    private double[] _chunkSums = [];
+    private double _sum;
+    private bool _sumValid;
 
     public int Count { get; private set; }
 
     public double this[int index]
     {
         get => _chunks[index >> ChunkShift][index & Mask];
-        set => _chunks[index >> ChunkShift][index & Mask] = value;
+        set
+        {
+            var c = index >> ChunkShift;
+            var chunk = _chunks[c];
+            var i = index & Mask;
+            var delta = value - chunk[i];
+            chunk[i] = value;
+            _chunkSums[c] += delta;
+            _sum += delta;
+        }
+    }
+
+    /// <summary>前 Count 个的和（O(块数)）。</summary>
+    public double Total
+    {
+        get
+        {
+            if (!_sumValid)
+            {
+                _sum = 0;
+                for (var c = 0; c < _chunkSums.Length; c++) _sum += _chunkSums[c];
+                _sumValid = true;
+            }
+            return _sum;
+        }
+    }
+
+    /// <summary>前 count 个的和（O(块数 + 块大小)）。</summary>
+    public double PrefixSum(int count)
+    {
+        count = Math.Clamp(count, 0, Count);
+        double total = 0;
+        var full = count >> ChunkShift;
+        for (var c = 0; c < full; c++) total += _chunkSums[c];
+        var chunk = full < _chunkCount ? _chunks[full] : null;
+        if (chunk != null)
+            for (var i = 0; i < (count & Mask); i++) total += chunk[i];
+        return total;
     }
 
     /// <summary>改成 n 个。保留前 min(旧长度, n) 个值；新增的位置为 0。</summary>
@@ -32,11 +73,26 @@ public sealed class ChunkedDoubles
             var dir = new double[Math.Max(need, _chunks.Length * 2)][];
             Array.Copy(_chunks, dir, _chunkCount);
             _chunks = dir;
+            var sums = new double[dir.Length];
+            Array.Copy(_chunkSums, sums, _chunkSums.Length);
+            _chunkSums = sums;
         }
         for (var c = _chunkCount; c < need; c++) _chunks[c] ??= new double[ChunkSize];
         if (need > _chunkCount) _chunkCount = need;
         // 截短后再变长，新位置要是 0：把截掉的部分清零
-        if (n < Count) Clear(n, Count);
+        if (n < Count)
+        {
+            Clear(n, Count);
+            // 截短时按剩下的值把每块的和重算一遍，去掉反复加减累积的浮点误差
+            for (var c = 0; c < _chunkCount; c++)
+            {
+                double sum = 0;
+                var chunk = _chunks[c];
+                for (var i = 0; i < ChunkSize; i++) sum += chunk[i];
+                _chunkSums[c] = sum;
+            }
+            _sumValid = false;
+        }
         Count = n;
     }
 
@@ -47,7 +103,11 @@ public sealed class ChunkedDoubles
             var c = i >> ChunkShift;
             var start = i & Mask;
             var len = Math.Min(ChunkSize - start, to - i);
-            Array.Clear(_chunks[c], start, len);
+            var chunk = _chunks[c];
+            double removed = 0;
+            for (var j = start; j < start + len; j++) { removed += chunk[j]; chunk[j] = 0; }
+            _chunkSums[c] -= removed;
+            _sum -= removed;
             i += len;
         }
     }

@@ -178,4 +178,35 @@ public class ChunkedDoublesTests
         a.Resize(9000);
         Assert.Equal(100, a.Sum(9000));
     }
+
+    [Fact]
+    public void ChunkSumsMatchThePlainSumAfterWritesResizesAndShrinkGrow()
+    {
+        var a = new Crane.Client.Timeline.ChunkedDoubles();
+        var rnd = new Random(7);
+        a.Resize(28000);
+        for (var i = 0; i < 28000; i++) a[i] = rnd.NextDouble() * 100;
+        void Check()
+        {
+            Assert.Equal(a.Sum(a.Count), a.Total, 6);
+            foreach (var n in new[] { 0, 1, 4095, 4096, 4097, a.Count / 2, a.Count - 1, a.Count, a.Count + 5 })
+            {
+                double plain = 0;
+                for (var i = 0; i < Math.Min(n, a.Count); i++) plain += a[i];
+                Assert.Equal(plain, a.PrefixSum(n), 6);
+            }
+        }
+        Check();
+        for (var k = 0; k < 500; k++) a[rnd.Next(28000)] = rnd.NextDouble() * 50;
+        Check();
+        a.Resize(28010); // 流式输出：末尾加行
+        for (var i = 28000; i < 28010; i++) a[i] = 23;
+        Check();
+        a.Resize(5000);
+        Check();
+        a.Resize(12000);
+        Check();
+        a.Resize(0);
+        Assert.Equal(0, a.Total);
+    }
 }

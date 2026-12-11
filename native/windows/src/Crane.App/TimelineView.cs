@@ -172,8 +172,13 @@ internal sealed partial class TimelineView : Grid
     {
         CompositionTarget.Rendering -= OnRendering;
         _scheduled = false;
+        var t0 = Stopwatch.GetTimestamp();
         Pass();
+        PassMsTotal += Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
     }
+
+    /// <summary>布局（含随后由它引起的同步工作之前）累计耗时，bench 诊断用。</summary>
+    public double PassMsTotal { get; private set; }
 
     private string Key(int row)
     {
@@ -342,7 +347,10 @@ internal sealed partial class TimelineView : Grid
 
     private void UpdateBar(int count)
     {
-        var (pos, total) = AnchorLayout.Estimate(_layout.Anchor, _layout.Offset, count, _estimateAt);
+        // 贴底时滑块就在最底下，只需要总高：用分块和，O(块数)。不贴底时位置仍按锚点之前逐行加（滚动时才走这里）
+        double pos, total;
+        if (_layout.Pinned) { pos = 0; total = _estimates.Total; }
+        else { pos = _estimates.PrefixSum(Math.Min(_layout.Anchor, count)) + _layout.Offset; total = _estimates.Total; }
         var max = Math.Max(0, total - _height);
         var visibility = max > 0 ? Visibility.Visible : Visibility.Collapsed;
         var value = _layout.Pinned ? max : Math.Min(max, pos);

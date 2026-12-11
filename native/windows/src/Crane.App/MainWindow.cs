@@ -19,6 +19,9 @@ public sealed partial class MainWindow : Window
     internal readonly SidebarView Sidebar = new();
     internal readonly TimelineView Timeline = new();
     internal readonly ComposerView Composer = new();
+    private ApprovalBar? _approvals;
+    private readonly StackPanel _queue = new() { Spacing = 2, Margin = new Thickness(24, 2, 24, 0), Visibility = Visibility.Collapsed };
+    private int _queueVersion;
     private readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _subtitle = new() { FontSize = 12, Foreground = Theme.TextTertiary, VerticalAlignment = VerticalAlignment.Center };
     private readonly InfoBar _info = new() { IsClosable = true, IsOpen = false, Margin = new Thickness(16, 8, 16, 0) };
@@ -121,6 +124,8 @@ public sealed partial class MainWindow : Window
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var header = new Grid { Padding = new Thickness(24, 12, 16, 10), ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -149,7 +154,13 @@ public sealed partial class MainWindow : Window
         main.Children.Add(Timeline);
         Grid.SetRow(_placeholder, 2);
         main.Children.Add(_placeholder);
-        Grid.SetRow(Composer, 3);
+        _approvals = new ApprovalBar(DecideApprovalAsync);
+        Grid.SetRow(_approvals, 3);
+        main.Children.Add(_approvals);
+        Grid.SetRow(_queue, 4);
+        main.Children.Add(_queue);
+        AutomationProperties.SetAutomationId(_queue, "QueueStrip");
+        Grid.SetRow(Composer, 5);
         main.Children.Add(Composer);
         var area = new Grid();
         area.Children.Add(main);
@@ -225,6 +236,7 @@ public sealed partial class MainWindow : Window
         _bus.Event += (type, data) =>
         {
             if (type is "thread_updated" or "turn_state" or "approval_updated" or "projects_updated") QueueRefresh();
+            if (type is "turn_queue_updated" or "turn_state") _ = RefreshQueueAsync();
             if (type == "settings_updated" && Bench == null) _ = LoadAppearanceAsync();
         };
         _bus.Reconnected += QueueRefresh;
@@ -296,7 +308,80 @@ public sealed partial class MainWindow : Window
         }
         _placeholder.Visibility = Visibility.Collapsed;
         Timeline.Show(entry.Feed.Rows, entry.State, "row:");
+        _approvals?.Update(entry.Feed.Model);
         UpdateHeader();
+        _ = RefreshQueueAsync();
+    }
+
+    /// <summary>审批：POST /api/approvals/:id（scope once，与网页版默认一致）。决定后的 approval_decision 事件从会话流回来，审批条随之收起。</summary>
+    private async Task DecideApprovalAsync(string requestId, bool allow)
+    {
+        if (Host == null) return;
+        try
+        {
+            using var _ = await Host.Client.PostAsync("/api/approvals/" + CoreClient.Escape(requestId), JsonBody.Object(("allow", allow), ("scope", "once")));
+        }
+        catch (CoreApiException e) { ShowInfo(e.Message); }
+        catch (HttpRequestException e) { ShowInfo("连不上 Crane Core：" + e.Message); }
+        _approvals?.Update(Feed?.Model);
+    }
+
+    /// <summary>排队 / 插话中的消息（GET …/queue），显示在输入区上方，可撤回。</summary>
+    private async Task RefreshQueueAsync()
+    {
+        var feed = Feed;
+        var version = ++_queueVersion;
+        if (Host == null || feed?.Thread.SessionPath == null) { _queue.Children.Clear(); _queue.Visibility = Visibility.Collapsed; return; }
+        try
+        {
+            using var doc = await Host.Client.GetAsync(feed.Thread.SessionPath + "/queue");
+            if (version != _queueVersion || Feed != feed) return;
+            _queue.Children.Clear();
+            if (doc.RootElement.Arr("items") is { } items)
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    var id = item.Str("id");
+                    var text = item.Str("text") ?? "";
+                    var steer = item.Bool("steer") == true;
+                    var status = item.Str("status");
+                    var line = new Grid { ColumnSpacing = 8 };
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var label = new TextBlock
+                    {
+                        Text = (status == "failed" ? "发送失败：" : steer ? "插话：" : "排队中：") + text.Replace("\n", " "),
+                        FontSize = 12.5,
+                        Foreground = status == "failed" ? Theme.Critical : Theme.TextSecondary,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    line.Children.Add(label);
+                    if (id != null)
+                    {
+                        var captured = id;
+                        var remove = Ui.Button("撤回", "QueueRemove:" + id, () => _ = RemoveQueuedAsync(feed, captured));
+                        Grid.SetColumn(remove, 1);
+                        line.Children.Add(remove);
+                    }
+                    _queue.Children.Add(line);
+                }
+            }
+            _queue.Visibility = _queue.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        catch (Exception e) when (e is CoreApiException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            AppLog.Write($"queue: {e.GetType().Name}");
+        }
+    }
+
+    private async Task RemoveQueuedAsync(SessionFeed feed, string id)
+    {
+        if (Host == null || feed.Thread.SessionPath == null) return;
+        try { using var _ = await Host.Client.DeleteAsync(feed.Thread.SessionPath + "/queue/" + CoreClient.Escape(id)); }
+        catch (CoreApiException e) { ShowInfo(e.Message); }
+        catch (HttpRequestException e) { ShowInfo("连不上 Crane Core：" + e.Message); }
+        await RefreshQueueAsync();
     }
 
     private void Touch(string key)
@@ -315,6 +400,7 @@ public sealed partial class MainWindow : Window
     {
         Timeline.RowsChanged(change.Structural);
         UpdateHeader();
+        _approvals?.Update(Feed?.Model);
     }
 
     private void UpdateHeader()
@@ -326,10 +412,32 @@ public sealed partial class MainWindow : Window
 
     internal async Task SendAsync(string text)
     {
-        if (Feed == null) return;
-        try { await Feed.SendAsync(text); }
-        catch (CoreApiException e) { ShowInfo(e.Message); }
-        catch (HttpRequestException e) { ShowInfo("发送失败：" + e.Message); }
+        var feed = Feed;
+        if (feed == null) return;
+        try
+        {
+            // 这一轮还在跑：与网页版一样排进队列（能插话时 Core 会当作插话），不再报 409「already running」
+            if (feed.Running && Host != null && feed.Thread.SessionPath != null)
+            {
+                using var _ = await Host.Client.PostAsync(feed.Thread.SessionPath + "/queue", JsonBody.Object(("text", text), ("steer", true)));
+                await RefreshQueueAsync();
+                return;
+            }
+            await feed.SendAsync(text);
+        }
+        catch (CoreApiException e) when (e.Status == 409 && Host != null && feed.Thread.SessionPath != null)
+        {
+            // 运行状态还没同步到界面：Core 说正在运行，就改排队列
+            try
+            {
+                using var _ = await Host.Client.PostAsync(feed.Thread.SessionPath + "/queue", JsonBody.Object(("text", text), ("steer", true)));
+                await RefreshQueueAsync();
+            }
+            catch (CoreApiException q) { ShowInfo(q.Message); Composer.RestoreDraft(text); }
+            catch (HttpRequestException) { ShowInfo("发送失败：连不上 Crane Core"); Composer.RestoreDraft(text); }
+        }
+        catch (CoreApiException e) { ShowInfo(e.Message); Composer.RestoreDraft(text); }
+        catch (HttpRequestException e) { ShowInfo("发送失败：" + e.Message); Composer.RestoreDraft(text); }
     }
 
     private async Task NewSessionAsync()

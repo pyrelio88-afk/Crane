@@ -75,5 +75,11 @@ internal sealed partial class ComposerView : Grid
         Send?.Invoke(text);
     }
 
+    /// <summary>发送失败时把原文放回输入框（用户不用重新打一遍）；用户已经又打了字就不覆盖。</summary>
+    public void RestoreDraft(string text)
+    {
+        if (_box.Text.Length == 0) { _box.Text = text; _box.SelectionStart = text.Length; }
+    }
+
     public void FocusInput() => _box.Focus(FocusState.Programmatic);
 }

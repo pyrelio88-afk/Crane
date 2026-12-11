@@ -9,7 +9,11 @@ public enum BlockKind { UserText, AssistantMeta, Reasoning, Paragraph, Heading, 
 /// WinUI 的 TextBlock / RichTextBlock 自己不虚拟化、长文本渲染慢（microsoft-ui-xaml#9565、#1842），
 /// 所以 12k、19k 字的回复按段进列表，只有看得见的段才建控件。
 /// </summary>
-public sealed record Block(BlockKind Kind, string Text, string? Extra = null, int Level = 0, bool? Ok = null);
+public sealed record Block(BlockKind Kind, string Text, string? Extra = null, int Level = 0, bool? Ok = null)
+{
+    /// <summary>审批行的请求 id（只有待决定的审批带上，界面据此显示「允许 / 拒绝」）。</summary>
+    public string? RequestId { get; init; }
+}
 
 public static class Markdown
 {
@@ -221,7 +225,7 @@ public static class ItemBlocks
             case ItemKind.Tool:
                 return [new Block(BlockKind.Tool, item.Text, item.Meta, Ok: item.Ok)];
             case ItemKind.Approval:
-                return [new Block(BlockKind.Approval, item.Text, item.Detail, Ok: item.Ok)];
+                return [new Block(BlockKind.Approval, item.Text, item.Detail, Ok: item.Ok) { RequestId = item.Ok == null ? item.RequestId : null }];
             case ItemKind.Error:
                 return [new Block(BlockKind.Error, item.Text)];
             default:
