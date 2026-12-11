@@ -90,7 +90,7 @@ internal sealed partial class TimelineView : Grid
             var index = rows.IndexOfKey(state.AnchorKey);
             if (index < 0) _layout.JumpToEnd(); else _layout.ScrollToRow(index, state.AnchorOffset);
         }
-        RebuildEstimates();
+        RebuildEstimates(full: true);
         RecycleAll();
         Schedule();
     }
@@ -212,20 +212,25 @@ internal sealed partial class TimelineView : Grid
         foreach (var (key, el) in _realized.ToList()) Recycle(key, el);
     }
 
-    private void RebuildEstimates()
+    /// <summary>
+    /// 滚动条用的行高估计。打开会话时全部估一遍；之后（流式输出、新事件）行只在末尾变：保留前面的估计（含量过的真实高度），
+    /// 只重估末尾一段。全量重估 2.8 万行要几十毫秒，每出现一个新段落都做一遍会掉帧（第 1 轮实测：流式时有 2 帧一刷新）。
+    /// </summary>
+    private void RebuildEstimates(bool full = false)
     {
         if (_rows == null) { _estimates = []; return; }
         var n = _rows.Count;
+        var old = _estimates;
+        var keep = full ? 0 : Math.Max(0, Math.Min(old.Length, n) - TailWindow);
         var est = new double[n];
+        if (keep > 0) Array.Copy(old, est, keep);
         var contentWidth = Math.Max(200, (_width > 0 ? _width : 900) - 2 * RowFactory.SidePadding);
-        for (var i = 0; i < n; i++)
-        {
-            if (i < _estimates.Length && _estimates.Length == n) { est[i] = _estimates[i]; continue; }
-            var block = _rows.Row(i).Block;
-            est[i] = Estimate(block, contentWidth);
-        }
+        for (var i = keep; i < n; i++) est[i] = Estimate(_rows.Row(i).Block, contentWidth);
         _estimates = est;
     }
+
+    /// <summary>增量重估时从末尾往前重估多少行（末尾的流式那一项拆出来的行在这个范围里）。</summary>
+    private const int TailWindow = 64;
 
     /// <summary>没量过的行按字数估一个高度（只给滚动条用）。</summary>
     private static double Estimate(Block b, double width)
@@ -234,7 +239,15 @@ internal sealed partial class TimelineView : Grid
         var charWidth = b.Kind == BlockKind.Code ? 7.8 : 11.5;
         var perLine = Math.Max(10, width / charWidth);
         var lines = 0.0;
-        foreach (var line in b.Text.Split('\n')) lines += Math.Max(1, Math.Ceiling(line.Length / perLine));
+        var text = b.Text.AsSpan();
+        while (true)
+        {
+            var nl = text.IndexOf('\n');
+            var len = nl < 0 ? text.Length : nl;
+            lines += Math.Max(1, Math.Ceiling(len / perLine));
+            if (nl < 0) break;
+            text = text[(nl + 1)..];
+        }
         var chrome = b.Kind switch { BlockKind.Code => 50, BlockKind.UserText => 40, BlockKind.Tool => 20, _ => 8 };
         return lines * lineHeight + chrome;
     }
@@ -246,6 +259,20 @@ internal sealed partial class TimelineView : Grid
         _used.Clear();
         if (_rows == null || _width <= 0 || _height <= 0) return;
         var count = _rows.Count;
+        if (count == 0)
+        {
+            // 空会话（刚新建）：没有行可摆
+            RecycleAll();
+            PlacedCount = 0;
+            FirstVisibleRow = LastVisibleRow = -1;
+            _pendingScroll = 0;
+            _state.Pinned = true;
+            _state.AnchorKey = null;
+            _bar.Visibility = Visibility.Collapsed;
+            LayoutPasses++;
+            Arranged?.Invoke();
+            return;
+        }
         if (_estimates.Length != count) RebuildEstimates();
         if (_pendingScroll != 0)
         {

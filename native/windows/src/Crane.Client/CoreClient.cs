@@ -137,6 +137,9 @@ public sealed class CoreClient : IDisposable
 
     public Task<JsonDocument> GetAsync(string path, CancellationToken ct = default) => JsonAsync(HttpMethod.Get, path, null, true, ct);
     public Task<JsonDocument> PostAsync(string path, string body, CancellationToken ct = default) => JsonAsync(HttpMethod.Post, path, body, true, ct);
+    public Task<JsonDocument> PatchAsync(string path, string body, CancellationToken ct = default) => JsonAsync(HttpMethod.Patch, path, body, true, ct);
+    public Task<JsonDocument> PutAsync(string path, string body, CancellationToken ct = default) => JsonAsync(HttpMethod.Put, path, body, true, ct);
+    public Task<JsonDocument> DeleteAsync(string path, CancellationToken ct = default) => JsonAsync(HttpMethod.Delete, path, null, true, ct);
 
     /// <summary>SSE（GET 的事件流，或 POST …/messages 返回的本轮流）。非 2xx 抛 <see cref="CoreApiException"/>；流断开时正常结束。</summary>
     public async IAsyncEnumerable<SseFrame> StreamAsync(HttpMethod method, string path, string? body = null, [EnumeratorCancellation] CancellationToken ct = default)

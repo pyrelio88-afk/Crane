@@ -89,3 +89,20 @@ public class FeatureTests
         Assert.NotEqual(BotPartition.DirectoryName("persist:crane-bot-a.b", false), BotPartition.DirectoryName("persist:crane-bot-a_b", false));
     }
 }
+
+public class RoomFeedTests
+{
+    [Fact]
+    public void EntriesDedupeByIdAndRoundSetsRunning()
+    {
+        var feed = new RoomFeed(null!, "r1", a => a());
+        Assert.True(feed.Apply(JsonDocument.Parse("""{"type":"entry","id":2,"from":"user","text":"你好"}""").RootElement));
+        Assert.True(feed.Apply(JsonDocument.Parse("""{"type":"entry","id":2,"from":"user","text":"你好"}""").RootElement));
+        Assert.True(feed.Apply(JsonDocument.Parse("""{"type":"entry","id":1,"from":"coder","text":"早"}""").RootElement));
+        Assert.Equal([1L, 2L], feed.Entries.Select(e => e.Id));
+        Assert.Equal(2, feed.LastId);
+        Assert.True(feed.Apply(JsonDocument.Parse("""{"type":"round","running":true,"queue":[]}""").RootElement));
+        Assert.True(feed.Running);
+        Assert.False(feed.Apply(JsonDocument.Parse("""{"type":"member","role":"coder","event":{}}""").RootElement));
+    }
+}

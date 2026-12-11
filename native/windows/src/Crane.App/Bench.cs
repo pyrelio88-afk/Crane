@@ -34,7 +34,9 @@ internal sealed class FrameRecorder
 
     private void Tick(object? sender, object e)
     {
-        var now = _clock.Elapsed.TotalMilliseconds;
+        // 帧时间戳用 RenderingTime（这一帧的时刻，与网页版 requestAnimationFrame 回调参数同口径）；
+        // 取不到时退回回调时刻（含回调本身的抖动）
+        var now = e is RenderingEventArgs r ? r.RenderingTime.TotalMilliseconds : _clock.Elapsed.TotalMilliseconds;
         if (_last >= 0) _frames.Add(now - _last);
         _last = now;
     }
