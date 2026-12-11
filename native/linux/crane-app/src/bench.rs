@@ -33,7 +33,12 @@ pub fn fail(error: &str) {
 
 pub fn run(app: Rc<App>, out: PathBuf) {
     glib::spawn_future_local(async move {
-        let result = script(app.clone()).await.unwrap_or_else(|e| json!({ "app": "native", "error": e }));
+        let res: Rc<RefCell<Value>> = Rc::new(RefCell::new(json!({ "app": "native" })));
+        if let Err(e) = script(app.clone(), res.clone()).await {
+            // Keep what was measured before the failing step; the driver marks the run incomplete.
+            res.borrow_mut()["error"] = json!(e);
+        }
+        let result = res.borrow().clone();
         let _ = std::fs::write(&out, serde_json::to_string_pretty(&result).unwrap_or_default());
         if let Some(a) = app.window.application() {
             a.quit();
@@ -104,7 +109,7 @@ fn ms(t: Instant) -> f64 {
     round(t.elapsed().as_secs_f64() * 1000.0)
 }
 
-async fn script(app: Rc<App>) -> Result<Value, String> {
+async fn script(app: Rc<App>, out: Rc<RefCell<Value>>) -> Result<(), String> {
     let mode = std::env::var("CRANE_BENCH_MODE").unwrap_or_else(|_| "full".into());
     let notes = app.subscribe_notes();
     let tck = procstat::clk_tck();
@@ -113,25 +118,22 @@ async fn script(app: Rc<App>) -> Result<Value, String> {
     next_paint(&app.sidebar_list).await;
     let first_row = procstat::now_unix_ms();
     let start = procstat::start_unix_ms(me, tck).unwrap_or(0.0);
-    let mut out = json!({
-        "app": "native",
-        "coldStart": {
+    out.borrow_mut()["coldStart"] = json!({
             "processStartUnixMs": start,
             "firstRowPaintUnixMs": first_row,
             "ms": round(first_row - start),
             "mainToFirstRowMs": ms(app.started),
             "coreHandshakeMs": app.host.borrow().as_ref().map(|h| h.timings.total_ms),
-        },
     });
     if mode == "coldstart" {
-        return Ok(out);
+        return Ok(());
     }
 
     let a_id = std::env::var("CRANE_BENCH_A").map_err(|_| "CRANE_BENCH_A not set")?;
     let b_id = std::env::var("CRANE_BENCH_B").map_err(|_| "CRANE_BENCH_B not set")?;
     let find = |id: &str| (0..app.threads.n_items()).find_map(|i| sidebar::key_at(&app.threads, i).filter(|t| t.id == id).map(|t| (i, t.key)));
     let (ia, ka) = find(&a_id).ok_or("session A not in the sidebar")?;
-    let (ib, kb) = find(&b_id).ok_or("session B not in the sidebar")?;
+    let (_ib, kb) = find(&b_id).ok_or("session B not in the sidebar")?;
     let rows = |app: &App| app.current_store().map(|s| s.n_items()).unwrap_or(0);
 
     // 1. Open the long session: selection → rows in the store, scrolled to the newest → that frame painted.
@@ -150,7 +152,7 @@ async fn script(app: Rc<App>) -> Result<Value, String> {
         wait_shown(&notes, &ka, 120).await.map_err(|e| format!("open A: {e}"))?;
     }
     next_paint(&app.conv_list).await;
-    out["open"] = json!({ "ms": ms(t), "rows": rows(&app) });
+    out.borrow_mut()["open"] = json!({ "ms": ms(t), "rows": rows(&app) });
     glib::timeout_future(Duration::from_millis(500)).await;
 
     // 2. Stream in A through the normal send path; every frame's interval while it streams.
@@ -180,7 +182,7 @@ async fn script(app: Rc<App>) -> Result<Value, String> {
     let over = |x: f64| iv.iter().filter(|d| **d > x).count();
     let last_text = app.current_store().and_then(|s| s.item(s.n_items().saturating_sub(1))).and_downcast::<glib::BoxedAnyObject>()
         .map(|o| o.borrow::<crane_client::timeline::Item>().text.clone()).unwrap_or_default();
-    out["stream"] = json!({
+    out.borrow_mut()["stream"] = json!({
         "segments": segments, "gapMs": gap, "durationMs": dur,
         "frames": iv.len(), "framesOver33ms": over(33.4), "framesOver50ms": over(50.0),
         "over33Pct": if iv.is_empty() { 0.0 } else { round(over(33.4) as f64 * 100.0 / iv.len() as f64) },
@@ -204,30 +206,43 @@ async fn script(app: Rc<App>) -> Result<Value, String> {
             break;
         }
     }
-    out["jumpEarliest"] = json!({ "ms": ms(t), "paints": paints, "atTop": adj.value() <= adj.lower() + 0.5 });
+    out.borrow_mut()["jumpEarliest"] = json!({ "ms": ms(t), "paints": paints, "atTop": adj.value() <= adj.lower() + 0.5 });
     glib::timeout_future(Duration::from_millis(300)).await;
 
     // 4. Switch A ↔ B ten times each way.
     let mut to_b = Vec::new();
     let mut to_a = Vec::new();
-    for _ in 0..10 {
-        for (i, k, sink) in [(ib, &kb, &mut to_b), (ia, &ka, &mut to_a)] {
+    for round in 0..10 {
+        for (id, k, sink) in [(&b_id, &kb, &mut to_b), (&a_id, &ka, &mut to_a)] {
+            // Where the row is now (the sidebar re-sorts after a turn), as a click would find it.
+            let (i, _) = find(id.as_str()).ok_or("switch: session left the sidebar")?;
+            while notes.try_recv().is_ok() {}
             let t = Instant::now();
             app.thread_sel.set_selected(i);
-            wait_shown(&notes, k, 60).await.map_err(|e| format!("switch: {e}"))?;
+            let (mut opening, mut shown) = (false, false);
+            while let Ok(n) = notes.try_recv() {
+                opening |= n == Note::Opening(k.clone());
+                shown |= n == Note::SessionShown(k.clone());
+            }
+            if !opening {
+                return Err(format!("switch {round}: selecting row {i} did not open {k} (selected {})", app.thread_sel.selected()));
+            }
+            if !shown {
+                wait_shown(&notes, k, 60).await.map_err(|e| format!("switch {round} to {k}: {e}"))?;
+            }
             next_paint(&app.conv_list).await;
             sink.push(t.elapsed().as_secs_f64() * 1000.0);
             glib::timeout_future(Duration::from_millis(100)).await;
         }
     }
     let all: Vec<f64> = to_a.iter().chain(&to_b).copied().collect();
-    out["switch"] = json!({ "all": stats(all), "toLong": stats(to_a), "toShort": stats(to_b) });
+    out.borrow_mut()["switch"] = json!({ "all": stats(all), "toLong": stats(to_a), "toShort": stats(to_b) });
 
     // 5. Memory after all of the above (the app process only; Core's node is reported by the driver).
     glib::timeout_future(Duration::from_millis(1000)).await;
-    out["memory"] = json!({
+    out.borrow_mut()["memory"] = json!({
         "rssKb": procstat::rss_kb(me), "pssKb": procstat::pss_kb(me), "hwmKb": procstat::hwm_kb(me),
         "processes": [{ "name": "crane-linux", "pid": me, "rssKb": procstat::rss_kb(me), "pssKb": procstat::pss_kb(me) }],
     });
-    Ok(out)
+    Ok(())
 }
