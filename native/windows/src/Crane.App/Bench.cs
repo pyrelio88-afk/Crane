@@ -76,6 +76,14 @@ internal sealed class FrameRecorder
         return idx.Select(i => new[] { Math.Round(_times[i], 0), Math.Round(_frames[i], 1), Math.Round(_work[i], 1), Math.Round(_gap[i], 1) }).ToList();
     }
 
+    /// <summary>用回调时刻（Stopwatch）算的最长帧间隔，与 RenderingTime 口径对照。</summary>
+    public double StopwatchMax()
+    {
+        double max = 0;
+        for (var i = 0; i < _work.Count; i++) max = Math.Max(max, _work[i] + _gap[i]);
+        return max;
+    }
+
     /// <summary>回调耗时的分布。</summary>
     public double[] WorkStats()
     {
@@ -340,6 +348,7 @@ internal sealed class Bench
         if (await Task.WhenAny(firstDelta.Task, Task.Delay(30_000)) != firstDelta.Task) throw new TimeoutException("no streaming delta within 30 s");
         var firstDeltaMs = wall.ElapsedMilliseconds;
         var passMs0 = _w.Timeline.PassMsTotal;
+        var passMax0 = _w.Timeline.PassMsMax;
         var drainMs0 = feed.DrainMsTotal;
         var drainMax0 = feed.DrainMsMax;
         rec.StartTimed();
@@ -361,6 +370,9 @@ internal sealed class Bench
         stream["longestFrames"] = rec.Longest(12);
         stream["callbackWorkMs"] = rec.WorkStats();
         stream["passMsTotal"] = Math.Round(_w.Timeline.PassMsTotal - passMs0, 1);
+        stream["passMsMaxBefore"] = Math.Round(passMax0, 1);
+        stream["passMsMax"] = Math.Round(_w.Timeline.PassMsMax, 1);
+        stream["stopwatchMaxFrameMs"] = Math.Round(rec.StopwatchMax(), 1);
         stream["drainMsTotal"] = Math.Round(feed.DrainMsTotal - drainMs0, 1);
         stream["drainMsMaxBefore"] = Math.Round(drainMax0, 1);
         stream["drainMsMax"] = Math.Round(feed.DrainMsMax, 1);

@@ -174,11 +174,14 @@ internal sealed partial class TimelineView : Grid
         _scheduled = false;
         var t0 = Stopwatch.GetTimestamp();
         Pass();
-        PassMsTotal += Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        var passMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        PassMsTotal += passMs;
+        if (passMs > PassMsMax) PassMsMax = passMs;
     }
 
     /// <summary>布局（含随后由它引起的同步工作之前）累计耗时，bench 诊断用。</summary>
     public double PassMsTotal { get; private set; }
+    public double PassMsMax { get; private set; }
 
     private string Key(int row)
     {
