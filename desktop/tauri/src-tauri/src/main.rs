@@ -6,7 +6,10 @@ mod bots;
 mod cookies;
 mod core;
 mod crash;
+mod dlprogress;
 mod job;
+mod nav;
+mod permwait;
 mod popup;
 mod prefs;
 mod proxy;
@@ -82,6 +85,12 @@ fn main() {
             let boot = handle.clone();
             std::thread::spawn(move || shell::boot(&boot));
             watchdog::run(handle.clone());
+            // The shown Bot's back / forward history, for in-page navigation that fires no load event (nav.rs).
+            let nav = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                nav.state::<bots::Bots>().poll_nav(&nav);
+            });
             let sweeper = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));

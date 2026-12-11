@@ -74,9 +74,23 @@ const ping = (port) => new Promise((resolve) => {
 
 // A page for the Bot webview. Only a real browser engine fetches it (the shell itself never does).
 const hits = [];
+const DOWNLOAD_BYTES = 4 * 1024 * 1024;
 const pageServer = createServer((req, res) => {
   hits.push({ path: req.url, ua: String(req.headers["user-agent"] ?? "") });
   if (req.url === "/favicon.ico") { res.writeHead(404).end(); return; }
+  // A slow download with a known size: the shell must report bytes while it comes in.
+  if (req.url === "/download") {
+    res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(DOWNLOAD_BYTES), "content-disposition": 'attachment; filename="crane-e2e.bin"', "cache-control": "no-store" });
+    let sent = 0;
+    const chunk = Buffer.alloc(DOWNLOAD_BYTES / 16, 7);
+    const timer = setInterval(() => {
+      res.write(chunk); sent += chunk.length;
+      if (sent >= DOWNLOAD_BYTES) { clearInterval(timer); res.end(); }
+    }, 200);
+    req.on("close", () => clearInterval(timer));
+    return;
+  }
+  if (req.url.startsWith("/perm-result")) { res.writeHead(204).end(); return; }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
   res.end("<!doctype html><title>Crane E2E Bot</title><h1>Crane E2E Bot page</h1>");
 });
@@ -199,7 +213,7 @@ const logTail = (home) => { try { return readFileSync(join(home, "state", "deskt
 
 // ---------------------------------------------------------------- 1. smoke run
 const home1 = mkdtempSync(join(tmpdir(), "crane-tauri-e2e-"));
-const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_CRASH: "1", CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
+const run = launch(home1, { CRANE_DESKTOP_SMOKE_TEST: "1", CRANE_DESKTOP_SMOKE_BOT_URL: botUrl, CRANE_DESKTOP_SMOKE_CRASH: "1", CRANE_DESKTOP_SMOKE_BOT_EXTRAS: "1", CRANE_DESKTOP_SMOKE_PROXY_BOTS: JSON.stringify(proxyBots) });
 const timeout = sleep(300_000).then(() => "timeout");
 const outcome = await Promise.race([run.exited, timeout]);
 if (outcome === "timeout") run.child.kill("SIGKILL");
@@ -220,11 +234,30 @@ check("Bot 使用独立分区 / Bot on its own partition", typeof bot.partition 
 check("Bot 网页加载完成 / Bot page finished loading", bot.loads > 0 && bot.ok === true, `loads=${bot.loads} url=${bot.viewUrl}`);
 const botStates = Array.isArray(smoke?.botStates) ? smoke.botStates : [];
 check("Bot 状态事件到达主界面 / Bot state events reach the Core page", botStates.includes(`${bot.botId}:ready`), JSON.stringify(botStates).slice(0, 200));
-const pageHits = hits.filter((h) => h.path === "/bot");
+const pageHits = hits.filter((h) => h.path === "/bot" || h.path.startsWith("/bot?"));
 check("测试页确由 WebView 请求 / test page fetched by the WebView", pageHits.length > 0 && pageHits.every((h) => /Mozilla\//.test(h.ua)), pageHits[0]?.ua ?? "no request");
 const crash = smoke?.crash ?? {};
 check("Bot 网页进程崩溃后显示中断提示 / crash state shown after the page process died", crash.crashStates > 0, JSON.stringify(crash).slice(0, 260));
 check("点刷新后 Bot 网页恢复 / refresh brings the page back", crash.recovered === true, `loads ${crash.loadsBefore} → ${crash.loadsAfter}`);
+
+// ---- back / forward from the WebView's own history
+const nav = smoke?.nav ?? {};
+check("Bot 网页后退后可前进 / forward is offered after going back", nav.afterBack?.[1] === true && nav.afterBack?.[0] === false, JSON.stringify(nav).slice(0, 260));
+check("前进回到第二页、不再可前进 / forward goes back to page 2", nav.afterForward?.[0] === true && nav.afterForward?.[1] === false && hits.some((h) => h.path === "/bot?page=2"), JSON.stringify(nav.afterForward ?? null));
+check("界面收到可前进的状态 / the Core page got canGoForward", Array.isArray(nav.states) && nav.states.includes(`${bot.botId}:ready:fwd`), JSON.stringify(nav.states ?? null).slice(0, 200));
+// ---- download with byte progress
+const dl = smoke?.download ?? {};
+const dlEvents = Array.isArray(dl.events) ? dl.events : [];
+const midway = dlEvents.filter((e) => e.state === "progressing" && e.receivedBytes > 0 && e.receivedBytes < DOWNLOAD_BYTES);
+const doneEvent = dlEvents.find((e) => e.state === "completed");
+check("下载过程中报告已收字节 / bytes reported while downloading", midway.length > 0, `${midway.length} progress event(s): ${midway.map((e) => e.receivedBytes).slice(0, 6).join(", ")}`);
+check("下载过程中报告总字节（Windows / Linux）/ total bytes known (Windows / Linux)", isMac || midway.some((e) => e.totalBytes === DOWNLOAD_BYTES), JSON.stringify(midway[0] ?? null), !isMac);
+check("下载完成且字节数正确 / download completed with the right size", doneEvent?.receivedBytes === DOWNLOAD_BYTES && dl.size === DOWNLOAD_BYTES, `event=${doneEvent?.receivedBytes} file=${dl.size}`);
+// ---- permission prompt answered without a reload (Windows / Linux; macOS still reloads after an allow)
+const perm = smoke?.permission ?? {};
+const permHit = hits.find((h) => h.path.startsWith("/perm-result"));
+const immediate = perm.prompted === true && perm.reloaded === false && permHit?.path === "/perm-result?granted";
+check("权限允许后立即生效、不刷新页面（Windows / Linux）/ allow applies at once (Windows / Linux)", isMac || immediate, `${JSON.stringify(perm).slice(0, 200)} hit=${permHit?.path ?? "none"}`, !isMac);
 
 // ---- dedicated proxy (no relay: the WebView itself talks to the proxy)
 const pb = Object.fromEntries((smoke?.proxyBots ?? []).map((b) => [b.name, b]));

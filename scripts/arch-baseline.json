@@ -44,7 +44,7 @@
     "ui/src/modes/agent/ProjectSidebar.tsx": 625,
     "ui/src/modes/agent/UnifiedComposer.tsx": 496,
     "ui/src/modes/bot/BotRosterSidebar.tsx": 1675,
-    "ui/src/modes/bot/BotStage.tsx": 1220,
+    "ui/src/modes/bot/BotStage.tsx": 1201,
     "ui/src/modes/bot/BotWorkbench.tsx": 1526,
     "ui/src/modes/bot/RoomStage.tsx": 802,
     "ui/src/store/app-store.ts": 404,

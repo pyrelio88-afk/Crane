@@ -62,7 +62,7 @@ fn wait_for(app: &AppHandle, step: &str, script: &str, timeout: Duration) -> Opt
 
 const PAGE_PROBE: &str = r#"(()=>{const i=window.__TAURI_INTERNALS__;if(!i||!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)||window.__craneSmokePage)return;window.__craneSmokePage=1;
 const until=(f,ms)=>new Promise(r=>{const t=Date.now();const k=()=>{if(f())return r(true);if(Date.now()-t>ms)return r(false);setTimeout(k,200)};k()});
-const d0=window.CraneDesktop;if(d0&&d0.botView&&d0.botView.watchState)d0.botView.watchState(st=>{(window.__craneSmokeStates=window.__craneSmokeStates||[]).push(st&&st.botId+':'+st.status)});
+const d0=window.CraneDesktop;if(d0&&d0.botView&&d0.botView.watchState)d0.botView.watchState(st=>{(window.__craneSmokeStates=window.__craneSmokeStates||[]).push(st&&st.botId+':'+st.status+(st.canGoForward?':fwd':''))});
 (async()=>{const shellUi=await until(()=>document.querySelector('[data-shell="unified"]'),60000);let ping=0;try{ping=(await fetch('/api/ping',{cache:'no-store'})).status}catch(e){ping=String(e)}
 const d=window.CraneDesktop;let env=null;try{env=await d.getWindowEnv()}catch(e){env=String(e)}
 i.invoke('crane_smoke_report',{step:'page',data:{origin:location.origin,shellUi,ping,craneDesktop:typeof d,isDesktopApp:!!(d&&d.isDesktopApp),shell:d&&d.shell,frozen:!!d&&Object.isFrozen(d),botView:!!(d&&d.botView&&typeof d.botView.mount==='function'),windowEnvShell:env&&env.shell}})})()})()"#;
@@ -100,6 +100,14 @@ pub fn run(app: AppHandle) {
             if bot["ok"] == json!(true) && std::env::var("CRANE_DESKTOP_SMOKE_CRASH").is_ok_and(|v| v == "1") {
                 if let Some(id) = bot["botId"].as_str() {
                     checks.insert("crash".into(), smoke_crash(&app, id));
+                }
+            }
+            // Back / forward, a download's byte progress, a permission answered without a reload.
+            if bot["ok"] == json!(true) && std::env::var("CRANE_DESKTOP_SMOKE_BOT_EXTRAS").is_ok_and(|v| v == "1") {
+                if let Some(id) = bot["botId"].as_str() {
+                    checks.insert("nav".into(), smoke_nav(&app, id, &url));
+                    checks.insert("download".into(), smoke_download(&app, id, &url));
+                    checks.insert("permission".into(), smoke_permission(&app, id));
                 }
             }
             checks.insert("bot".into(), bot);
@@ -190,6 +198,82 @@ fn smoke_crash(app: &AppHandle, bot_id: &str) -> Value {
         "killed": killed.as_ref().ok(), "killError": killed.err(), "crashStates": crashed,
         "reload": reload.ok(), "loadsBefore": loads_before, "loadsAfter": loads,
         "reopened": reopened, "recovered": crashed > 0 && back(loads),
+    })
+}
+
+fn until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    done()
+}
+
+/// Open a second page, go back (forward must be offered), go forward again (it must not be).
+fn smoke_nav(app: &AppHandle, bot_id: &str, url: &str) -> Value {
+    let bots = app.state::<Bots>();
+    let loads0 = bots.smoke_loads(bot_id).unwrap_or(0);
+    let page2 = format!("{url}?page=2");
+    let navigated = tauri::async_runtime::block_on(crate::bots::crane_bot_view_navigate(app.clone(), bot_id.to_string(), page2));
+    let loaded = until(Duration::from_secs(20), || bots.smoke_loads(bot_id).unwrap_or(0) > loads0);
+    let before = until(Duration::from_secs(10), || bots.smoke_nav(bot_id) == Some((true, false)));
+    let back = tauri::async_runtime::block_on(crate::bots::crane_bot_view_history(app.clone(), bot_id.to_string(), "back".into()));
+    until(Duration::from_secs(10), || bots.smoke_nav(bot_id) == Some((false, true)));
+    let after_back = bots.smoke_nav(bot_id);
+    // Let the state with canGoForward reach the Core page before reading what it got.
+    std::thread::sleep(Duration::from_millis(500));
+    let states = wait_for(app, "states", STATES_PROBE, Duration::from_secs(15)).and_then(|v| v.get("states").cloned()).unwrap_or(Value::Null);
+    let forward = tauri::async_runtime::block_on(crate::bots::crane_bot_view_history(app.clone(), bot_id.to_string(), "forward".into()));
+    until(Duration::from_secs(10), || bots.smoke_nav(bot_id) == Some((true, false)));
+    let after_forward = bots.smoke_nav(bot_id);
+    json!({
+        "navigated": navigated.ok(), "loaded": loaded, "page2History": before, "back": back.ok(), "forward": forward.ok(),
+        "afterBack": after_back.map(|(b, f)| json!([b, f])), "afterForward": after_forward.map(|(b, f)| json!([b, f])), "states": states,
+    })
+}
+
+/// Download a slow file of known size: the events sent while it came in, and the size on disk (then removed).
+fn smoke_download(app: &AppHandle, bot_id: &str, url: &str) -> Value {
+    let bots = app.state::<Bots>();
+    let Ok(mut target) = url::Url::parse(url) else { return json!({ "error": "bad url" }) };
+    target.set_path("/download");
+    target.set_query(None);
+    let navigated = tauri::async_runtime::block_on(crate::bots::crane_bot_view_navigate(app.clone(), bot_id.to_string(), target.to_string()));
+    let finished = |e: &Value| e["botId"] == json!(bot_id) && matches!(e["state"].as_str(), Some("completed" | "interrupted" | "cancelled"));
+    until(Duration::from_secs(60), || bots.smoke_downloads().iter().any(finished));
+    let events: Vec<Value> = bots.smoke_downloads().into_iter().filter(|e| e["botId"] == json!(bot_id)).collect();
+    let done = events.iter().find(|e| e["state"] == json!("completed")).and_then(|e| e["id"].as_str().map(str::to_string));
+    let path = done.and_then(|id| bots.download_path(bot_id, &id));
+    let size = path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
+    if let Some(p) = &path {
+        let _ = std::fs::remove_file(p);
+    }
+    json!({ "navigated": navigated.ok(), "events": events, "size": size })
+}
+
+/// The page asks for notifications; answering "allow once" must reach the waiting request (no reload).
+fn smoke_permission(app: &AppHandle, bot_id: &str) -> Value {
+    let bots = app.state::<Bots>();
+    let loads0 = bots.smoke_loads(bot_id).unwrap_or(0);
+    let asked = bots.smoke_eval(app, bot_id, "Notification.requestPermission().then(r=>fetch('/perm-result?'+r,{cache:'no-store'}))");
+    let mut prompt = None;
+    until(Duration::from_secs(15), || {
+        prompt = tauri::async_runtime::block_on(crate::bots::crane_bot_view_permission_pending(app.clone(), bot_id.to_string()))
+            .ok()
+            .and_then(|v| v.as_array().and_then(|a| a.first().cloned()));
+        prompt.is_some()
+    });
+    let Some(id) = prompt.as_ref().and_then(|p| p["id"].as_str()).map(str::to_string) else {
+        return json!({ "asked": asked.is_ok(), "prompted": false });
+    };
+    let answer = tauri::async_runtime::block_on(crate::bots::crane_bot_view_permission_respond(app.clone(), id, "once".into()));
+    std::thread::sleep(Duration::from_secs(2)); // the page's fetch, or a reload, happens now
+    json!({
+        "asked": asked.is_ok(), "prompted": true, "prompt": prompt, "answer": answer.as_ref().ok(),
+        "reloaded": answer.as_ref().ok().map(|a| a["reloaded"] == json!(true)), "loadsBefore": loads0, "loadsAfter": bots.smoke_loads(bot_id),
     })
 }
 

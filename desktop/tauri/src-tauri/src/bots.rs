@@ -47,9 +47,15 @@ struct Inner {
     dl_seq: u64,
     downloads: HashMap<String, Vec<Download>>,
     logins: HashSet<String>,
-    /// Smoke test: crash states shown per Bot.
+    /// Smoke test: crash states shown per Bot, and every download event sent to the main page.
     crashes: HashMap<String, u32>,
+    smoke_downloads: Vec<Value>,
+    /// Prompts just raised for a view's permission request, for permwait.rs to hold that request (by label).
+    asks: HashMap<String, (Instant, Vec<String>)>,
 }
+
+/// A view's prompts belong to the request being handled right now (same main-thread dispatch).
+const ASK_FRESH: Duration = Duration::from_millis(500);
 
 struct Rec {
     label: String,
@@ -61,6 +67,10 @@ struct Rec {
     loads: u32,
     /// The view's WebView2 browser process exited: it cannot be reloaded, only opened again.
     dead: bool,
+    /// Its own back / forward history as the platform WebView reports it (nav.rs), and the last status sent.
+    can_back: bool,
+    can_fwd: bool,
+    status: &'static str,
     last_used: Instant,
     pin_until: Option<Instant>,
 }
@@ -76,7 +86,15 @@ struct Download {
     url: String,
     path: PathBuf,
     state: &'static str,
+    filename: String,
+    /// Bytes so far / expected (0 = not known), and when progress was last sent.
+    received: u64,
+    total: u64,
+    sent: Option<Instant>,
 }
+
+/// At most this often per download while it comes in (the final state is always sent).
+const DOWNLOAD_PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 struct WebSession {
     url: String,
@@ -362,6 +380,9 @@ fn bot_builder(app: &AppHandle, label: &str, bot_id: &str, start: Url, proxied: 
                 crate::core::log_line(&format!("bot view of {load_bot}: page {status}"));
             }
             load_app.state::<Bots>().set_state(&load_app, &load_bot, status, None, None);
+            // The history changed with this load; read it off the main thread (nav.rs waits on it).
+            let (a, b) = (load_app.clone(), load_bot.clone());
+            std::thread::spawn(move || a.state::<Bots>().refresh_nav(&a, &b));
         })
         .on_download(move |_view, event| dl_app.state::<Bots>().download(&dl_app, &dl_bot, event))
         .on_permission_request(move |view, kind| perm_app.state::<Bots>().permission(&perm_app, &perm_bot, &view, kind));
@@ -382,7 +403,12 @@ impl Bots {
             if status == "ready" {
                 rec.loads += 1;
             }
-            let mut s = json!({ "botId": bot_id, "status": status, "network": rec.network, "canGoBack": rec.loads > 1, "canGoForward": false, "revision": rev });
+            rec.status = match status {
+                "ready" => "ready",
+                "loading" => "loading",
+                _ => "error",
+            };
+            let mut s = json!({ "botId": bot_id, "status": status, "network": rec.network, "canGoBack": rec.can_back, "canGoForward": rec.can_fwd, "revision": rev });
             if let Some(r) = reason {
                 s["reason"] = json!(r);
             }
@@ -395,6 +421,78 @@ impl Bots {
             s
         };
         emit(app, "state", payload);
+    }
+
+    /// Read the Bot view's back / forward history; when it changed and the Bot is shown, send its state again
+    /// (same status, new history). Never on the main thread: nav::read waits for it.
+    pub fn refresh_nav(&self, app: &AppHandle, bot_id: &str) {
+        let Some(view) = self.webview(app, bot_id) else { return };
+        let Some((back, fwd)) = crate::nav::read(&view) else { return };
+        let payload = {
+            let Ok(mut g) = self.inner.lock() else { return };
+            let is_active = g.active.as_deref() == Some(bot_id);
+            let Some(rec) = g.views.get_mut(bot_id) else { return };
+            if (rec.can_back, rec.can_fwd) == (back, fwd) {
+                return;
+            }
+            (rec.can_back, rec.can_fwd) = (back, fwd);
+            if !is_active || rec.status == "error" {
+                return; // an error state keeps its reason; the next load sends the history
+            }
+            let (status, network) = (rec.status, rec.network.clone());
+            g.state_seq += 1;
+            json!({ "botId": bot_id, "status": status, "network": network, "canGoBack": back, "canGoForward": fwd, "revision": g.state_seq })
+        };
+        emit(app, "state", payload);
+    }
+
+    /// The shown Bot's history, for in-page navigation (`history.pushState`) that fires no load event.
+    pub fn poll_nav(&self, app: &AppHandle) {
+        let active = self.inner.lock().ok().and_then(|g| g.active.clone());
+        if let Some(bot) = active {
+            self.refresh_nav(app, &bot);
+        }
+    }
+
+    fn emit_download(&self, app: &AppHandle, payload: Value) {
+        if crate::smoke::enabled() {
+            if let Ok(mut g) = self.inner.lock() {
+                g.smoke_downloads.push(payload.clone());
+            }
+        }
+        emit(app, "download", payload);
+    }
+
+    /// Bytes received so far for a download of the view `label` (dlprogress.rs; macOS: the file's size).
+    /// Matched by URL, else the view's newest download still coming in; sent at most every 250 ms.
+    pub fn download_progress(&self, app: &AppHandle, label: &str, url: &str, received: u64, total: u64) {
+        let payload = {
+            let Ok(mut g) = self.inner.lock() else { return };
+            let Some(bot) = g.views.iter().find(|(_, r)| r.label == label).map(|(id, _)| id.clone()) else { return };
+            let Some(list) = g.downloads.get_mut(&bot) else { return };
+            let i = list.iter().rposition(|d| d.state == "progressing" && d.url == url).or_else(|| list.iter().rposition(|d| d.state == "progressing"));
+            let Some(d) = i.map(|i| &mut list[i]) else { return };
+            if received <= d.received && total == d.total {
+                return;
+            }
+            (d.received, d.total) = (received.max(d.received), if total > 0 { total } else { d.total });
+            if d.sent.is_some_and(|t| t.elapsed() < DOWNLOAD_PROGRESS_EVERY) {
+                return;
+            }
+            d.sent = Some(Instant::now());
+            json!({ "botId": bot, "id": d.id, "filename": d.filename, "state": "progressing", "receivedBytes": d.received, "totalBytes": d.total })
+        };
+        self.emit_download(app, payload);
+    }
+
+    /// Smoke test: the download events sent so far.
+    pub fn smoke_downloads(&self) -> Vec<Value> {
+        self.inner.lock().map(|g| g.smoke_downloads.clone()).unwrap_or_default()
+    }
+
+    /// Smoke test: (can go back, can go forward) last read for a Bot.
+    pub fn smoke_nav(&self, bot_id: &str) -> Option<(bool, bool)> {
+        self.inner.lock().ok()?.views.get(bot_id).map(|r| (r.can_back, r.can_fwd))
     }
 
     fn webview(&self, app: &AppHandle, bot_id: &str) -> Option<Webview> {
@@ -442,9 +540,12 @@ impl Bots {
     /// permission prompts and show the crash state; the page's reload button brings it back (`dead`:
     /// the view itself is gone and is opened again).
     pub fn view_crashed(&self, app: &AppHandle, label: &str, dead: bool) {
+        let mut held = Vec::new();
         let bot = self.inner.lock().ok().and_then(|mut g| {
             let id = g.views.iter().find(|(_, r)| r.label == label).map(|(id, _)| id.clone())?;
+            let gone: Vec<String> = g.pending.iter().filter(|(_, p)| p.bot_id == id).map(|(k, _)| k.clone()).collect();
             g.pending.retain(|_, p| p.bot_id != id);
+            held = gone;
             *g.crashes.entry(id.clone()).or_default() += 1;
             if let Some(r) = g.views.get_mut(&id) {
                 r.dead |= dead;
@@ -452,8 +553,16 @@ impl Bots {
             Some(id)
         });
         let Some(bot) = bot else { return };
+        for id in held {
+            crate::permwait::answer(app, &id, false);
+        }
         crate::core::log_line(&format!("bot view {label}: page process ended{}", if dead { " (view gone)" } else { "" }));
         self.set_state(app, &bot, "error", Some(RENDERER_GONE), None);
+    }
+
+    /// Smoke test: run a script in a Bot's page (as the page itself would).
+    pub fn smoke_eval(&self, app: &AppHandle, bot_id: &str, script: &str) -> Result<(), String> {
+        self.webview(app, bot_id).ok_or("no view")?.eval(script).map_err(|e| e.to_string())
     }
 
     /// Smoke test: crash states shown for a Bot, and a way to crash its page process.
@@ -556,6 +665,8 @@ impl Bots {
                     proxy::remember(&l, p);
                 }
                 crate::crash::watch(&a, &view);
+                crate::dlprogress::watch(&a, &view);
+                crate::permwait::watch(&a, &view);
                 trace(&l, "network set, navigating");
                 Ok(())
             })?;
@@ -569,6 +680,8 @@ impl Bots {
                 ISOLATION_FAILURE.to_string()
             })?;
             crate::crash::watch(app, &view);
+            crate::dlprogress::watch(app, &view);
+            crate::permwait::watch(app, &view);
         }
         let mut g = self.inner.lock().map_err(|_| "lock")?;
         g.views.insert(
@@ -582,6 +695,9 @@ impl Bots {
                 once: HashSet::new(),
                 loads: 0,
                 dead: false,
+                can_back: false,
+                can_fwd: false,
+                status: "loading",
                 last_used: Instant::now(),
                 pin_until: None,
             },
@@ -600,11 +716,11 @@ impl Bots {
                     format!("dl-{}", g.dl_seq)
                 };
                 let Some(dir) = app.path().download_dir().ok().map(|d| d.join("Crane Bots").join(safe_segment(bot_id))) else {
-                    emit(app, "download", json!({ "botId": bot_id, "id": id, "filename": name, "state": "interrupted", "receivedBytes": 0, "totalBytes": 0 }));
+                    self.emit_download(app, json!({ "botId": bot_id, "id": id, "filename": name, "state": "interrupted", "receivedBytes": 0, "totalBytes": 0 }));
                     return false;
                 };
                 if std::fs::create_dir_all(&dir).is_err() {
-                    emit(app, "download", json!({ "botId": bot_id, "id": id, "filename": name, "state": "interrupted", "receivedBytes": 0, "totalBytes": 0 }));
+                    self.emit_download(app, json!({ "botId": bot_id, "id": id, "filename": name, "state": "interrupted", "receivedBytes": 0, "totalBytes": 0 }));
                     return false;
                 }
                 let (stem, ext) = match name.rfind('.') {
@@ -621,12 +737,15 @@ impl Bots {
                 let filename = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or(name);
                 if let Ok(mut g) = self.inner.lock() {
                     let log = g.downloads.entry(bot_id.to_string()).or_default();
-                    log.push(Download { id: id.clone(), url: url.to_string(), path, state: "progressing" });
+                    log.push(Download { id: id.clone(), url: url.to_string(), path: path.clone(), state: "progressing", filename: filename.clone(), received: 0, total: 0, sent: None });
                     if log.len() > 20 {
                         log.remove(0);
                     }
                 }
-                emit(app, "download", json!({ "botId": bot_id, "id": id, "filename": filename, "state": "progressing", "receivedBytes": 0, "totalBytes": 0 }));
+                self.emit_download(app, json!({ "botId": bot_id, "id": id, "filename": filename, "state": "progressing", "receivedBytes": 0, "totalBytes": 0 }));
+                // macOS: WKDownload belongs to wry's delegate; measure the file it writes (dlprogress.rs).
+                #[cfg(target_os = "macos")]
+                self.measure_download(app, bot_id, &id, url.as_str(), path);
                 true
             }
             DownloadEvent::Finished { url, path, success } => {
@@ -640,7 +759,7 @@ impl Bots {
                 });
                 if let Some((id, filename, state)) = found {
                     let size = std::fs::metadata(self.download_path(bot_id, &id).unwrap_or_default()).map(|m| m.len()).unwrap_or(0);
-                    emit(app, "download", json!({ "botId": bot_id, "id": id, "filename": filename, "state": state, "receivedBytes": size, "totalBytes": size }));
+                    self.emit_download(app, json!({ "botId": bot_id, "id": id, "filename": filename, "state": state, "receivedBytes": size, "totalBytes": size }));
                 }
                 true
             }
@@ -648,13 +767,39 @@ impl Bots {
         }
     }
 
-    fn download_path(&self, bot_id: &str, id: &str) -> Option<PathBuf> {
+    /// macOS: send the size of the file a download is writing, every 250 ms, while it is coming in.
+    #[cfg(target_os = "macos")]
+    fn measure_download(&self, app: &AppHandle, bot_id: &str, id: &str, url: &str, path: PathBuf) {
+        let (app, bot, id, url) = (app.clone(), bot_id.to_string(), id.to_string(), url.to_string());
+        std::thread::spawn(move || {
+            let bots = app.state::<Bots>();
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(6 * 3600) {
+                std::thread::sleep(DOWNLOAD_PROGRESS_EVERY);
+                let label = {
+                    let Ok(g) = bots.inner.lock() else { return };
+                    let coming = g.downloads.get(&bot).is_some_and(|l| l.iter().any(|d| d.id == id && d.state == "progressing"));
+                    match (coming, g.views.get(&bot)) {
+                        (true, Some(r)) => r.label.clone(),
+                        _ => return,
+                    }
+                };
+                if let Ok(m) = std::fs::metadata(&path) {
+                    bots.download_progress(&app, &label, &url, m.len(), 0);
+                }
+            }
+        });
+    }
+
+    pub(crate) fn download_path(&self, bot_id: &str, id: &str) -> Option<PathBuf> {
         let g = self.inner.lock().ok()?;
         g.downloads.get(bot_id)?.iter().find(|d| d.id == id && d.state == "completed").map(|d| d.path.clone())
     }
 
-    /// Stored ("always") or this-page ("once") grants allow; anything else is denied now and the
-    /// shell's permission bar asks the user. An allow reloads the page so it can ask again.
+    /// Stored ("always") or this-page ("once") grants allow; anything else asks the user in the shell's
+    /// permission bar. Windows / Linux: the request is held open until they answer (permwait.rs: "default"
+    /// here, the request is taken by permwait's handler right after). macOS: refused now, and an allow
+    /// reloads the page so it can ask again.
     fn permission(&self, app: &AppHandle, bot_id: &str, view: &Webview, kind: PermissionKind) -> PermissionResponse {
         let needed = match kind {
             PermissionKind::Microphone => "microphone",
@@ -664,11 +809,15 @@ impl Bots {
         };
         let Some(origin) = view.url().ok().as_ref().and_then(origin_of) else { return PermissionResponse::Deny };
         let key = format!("{origin} {needed}");
+        let label = view.label().to_string();
         let prompt = {
             let Ok(mut g) = self.inner.lock() else { return PermissionResponse::Deny };
+            // Part of a request that already asks (WebKitGTK camera + microphone): the held request decides
+            // as a whole, so a granted half must not answer it (wry would then allow the asked half too).
+            let asking = crate::permwait::SUPPORTED && g.asks.get(&label).is_some_and(|(t, _)| t.elapsed() < ASK_FRESH);
             let Some(rec) = g.views.get(bot_id) else { return PermissionResponse::Deny };
             if rec.grants.contains(&key) || rec.once.contains(&key) {
-                return PermissionResponse::Allow;
+                return if asking { PermissionResponse::Default } else { PermissionResponse::Allow };
             }
             if g.pending.values().any(|p| p.bot_id == bot_id && p.origin == origin && p.permissions.iter().any(|x| x == needed)) {
                 return PermissionResponse::Deny;
@@ -676,10 +825,30 @@ impl Bots {
             g.perm_seq += 1;
             let id = format!("perm-{}", g.perm_seq);
             g.pending.insert(id.clone(), Pending { bot_id: bot_id.to_string(), origin: origin.clone(), permissions: vec![needed.to_string()] });
+            if crate::permwait::SUPPORTED {
+                let e = g.asks.entry(label).or_insert_with(|| (Instant::now(), Vec::new()));
+                if e.0.elapsed() >= ASK_FRESH {
+                    *e = (Instant::now(), Vec::new());
+                }
+                e.1.push(id.clone());
+            }
             json!({ "botId": bot_id, "id": id, "origin": origin, "permissions": [needed] })
         };
         emit(app, "permission", prompt);
-        PermissionResponse::Deny
+        if crate::permwait::SUPPORTED {
+            PermissionResponse::Default
+        } else {
+            PermissionResponse::Deny
+        }
+    }
+
+    /// permwait.rs: the prompts raised for the request a view is handling right now.
+    pub fn take_asks(&self, label: &str) -> Vec<String> {
+        let Ok(mut g) = self.inner.lock() else { return Vec::new() };
+        match g.asks.remove(label) {
+            Some((t, ids)) if t.elapsed() < ASK_FRESH => ids,
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -879,17 +1048,27 @@ pub async fn crane_bot_view_reload(app: AppHandle, bot_id: String) -> Result<Val
 
 #[tauri::command]
 pub async fn crane_bot_view_history(app: AppHandle, bot_id: String, direction: String) -> Result<Value, String> {
-    let bots = app.state::<Bots>();
-    let script = match direction.as_str() {
-        "back" => "history.back()",
-        "forward" => "history.forward()",
+    let forward = match direction.as_str() {
+        "back" => false,
+        "forward" => true,
         _ => return Ok(json!({ "ok": false })),
     };
+    let bots = app.state::<Bots>();
     let active = bots.inner.lock().map_err(|_| "lock")?.active.clone();
     if active.as_deref() != Some(bot_id.as_str()) {
         return Ok(json!({ "ok": false }));
     }
-    Ok(json!({ "ok": bots.webview(&app, &bot_id).is_some_and(|v| v.eval(script).is_ok()) }))
+    let Some(view) = bots.webview(&app, &bot_id) else { return Ok(json!({ "ok": false })) };
+    // The WebView's own history (nav.rs), like Electron's navigationHistory; waits on the main thread.
+    let a = app.clone();
+    blocking(move || {
+        let went = crate::nav::go(&view, forward);
+        // A same-document entry fires no load event: read the history again once it moved.
+        std::thread::sleep(Duration::from_millis(300));
+        a.state::<Bots>().refresh_nav(&a, &bot_id);
+        Ok(json!({ "ok": went? }))
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -956,12 +1135,16 @@ pub async fn crane_bot_view_permission_respond(app: AppHandle, id: String, decis
         }
     }
     emit(&app, "permission", json!({ "botId": p.bot_id, "id": id, "resolved": outcome }));
-    if outcome != "deny" {
+    // A held request (Windows / Linux, permwait.rs) gets the answer now; the page goes on without a reload.
+    let (a, pid, allow) = (app.clone(), id.clone(), outcome != "deny");
+    let held = crate::permwait::SUPPORTED && blocking(move || crate::permwait::answer(&a, &pid, allow)).await?;
+    let reload = outcome != "deny" && !held;
+    if reload {
         if let Some(v) = bots.webview(&app, &p.bot_id) {
             let _ = v.reload();
         }
     }
-    Ok(json!({ "ok": true, "decision": outcome }))
+    Ok(json!({ "ok": true, "decision": outcome, "reloaded": reload }))
 }
 
 #[tauri::command]
