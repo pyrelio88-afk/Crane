@@ -153,7 +153,14 @@ if (NATIVE) {
   }
   const full = await runNative("full", { CRANE_BENCH_A: seed.a.id, CRANE_BENCH_B: seed.b.id });
   log("native full", JSON.stringify(full).slice(0, 2000));
-  results.native = { coldStart: { runs: cold.map((r) => r.coldStart?.ms ?? null), ...stats(cold.map((r) => r.coldStart?.ms).filter((x) => x != null)), detail: cold.map((r) => r.coldStart ?? r) }, ...full };
+  // The full scenario times its own launch. Keep it separate from the dedicated cold-start runs.
+  const runs = cold.map((r) => r.error ? null : r.coldStart?.ms ?? null);
+  const summary = runs.every((ms) => Number.isFinite(ms) && ms >= 0) ? stats(runs) : {};
+  results.native = {
+    ...full,
+    fullColdStart: full.coldStart,
+    coldStart: { runs, ...summary, detail: cold.map((r) => r.coldStart ?? r) },
+  };
 }
 
 // ------------------------------------------------------------------ Tauri (tauri-driver → WebKitWebDriver)
