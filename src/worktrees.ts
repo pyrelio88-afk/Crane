@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -625,7 +625,10 @@ export class WorktreeManager {
       const env = { GIT_INDEX_FILE: tempIdx };
       const { stdout: indexPath } = await runGit(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       try {
-        copyFileSync(indexPath.trimEnd(), tempIdx);
+        // Preserve Git's racy-clean check: a fresh index mtime can hide same-tick, same-size edits.
+        const index = indexPath.trimEnd(), stamp = Number(statSync(index, { bigint: true }).mtimeNs / 1_000_000_000n);
+        copyFileSync(index, tempIdx);
+        utimesSync(tempIdx, stamp, stamp);
       } catch (problem) {
         if ((problem as NodeJS.ErrnoException).code !== "ENOENT") throw problem;
       }

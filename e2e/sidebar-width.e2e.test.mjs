@@ -38,7 +38,7 @@ test("窄窗口临时限制侧栏：搜索仍可用，未改变宽度的操作�
   await search.click();
   await search.fill("春运");
   assert.ok((await search.boundingBox()).width > 0);
-  await page.getByRole("button", { name: "清除搜索" }).click();
+  await page.getByRole("button", { name: "清除搜索", exact: true }).click();
   assert.equal(await search.inputValue(), "");
   await resize(1440);
   await page.waitForFunction(() => Number(document.querySelector(".crane-left-resize [role=separator]").getAttribute("aria-valuemax")) >= 501);

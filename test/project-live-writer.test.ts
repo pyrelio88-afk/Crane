@@ -2,7 +2,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Crane } from "../src/engine.ts";
 import { startServer } from "../src/server.ts";
@@ -251,6 +251,42 @@ test("session-linked rewind protects the workspace and transcript together, not 
   assert.equal(readFileSync(join(repo, "note"), "utf8"), "keep");
   await verify();
   await undo();
+});
+
+test("rewind captures same-tick edits for undo and still refuses an active writer", async t => {
+  const release = Promise.withResolvers<void>();
+  const { b, repo, id, crane } = await fixture(t, [{ waitFor: release.promise, text: "done" }]);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+  const path = "/worktrees/writer%2F" + id + "/checkpoints";
+  const note = join(repo, "note"), index = join(repo, ".git", "index");
+  // Model a coarse filesystem: equal-length writes share the index's timestamp.
+  const tick = 1_720_000_000;
+  git("init", "-q", "-b", "main");
+  git("config", "core.trustctime", "false");
+  git("config", "core.checkStat", "minimal");
+  writeFileSync(note, "first");
+  utimesSync(note, tick, tick);
+  git("add", "note");
+  utimesSync(index, tick, tick);
+  const staged = readFileSync(index);
+  const { checkpoint } = await (await b(path, "POST", { label: "first" })).json();
+  writeFileSync(note, "later");
+  utimesSync(note, tick, tick);
+  const restore = (checkpointId: string) => b(path + "/restore", "POST", { checkpointId });
+  const response = await restore(checkpoint.id);
+  const result = await response.json();
+  assert.equal(response.status, 200, result.error);
+  assert.equal(readFileSync(note, "utf8"), "first");
+  assert.equal((await restore(result.undoCheckpoint.id)).status, 200);
+  assert.equal(readFileSync(note, "utf8"), "later");
+  assert.deepEqual(readFileSync(index), staged);
+  const turn = crane().startTurn("writer", id, { text: "active" });
+  try {
+    const busy = await restore(checkpoint.id);
+    assert.equal(busy.status, 409);
+    assert.match((await busy.json()).error, /workspace is busy/);
+    assert.equal(readFileSync(note, "utf8"), "later");
+  } finally { release.resolve(); await turn.promise; }
 });
 
 test("a temporarily missing archive does not release the id on partial project recovery", async t => {
