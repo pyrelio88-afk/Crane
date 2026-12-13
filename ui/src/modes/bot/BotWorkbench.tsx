@@ -43,7 +43,7 @@ type Row = Record<string, unknown>;
 export type HermesState = {
   configuration?: { baseUrl: string; model?: string; sessionId?: string } | null;
   models?: Row[]; sessions?: Row[]; skills?: Row[]; toolsets?: Row[]; jobs?: Row[];
-  approvals?: Array<{ id: string; command: string; description: string }>;
+  approvals?: Array<{ id: string; sessionId?: string; command: string; description: string }>;
   running?: boolean;
 };
 

@@ -216,7 +216,13 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
     : null;
   const activeRoom = selection?.kind === "room" ? rooms.find((room) => room.id === selection.id) ?? null : null;
   const hermesId = activeBot?.presetId === "hermes" ? activeBot.id : undefined;
-  const hermesData = hermes?.botId === hermesId ? hermes?.data : undefined;
+  const hermesData = useMemo(() => {
+    if (!hermes || hermes.botId !== hermesId) return undefined;
+    const { data } = hermes;
+    const sessionId = activeSubSessionId ?? data.configuration?.sessionId;
+    // Filter the shared snapshot before either pane renders, including on a session switch.
+    return { ...data, approvals: data.approvals?.filter(item => sessionId && item.sessionId === sessionId) };
+  }, [hermes, hermesId, activeSubSessionId]);
   const hasWorkbench = Boolean(activeBot || activeRoom);
   const hasDesktopWebview = typeof window.CraneDesktop?.botView?.mount === "function";
   // Modal drawers over the stage count for the native-view occlusion guard through the Sheet primitive (D-07).

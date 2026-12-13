@@ -175,9 +175,12 @@ export class HermesBots {
       read("/v1/toolsets", ["toolsets", "data"]),
       read("/api/jobs?include_disabled=true", ["jobs", "data"]),
     ]);
+    const run = this.runs.get(id);
     return {
       configuration: this.configuration(id), models, sessions, skills, toolsets, jobs, ...(this.loadProblem ? { warning: this.loadProblem } : {}),
-      approvals: [...(this.runs.get(id)?.approvals.values() ?? [])], running: this.isRunning(id),
+      // A derived turn can belong to a different session than the configured default.
+      approvals: run ? [...run.approvals.values()].map(item => ({ ...item, sessionId: run.sessionId })) : [],
+      running: this.isRunning(id),
     };
   }
 

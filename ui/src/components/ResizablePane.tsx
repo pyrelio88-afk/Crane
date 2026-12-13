@@ -155,18 +155,22 @@ export function ResizablePane({
       }
     };
 
-    const onUp = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId || !flush(ev.clientX)) return;
-      cleanup();
-      persist(currentRef.current);
-    };
-
     const cancel = () => {
       if (cleanupRef.current !== cleanup) return;
       cleanup();
       currentRef.current = startWidth;
       setValueNow(requestedWidth);
       document.documentElement.style.setProperty(cssVar, `${requestedWidth}px`);
+    };
+    const finish = (clientX = latestClientX) => {
+      if (cleanupRef.current !== cleanup || !flush(clientX)) return;
+      // A click or a drag back to the same visible edge must not save a temporary cap.
+      if (requestedWidth > startWidth && currentRef.current === startWidth) return cancel();
+      cleanup();
+      persist(currentRef.current);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) finish(ev.clientX);
     };
     const onCancel = (ev: Event) => {
       if (ev.type === "pointercancel" && (ev as PointerEvent).pointerId !== pointerId) return;
@@ -180,12 +184,7 @@ export function ResizablePane({
       cancel();
     };
     // Embedded webview / focus handoff can release pointer capture mid-drag; keep the latest width instead of snapping back.
-    const commitLatest = () => {
-      if (cleanupRef.current === cleanup && flush()) {
-        cleanup();
-        persist(currentRef.current);
-      }
-    };
+    const commitLatest = () => finish();
     const onLost = (ev: PointerEvent) => {
       if (ev.pointerId === pointerId) commitLatest();
     };
@@ -201,7 +200,13 @@ export function ResizablePane({
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 32 : 12;
     const effectiveMax = measureMax(e.currentTarget);
-    const cur = Math.min(readCssWidth(), effectiveMax);
+    const requested = readCssWidth();
+    const cur = Math.min(requested, effectiveMax);
+    const growKey = direction === "left" ? "ArrowRight" : "ArrowLeft";
+    if (requested > cur && (e.key === growKey || e.key === "End")) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       applyWidth(cur + (direction === "left" ? -step : step), effectiveMax);

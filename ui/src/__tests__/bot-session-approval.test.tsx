@@ -1,7 +1,9 @@
+import { Profiler } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TopBar } from "../components/TopBar.tsx";
 import { buildSidebar } from "../features/sidebar/model.ts";
+import { BotModeWorkspace } from "../modes/bot/BotModeWorkspace.tsx";
 import { BotStage } from "../modes/bot/BotStage.tsx";
 import { useAppStore, type PendingApprovalItem } from "../store/app-store.ts";
 
@@ -71,4 +73,58 @@ it("keeps the badge global and opens its first exact thread, including the canon
   fireEvent.click(screen.getByRole("button", { name: "2 项待审批" }));
   expect(useAppStore.getState().pendingNavigation?.target).toStrictEqual({ kind: "bot", botId });
   expect(useAppStore.getState().approvals).toEqual([main, b]);
+});
+
+it("scopes refreshed Hermes cards to their actual session on every render of the chat and inspector", async () => {
+  const previous = useAppStore.getState();
+  const hermesBot = { ...bot, kind: "platform", presetId: "hermes" };
+  const sessions = [{ id: "root" }, { id: "sub-a" }, { id: "sub-b" }];
+  const snapshot = {
+    configuration: { baseUrl: "https://example.invalid", sessionId: "root" }, sessions,
+    approvals: [
+      { id: "a", sessionId: "sub-a", command: "sample-sub-a", description: "校样" },
+      { id: "main", sessionId: "root", command: "sample-root", description: "校样" },
+      { id: "unknown", command: "sample-unknown", description: "校样" },
+      { id: "b", sessionId: "sub-b", command: "sample-sub-b", description: "校样" },
+    ],
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") throw new Error("render must be read-only");
+    if (url === "/api/bots") return Response.json({ bots: [hermesBot] });
+    if (url === "/api/rooms") return Response.json([]);
+    if (url.endsWith("/hermes")) return Response.json(snapshot);
+    return Response.json({ messages: [], models: [], accounts: [] });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  useAppStore.setState({ mode: "bot", workbenchOpen: true, workbenches: { ...previous.workbenches, bot: true } });
+  localStorage.setItem("crane_bot_conversation", JSON.stringify({ kind: "bot", id: botId, sessionId: "sub-b" }));
+  const mismatches: string[] = [];
+  const checkFrame = () => {
+    const label = document.querySelector(".crane-bc-session")?.textContent;
+    for (const el of document.querySelectorAll("main pre, aside pre, aside code")) {
+      const value = el.textContent ?? "";
+      if (value.startsWith("sample-") && value !== "sample-" + label) mismatches.push(value);
+    }
+  };
+  const view = render(<Profiler id="workspace" onRender={checkFrame}><BotModeWorkspace /></Profiler>);
+  try {
+    await screen.findByRole("button", { name: "切换会话 · sub-b" });
+    const select = (sessionId?: string) => act(() => useAppStore.getState().openConversation({ kind: "bot", botId, sessionId }));
+    const expectCard = (id: string) => {
+      expect(within(screen.getByRole("main")).getByText("sample-" + id)).toBeInTheDocument();
+      expect(within(screen.getByRole("complementary", { name: "Bot 详情" })).getAllByText("sample-" + id).length).toBeGreaterThan(0);
+    };
+    expectCard("sub-b");
+    select("sub-a");
+    expectCard("sub-a");
+    select();
+    expectCard("root");
+    expect(screen.queryAllByText("sample-unknown")).toHaveLength(0);
+    expect(mismatches).toEqual([]);
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+  } finally {
+    view.unmount();
+    localStorage.clear();
+    useAppStore.setState(previous);
+  }
 });
