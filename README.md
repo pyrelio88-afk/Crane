@@ -10,12 +10,30 @@
 
 </div>
 
-在项目里让一个 Bot 读代码，另一个检查改动。你可以在同一条会话里用 `@` 点名，也可以让它们各自在独立的 Git 工作树里给出方案，再决定保留哪一份。
-
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/hero-dark.webp" />
-  <img src="docs/readme-assets/hero-light.webp" width="100%" alt="Crane 工作台示例：从左侧选择项目，在会话中让多个 Bot 接力处理 README" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/workspace-dark.webp" />
+  <img src="docs/readme-assets/workspace-light.webp" width="100%" alt="Crane 工作台：左侧按项目列出会话，右侧是小鹤的对话首页和输入框" />
 </picture>
+
+## 侧栏与项目图标
+
+想接着上次的任务做？展开「北辰设计系统」，选「检查键盘交互」。想单独问小鹤，点侧栏上方的头像。添加项目时，可以用代码、阅读、分析等图标区分项目，也可以选 Emoji。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/sidebar-dark.webp" />
+    <img src="docs/readme-assets/sidebar-light.webp" width="218" alt="侧栏特写：小鹤与星河、三个项目下的会话和云栖台入口" />
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme-assets/project-marks-dark.webp" />
+    <img src="docs/readme-assets/project-marks-light.webp" width="460" alt="添加项目时，为北辰设计系统选中代码图标；下方还有羽毛、幼苗和调色板" />
+  </picture>
+  <br />
+  <sub>本地实拍，项目和会话均为示例。</sub>
+</p>
+
+在项目会话里，可以用 `@` 点名，让一个 Bot 读代码，另一个检查改动。也可以让它们各自在独立的 Git 工作树里给出方案，再决定保留哪一份。
 
 ## 快速开始
 
