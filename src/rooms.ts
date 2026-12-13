@@ -30,7 +30,7 @@ export { parseFinalDeliverable }; // LV-R11: moved to room-talk.ts (pure)
 import { redactLogText, redactText } from "./security/redact.ts";
 import { applyFiling, type RoomForkSource } from "./filing.ts";
 import { IdleLru } from "./room-cache.ts";
-import { appendTranscript, lastRoomEntry, memberSessionKeys, moveTogether, readRoomMeta, readRoomMetas, readTranscript, ROOM_ID } from "./room-files.ts";
+import { appendTranscript, lastRoomEntry, memberSessionKeys, moveTogether, readRoomMeta, readRoomMetas, readTranscript, restoreRoomFiles, ROOM_ID, type RoomRestore } from "./room-files.ts";
 
 export interface FinalDeliverableSeal {
   id: string;
@@ -60,7 +60,7 @@ export type RoomMeta = {
   /** iter-1203 群聊并入项目: the project this session (with members) is listed under; see room-migration.ts. */
   projectId?: string;
   migratedFrom?: { kind: "room"; at: number; projectId?: string }; // iter-1203: filed under a project by the startup migration
-  unfiledFrom?: { projectId: string; at: number }; // BX-R09: its project was deleted; the startup migration leaves it in 「最近」
+  unfiledFrom?: { projectId: string; at: number; generation?: string; transcriptSha256?: string | null }; // BX-R09: its project was deleted; the startup migration leaves it in 「最近」
   /**
    * iter-1203 P0-4: compute a role member uses in this room (channel / key / model), through the thread execution path.
    * Unset = the role's own setting. Must lie inside what the role may use (its pinned credentials); refused otherwise.
@@ -603,11 +603,12 @@ export class Rooms {
   }
 
   /** BX-R09: rooms still naming a deleted project (after project-delete.ts took them to the 回收区) lose it; `unfiledFrom` keeps the migration off them. */
-  unfileProject(projectId: string): number {
+  unfileProject(projectId: string, generation?: string, transcripts?: ReadonlyMap<string, string | null>): number {
     let changed = 0;
     for (const dir of [this.dir, this.trashDir()]) for (const meta of readRoomMetas<RoomMeta>(dir)) {
       if (meta.projectId !== projectId) continue;
-      delete meta.projectId; meta.unfiledFrom = { projectId, at: Date.now() };
+      delete meta.projectId;
+      meta.unfiledFrom = { projectId, at: Date.now(), generation: !transcripts || transcripts.has(meta.id) ? generation : undefined, transcriptSha256: transcripts?.get(meta.id) };
       writeJsonAtomic(join(dir, `${meta.id}.json`), meta); changed++;
     }
     return changed;
@@ -773,13 +774,9 @@ export class Rooms {
   }
 
   /** Bring a room back from rooms-trash/. 404 when it is not there; 409 when a room with that id exists again. */
-  restore(id: string): RoomMeta {
+  restore(id: string, expected?: RoomRestore): RoomMeta {
     this.check(id);
-    const trash = this.trashDir();
-    if (!existsSync(join(trash, `${id}.json`))) throw Object.assign(new Error(`no deleted room ${id}`), { status: 404 });
-    if (existsSync(this.metaPath(id))) throw Object.assign(new Error(`room ${id} already exists`), { status: 409 });
-    mkdirSync(this.dir, { recursive: true });
-    moveTogether([[join(trash, `${id}.jsonl`), this.logPath(id)], [join(trash, `${id}.json`), this.metaPath(id)]]); // BX-R11: transcript first
+    restoreRoomFiles(this.dir, this.trashDir(), id, expected);
     this.cache.delete(id); this.maxIds.delete(id); // BX-R04: never serve a transcript cached while the room was away
     return this.get(id);
   }

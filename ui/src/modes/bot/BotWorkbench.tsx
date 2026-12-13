@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { CalendarClock, Check, Cpu, ChevronRight, Copy, ExternalLink, FileText, FolderOpen, Link2, Pencil, Plus, RefreshCw, Server, Sparkles, Trash2, Users, Wrench, X, AppWindow, Import, MessagesSquare, Route, ShieldAlert } from "../../components/Icons.tsx";
 import { ApiError, apiFetch } from "../../lib/api.ts";
 import { VendorBrandIcon } from "../../components/BrandIcons.tsx";
-import { CraneAvatarStack, CraneBotAvatar, type CraneBotStatus } from "../../components/CraneBotAvatar.tsx";
+import { CraneAvatarStack, CraneBotAvatar } from "../../components/CraneBotAvatar.tsx";
 import { useAppStore } from "../../store/app-store.ts";
 import { fetchBotPool, type BotAccountItem } from "../../lib/bot-pool.ts";
 import { EmptyLine, InspectorSection, QuotaBar } from "./InspectorSection.tsx";
@@ -15,6 +15,8 @@ import { StatusDot } from "../../components/ui/StatusDot.tsx";
 import { toAttention } from "../../lib/attention.ts";
 import { getPlatformCapability, inspectorTabs, resolveInspectorTab, type InspectorTabId } from "./platform-capabilities.ts";
 import { readWorkspacePreference, writeWorkspacePreference } from "../../lib/workspace-preferences.ts";
+import { savedBotSource, SUBSCRIPTION_CLI_OPTIONS } from "./bot-credential-source.ts";
+import { BotSubscriptionName } from "./BotSubscriptionName.tsx";
 import { BotAccountsSection } from "./BotAccountsSection.tsx";
 import { paneIds } from "../../lib/layout.ts";
 import { EDIT_BOT_EVENT } from "../../lib/nav-slots.ts";
@@ -55,7 +57,7 @@ const INSPECTOR_TAB_KEY = "crane_bot_inspector_tab";
 /**
  * R17.6 · Bot / room details pane, rebuilt on BotArk's InfoPanel information architecture
  * (components/info/InfoPanel.tsx + Section.tsx + platformInspector.ts + rooms/RoomInspectorPanel.tsx, MIT):
- *   close ✕ → hero (animated avatar 48 · name · ● status · platform · ✎) → per-platform segmented tabs →
+ *   close ✕ → hero (avatar 48 · name · platform · ✎) → per-platform segmented tabs →
  *   stacked collapsible sections (账号 · 协作 · 套餐与额度 · 审批 · 会话与控制 · 后台任务与子代理 · 定时任务 · 记忆 · 技能 · 智能建议).
  * Rooms get members + scheduling (手动 @ / 自动接力, per-turn limit) + rename + workspace.
  */
@@ -111,9 +113,6 @@ export function BotWorkbench({ activeBot, activeRoom, bots = [], rooms = [], mou
     if (panelScroll.current && inspectorRequest?.section !== "compute") panelScroll.current.scrollTop = 0;
   }, [scopeKey, tab]);
   if (!activeBot && !activeRoom) return null;
-  const status: CraneBotStatus | null = activeBot
-    ? thinking ? "busy" : activeBot.presetId === "hermes" ? (connected ? "online" : "offline") : activeBot.transport === "webview" ? null : "online"
-    : activeRoom!.running ? "busy" : "online";
   return (
     <aside
       ref={asideRef}
@@ -129,7 +128,7 @@ export function BotWorkbench({ activeBot, activeRoom, bots = [], rooms = [], mou
         {activeBot
           ? <CraneBotAvatar seed={activeBot.id} name={activeBot.name} shape={activeBot.avatarShape} color={activeBot.avatarColor} avatar={activeBot.avatar}
               avatarExpression={activeBot.avatarExpression} avatarAccessory={activeBot.avatarAccessory} avatarAccessories={activeBot.avatarAccessories}
-              size={48} status={status} thinking={thinking} follow="global" ring="var(--bi-bg)" label={`${activeBot.name} 的形象`} />
+              size={48} still follow={false} ring="var(--bi-bg)" label={`${activeBot.name} 的形象${thinking ? "，进行中" : ""}`} />
           : <CraneAvatarStack members={activeRoom!.members} size={30} max={3} resolve={(id) => {
               const bot = bots.find((item) => item.id === id || item.roleId === id);
               return bot ? { name: bot.name, shape: bot.avatarShape, color: bot.avatarColor, avatar: bot.avatar,
@@ -447,15 +446,6 @@ export function BotMemoryRow({ fact, path, defaultOrigin, onRemoved, onStale }: 
 
 const INSTABOX_CMD = "npx instabox@latest sh";
 
-const CLI_LABEL: Record<BotSubscriptionAgent, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  "gemini-cli": "Gemini CLI",
-  antigravity: "Antigravity",
-  copilot: "GitHub Copilot",
-  opencode: "OpenCode",
-};
-
 export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged: () => void }) {
   const [hostMode, setHostMode] = useState<BotComputeHostMode>(bot.computeHost?.mode ?? "local");
   const [sshHost, setSshHost] = useState(bot.computeHost?.sshHost ?? "");
@@ -530,7 +520,12 @@ export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged:
           runtimeBinding: {
             mode,
             credentialSource: credSource,
-            ...(credSource === "subscription-cli" ? { subscriptionAgent: subAgent, cliProfileMode } : {}),
+            ...(credSource === "subscription-cli" ? {
+              subscriptionAgent: subAgent, cliProfileMode,
+              // Omitting this pin would make Core choose the default account on unrelated edits.
+              subscriptionInstanceId: bot.runtimeBinding?.credentialSource === "subscription-cli" && bot.runtimeBinding.subscriptionAgent === subAgent
+                ? bot.runtimeBinding.subscriptionInstanceId : undefined,
+            } : {}),
             ...(credSource === "pool" ? {
               poolProvider: pool.provider,
               ...(pool.credential ? { poolCredential: pool.credential } : {}),
@@ -610,8 +605,8 @@ export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged:
       <label className="grid gap-1">
         <span className="text-[var(--fg-2)]">认证来源</span>
         <select className="crane-select" aria-label="检查器认证来源" value={credSource} onChange={(e) => setCredSource(e.target.value as BotCredentialSource)}>
-          <option value="none">无需额外凭据</option>
-          <option value="subscription-cli">订阅 CLI 账号（隔离 profile）</option>
+          <option value="none">不指定账号</option>
+          <option value="subscription-cli">订阅 CLI · Bot 独立登录</option>
           <option value="bot-api">Bot 专用 API（独立加密存储）</option>
           <option value="pool">号池（选择渠道 / Key / 模型）</option>
         </select>
@@ -624,9 +619,9 @@ export function BotComputeSection({ bot, onChanged }: { bot: BotItem; onChanged:
           <label className="grid gap-1">
             <span className="text-[var(--fg-2)]">订阅 CLI</span>
             <select className="crane-select" aria-label="检查器订阅 CLI" value={subAgent} onChange={(e) => setSubAgent(e.target.value as BotSubscriptionAgent)}>
-              {(Object.keys(CLI_LABEL) as BotSubscriptionAgent[]).map((id) => {
+              {SUBSCRIPTION_CLI_OPTIONS.map(({ id, label }) => {
                 const cap = caps?.clis.find((c) => c.id === id);
-                return <option key={id} value={id}>{CLI_LABEL[id]}{cap ? (cap.installed ? "（已安装）" : "（未安装）") : ""}</option>;
+                return <option key={id} value={id}>{label}{cap ? (cap.installed ? "（已安装）" : "（未安装）") : ""}</option>;
               })}
             </select>
           </label>
@@ -772,7 +767,10 @@ function BotOverview({ bot, rooms, hermes, hermesError, thinking, onShowWebSetti
   return <div className="crane-bi-sections">
     <InspectorSection id="account" title="账号" count={pool.length || undefined}>
       {(bot.transport !== "webview" || bot.hasProxy) && <div className="crane-bi-account">
-        {bot.transport !== "webview" && <span className="crane-bi-kv"><span>运行方式</span><strong>{bot.presetId === "hermes" ? "Hermes 网关" : "Crane 本机会话"}</strong></span>}
+        {bot.transport !== "webview" && (bot.presetId === "hermes"
+          ? <span className="crane-bi-kv"><span>运行方式</span><strong>Hermes 网关</strong></span>
+          : <span className="crane-bi-kv"><span>已保存来源</span><strong>{savedBotSource(bot)}</strong></span>)}
+        {bot.transport !== "webview" && bot.presetId !== "hermes" && bot.runtimeBinding && <BotSubscriptionName binding={bot.runtimeBinding} />}
         {bot.hasProxy && <span className="crane-bi-kv"><span>专用代理</span><strong>{bot.proxyLabel || "已设置"}</strong></span>}
       </div>}
       <BotConnection bot={bot} hermes={hermes} hermesError={hermesError} onChanged={onChanged} section="overview" />
@@ -986,7 +984,7 @@ function RoomInspector({ room, bots, onChanged, onOpenFiles }: { room: RoomItem;
           return <li key={id} className="crane-bi-member">
             <CraneBotAvatar seed={bot?.id ?? id} name={nameOf(id)} shape={bot?.avatarShape} color={bot?.avatarColor} avatar={bot?.avatar}
               avatarExpression={bot?.avatarExpression} avatarAccessory={bot?.avatarAccessory} avatarAccessories={bot?.avatarAccessories}
-              size={26} follow="near" ring="var(--bi-card)" />
+              size={26} follow={false} still ring="var(--bi-card)" />
             <span className="min-w-0 flex-1"><span className="block truncate">{nameOf(id)}</span><span className="crane-bi-meta block truncate">{bot ? (bot.kind === "platform" ? "平台 Bot" : "Bot") : room.memberCompute?.[id] ? <MemberComputeMeta roleId={id} sel={room.memberCompute[id]} /> : "Crane 角色"}</span></span>
             {!bot && <button type="button" className="crane-round-btn crane-round-btn-sm" aria-label={`${nameOf(id)} 本会话使用的算力`} aria-expanded={computeFor === id}
               title="本会话使用的算力…" onClick={() => setComputeFor(computeFor === id ? null : id)}><Cpu aria-hidden /></button>}

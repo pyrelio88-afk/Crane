@@ -22,13 +22,13 @@ function Face({ face, size }: { face: BotFace; size: number }) {
   return <Suspense fallback={<Hold size={size} round />}><RowFace face={face} size={size} /></Suspense>;
 }
 
-function Brand({ brand, size }: { brand: string; size: number }) {
-  return <Suspense fallback={<Hold size={size} />}><RowBrand brand={brand} size={size} /></Suspense>;
+function Brand({ brand, size, thread }: { brand: string; size: number; thread?: boolean }) {
+  return <Suspense fallback={<Hold size={size} />}><RowBrand brand={brand} size={size} thread={thread} /></Suspense>;
 }
 
 /** Who the conversation is with: the agent's official icon, the Bot's plush avatar, or up to three room faces (mock). */
 function Lead({ lead }: { lead: EntryLead }) {
-  if (lead.type === "agent") return <span className="crane-sb-lead" data-lead="agent"><Brand brand={lead.brand} size={16} /></span>;
+  if (lead.type === "agent") return <span className="crane-sb-lead" data-lead="agent"><Brand brand={lead.brand} size={16} thread /></span>;
   if (lead.type === "bot") return <span className="crane-sb-lead" data-lead="bot"><Face face={lead.face} size={LEAD_SIZE} /></span>;
   const shown = lead.faces.slice(0, 3);
   return <span className="crane-sb-lead" data-lead="room" data-count={shown.length}>

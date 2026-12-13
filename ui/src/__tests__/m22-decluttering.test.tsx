@@ -254,7 +254,9 @@ describe("M2.2 Shell, Code Workspace & Modals Decluttering", () => {
     const { container: pairContainer } = render(<PairingGate onPaired={() => {}} />);
     expect(pairContainer.querySelector(`.${["shadow", "xl"].join("-")}`)).toBeNull();
     expect(pairContainer.textContent).not.toContain("本机 127.0.0.1 访问自动免码直连");
-    expect(screen.getByRole("heading", { name: "局域网 / 远程设备配对" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "设备配对" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "配对码" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "设备名称" })).toBeInTheDocument();
   });
 
   it("renders PersonaAvatar platform badge with zero-shadow outline cutout instead of ring utilities", async () => {

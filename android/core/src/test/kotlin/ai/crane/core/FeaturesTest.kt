@@ -11,6 +11,32 @@ import org.junit.Test
 class FeaturesTest {
     private fun o(s: String) = parseJson(s) as JsonObject
 
+    @Test fun localImportDistinguishesEmptyUnavailableAndPreviouslyImported() {
+        val none = LocalImportPreview(o("""{"candidates":[],"problems":[]}"""))
+        assertTrue(none.empty)
+        assertTrue(none.selectedIds(listOf("stale")).isEmpty())
+        val malformed = LocalImportPreview(o("""{"candidates":null}"""))
+        assertFalse(malformed.valid)
+        assertFalse(malformed.empty)
+        val failed = LocalImportPreview(o("""{"candidates":[],"problems":[{"source":"cc-switch","message":"denied"}]}"""))
+        assertFalse(failed.empty)
+        assertEquals("denied", failed.problems.single().str("message"))
+        assertTrue(failed.selectableIds.isEmpty())
+        val duplicate = LocalImportPreview(o("""{"candidates":[{"id":"old","importable":true,"duplicate":true}]}"""))
+        assertFalse(duplicate.empty)
+        assertTrue(duplicate.selectableIds.isEmpty())
+    }
+
+    @Test fun localImportSubmitsOnlyDistinctEligibleIdsFromCurrentScan() {
+        val scan = LocalImportPreview(o("""{"candidates":[{"id":"a","importable":true},{"id":"a","importable":true},
+            {"id":"b","importable":true},{"id":"c","importable":false},{"id":"d","importable":true,"duplicate":true},
+            {"id":" ","importable":true},{"importable":true}],"problems":[{"message":"partial"}]}"""))
+        assertEquals(setOf("a", "b"), scan.selectableIds)
+        assertEquals(listOf("b"), scan.selectedIds(listOf("stale", "b", "b", "c", "d", " ")))
+        assertTrue(scan.selectedIds(emptyList()).isEmpty())
+        assertEquals("partial", scan.problems.single().str("message"))
+    }
+
     @Test fun firstRunStepsFollowCoreFacts() {
         val fresh = FirstRun.steps(0, 0, emptyList())
         assertEquals(listOf(false, false, false), fresh.map { it.done })

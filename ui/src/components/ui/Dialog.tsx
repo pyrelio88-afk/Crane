@@ -70,6 +70,7 @@ export function Dialog({
   title,
   maxWidth = "max-w-4xl",
   trackOverlay = false,
+  dismissible = true,
   children,
 }: {
   open: boolean;
@@ -78,6 +79,8 @@ export function Dialog({
   maxWidth?: string;
   /** Local dialogs (not opened via setModal) count themselves so native Bot views get occluded. */
   trackOverlay?: boolean;
+  /** Non-cancellable operations must not offer an enabled dismiss action. */
+  dismissible?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -176,13 +179,15 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       // React 19 passes custom attributes like closedby directly onto <dialog>
-      {...({ closedby: "any" } as Record<string, string>)}
+      {...({ closedby: dismissible ? "any" : "none" } as Record<string, string>)}
       onCancel={(e) => {
+        // A file picker also bubbles cancel. Only the dialog's own event dismisses it.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
-        onClose();
+        if (dismissible) onClose();
       }}
       onClose={() => {
-        if (open && !ref.current?.open) onClose();
+        if (open && dismissible && !ref.current?.open) onClose();
       }}
       onKeyDown={(e) => trapTab(e.nativeEvent, ref.current)}
       onPointerDown={(e) => {
@@ -191,7 +196,7 @@ export function Dialog({
       }}
       onPointerUp={(e) => {
         const dlg = ref.current;
-        if (dlg && pressedOutsideRef.current && pointerOutsideDialog(e, dlg)) {
+        if (dismissible && dlg && pressedOutsideRef.current && pointerOutsideDialog(e, dlg)) {
           pressedOutsideRef.current = false;
           onClose();
         }
@@ -206,6 +211,7 @@ export function Dialog({
             </h1>
           </div>
           <IconButton
+            disabled={!dismissible}
             onClick={onClose}
             aria-label="关闭弹窗"
             className="-mr-1 -mt-0.5 shrink-0 p-0 text-[var(--fg-2)]"

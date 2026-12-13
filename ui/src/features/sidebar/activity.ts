@@ -11,10 +11,11 @@ export const activityStates = [
 export function useActivity(search: string, env: SessionFilter["env"] = "all") {
   const { code, bot } = useSidebarSources();
   const hidden = useAppStore((s) => s.pendingDeletes);
+  const approvals = useAppStore((s) => s.approvals);
   return useMemo(() => {
     const model = buildSidebar({
       threads: code?.threads ?? [], projects: code?.projects ?? [], roles: code?.roles,
-      bots: bot?.bots ?? [], rooms: bot?.rooms ?? [], running: bot?.running, unread: bot?.unread,
+      bots: bot?.bots ?? [], rooms: bot?.rooms ?? [], running: bot?.running, unread: bot?.unread, approvals,
       hidden, search, filter: { ...DEFAULT_FILTER, group: "recent", env }, now: Date.now(),
     });
     const entries = [...model.bots, ...model.recents];
@@ -27,5 +28,5 @@ export function useActivity(search: string, env: SessionFilter["env"] = "all") {
     const counts = { needsYou: 0, running: 0, error: 0, idle: 0, doneUnread: 0 };
     for (const entry of entries) counts[entry.attention]++;
     return { entries, counts, projects, reasons };
-  }, [code, bot, hidden, search, env]);
+  }, [code, bot, hidden, approvals, search, env]);
 }

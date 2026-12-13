@@ -42,7 +42,19 @@ final class CraneMacSettingsUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "接入账号或 Key（已完成）"), object: steps)], timeout: 20), .completed,
                        "the fixture has a channel, so step 1 is done from Core's data")
         let list = app.staticTexts["onboarding-import-list"]
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", ""), object: list)], timeout: 20), .completed,
-                       "local import preview is shown (empty home: says nothing was found)")
+        let retry = app.buttons["onboarding-retry"]
+        for attempt in 0...1 {
+            if attempt == 1 { retry.click() }
+            let empty = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "没有找到可导入的配置"), object: list)
+            XCTAssertEqual(XCTWaiter().wait(for: [empty], timeout: 20), .completed)
+            XCTAssertTrue(retry.isEnabled)
+            let submit = app.buttons["onboarding-import"]
+            XCTAssertFalse(submit.exists && submit.isHittable)
+        }
+        app.buttons["onboarding-add-channel"].click()
+        XCTAssertTrue(app.textFields["pool-baseurl"].waitOrDump(app))
+        XCTAssertEqual(app.textFields["pool-baseurl"].label, "Base URL（OpenAI 兼容）")
+        XCTAssertEqual(app.secureTextFields["pool-key"].label, "API Key")
+        XCTAssertFalse(app.buttons["pool-add"].isEnabled, "the shortcut must not choose a purpose for the user")
     }
 }

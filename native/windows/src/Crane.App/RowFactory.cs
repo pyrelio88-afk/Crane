@@ -21,6 +21,7 @@ internal sealed class RowElement
     public required TextBlock Text { get; init; }
     public Border? Frame { get; init; }
     public TextBlock? Caption { get; init; }
+    public Microsoft.UI.Xaml.Shapes.Path? ToolMark { get; init; }
     public RowShape Shape { get; init; }
     public Block? Block { get; set; }
     public double Width { get; set; } = -1;
@@ -82,9 +83,10 @@ internal static class RowFactory
                 text.LineHeight = 18;
                 text.Foreground = Theme.TextSecondary;
                 text.FontFamily = Theme.Mono;
-                var frame = new Border { Background = Theme.Subtle, CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6, 10, 6), Child = text };
+                var row = CraneGlyph.Beside(text, out var mark);
+                var frame = new Border { Background = Theme.Subtle, CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6, 10, 6), Child = row };
                 var root = new Border { Padding = new Thickness(SidePadding, 3, SidePadding, 3), Child = frame };
-                return new RowElement { Root = root, Text = text, Frame = frame, Shape = shape };
+                return new RowElement { Root = root, Text = text, Frame = frame, ToolMark = mark, Shape = shape };
             }
             default:
             {
@@ -117,7 +119,15 @@ internal static class RowFactory
                 t.Text = block.Text;
                 return;
             case BlockKind.Tool:
-                t.Text = (block.Ok switch { true => "✓ ", false => "✗ ", _ => "⋯ " }) + block.Text + (string.IsNullOrEmpty(block.Extra) ? "" : "  " + block.Extra);
+                var (glyph, status) = block.Ok switch
+                {
+                    true => (Glyph.Success, "成功"),
+                    false => (Glyph.Failure, "失败"),
+                    _ => (Glyph.Waiting, "等待结果"),
+                };
+                el.ToolMark!.Data = GlyphPaths.Build(glyph);
+                t.Text = block.Text + (string.IsNullOrEmpty(block.Extra) ? "" : "  " + block.Extra);
+                AutomationProperties.SetName(t, status + "：" + t.Text);
                 return;
         }
         // 文本类：段落、标题、列表、引用、说明

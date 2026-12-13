@@ -69,8 +69,8 @@ internal sealed partial class PoolPage : Grid
             var card = new StackPanel { Spacing = 3 };
             card.Children.Add(new TextBlock { Text = c.Name, FontSize = 15, FontWeight = FontWeights.SemiBold });
             // 用途只读：锁标记 + 文字，没有可改的控件
-            var purpose = Ui.Id(new TextBlock { Text = "🔒 " + PoolPurpose.Label(c.Purpose), FontSize = 12.5 }, "purpose:" + c.Id, "用途：" + PoolPurpose.Label(c.Purpose) + "（已锁定）");
-            card.Children.Add(purpose);
+            var purpose = Ui.Id(new TextBlock { Text = PoolPurpose.Label(c.Purpose), FontSize = 12.5 }, "purpose:" + c.Id, "用途：" + PoolPurpose.Label(c.Purpose) + "（已锁定）");
+            card.Children.Add(CraneGlyph.Beside(purpose, Glyph.Lock));
             if (c.PurposeNote is "migrated" or "migrated-conflict" or "migrated-bot-profile") card.Children.Add(Ui.Muted("用途由旧数据迁移补上"));
             card.Children.Add(Ui.Muted($"Key {c.Keys} 个，可用 {c.LiveKeys} 个" + (string.IsNullOrEmpty(c.BaseUrl) ? "" : " · " + c.BaseUrl)));
             var id = c.Id;

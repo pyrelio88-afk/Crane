@@ -80,3 +80,7 @@
 /* 动画迭代: the app's 「减少动态」 switch under the avatar preview. */
 .crane-avatar-motion-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--cr-ink-2); font-size: var(--cr-fs-2); cursor: pointer; }
 .crane-avatar-motion-toggle input { margin: 0; accent-color: var(--cr-ink-1); }
+
+/* In foreground turn mode only the rig owns movement, including during the pause for a decision. */
+.crane-avatar[data-motion="once"] .crane-avatar-act { display: block; width: 100%; height: 100%; transform-origin: 50% 92%; }
+.crane-avatar:not([data-motion="full"]) .crane-avatar-status { animation: none; }

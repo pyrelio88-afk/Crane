@@ -13,12 +13,14 @@ export function VendorBrandIcon({
   idOrName,
   size = 18,
   framed = true,
+  fallback,
   label,
   className = "",
 }: {
   idOrName?: string | null;
   size?: number;
   framed?: boolean;
+  fallback?: React.ReactElement;
   label?: string;
   className?: string;
 }) {
@@ -41,7 +43,7 @@ export function VendorBrandIcon({
     <span
       style={{ width: innerSize, height: innerSize }}
       className={`inline-flex shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full ${
-        spec.mono ? "text-[var(--fg)]" : ""
+        spec.mono && !(fallback && spec.fallback) ? "text-[var(--fg)]" : ""
       }`}
       aria-hidden={label ? undefined : "true"}
       role={label ? "img" : undefined}
@@ -59,7 +61,7 @@ export function VendorBrandIcon({
         )
         : !spec.fallback && svg
           ? <span className="h-full w-full [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: svg }} />
-          : <Cpu />}
+          : fallback ?? <Cpu />}
     </span>
   );
 
@@ -134,7 +136,8 @@ export function PersonaAvatar({
   decorative?: boolean;
   className?: string;
 }) {
-  if (avatar && avatar.startsWith("data:image/")) {
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  if (avatar?.startsWith("data:image/") && avatar !== failedPhoto) {
     return (
       <span
         key={pokeSignal > 0 ? `img-poke-${pokeSignal}` : "img"}
@@ -142,6 +145,7 @@ export function PersonaAvatar({
       >
         <img
           src={avatar}
+          onError={() => setFailedPhoto(avatar)}
           alt={decorative ? "" : name || id || "Avatar"}
           style={{ width: size, height: size }}
           className={`shrink-0 rounded-full border border-[var(--line)] object-cover transition-transform duration-[var(--dur-fast)] ease-[var(--ease-out)] ${
@@ -195,7 +199,7 @@ export function PersonaAvatar({
         name={name ?? undefined}
         shape={avatarShape}
         color={avatarColor}
-        avatar={avatar}
+        avatar={avatar === failedPhoto ? null : avatar}
         avatarExpression={avatarExpression}
         avatarAccessory={avatarAccessory}
         avatarAccessories={avatarAccessories}
@@ -209,7 +213,7 @@ export function PersonaAvatar({
       />
       {showPlatformBadge && (presetId || (kind && kind !== "persona")) && (
         <VendorBrandIcon
-          idOrName={presetId || name || id}
+          idOrName={presetId}
           size={Math.max(12, Math.round(size * 0.46))}
           className="absolute -right-1 -bottom-1 rounded-full outline outline-1 outline-[var(--surface)]"
         />

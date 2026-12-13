@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MessagesSquare } from "../../components/Icons.tsx";
+import { ConversationListStatus } from "./ConversationListStatus.tsx";
 import { apiFetch } from "../../lib/api.ts";
 import { useMediaQuery } from "../../lib/use-media-query.ts";
 import { useSheet } from "../../components/ui/Sheet.ts";
@@ -51,7 +51,7 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
   );
   const quotesRef = useRef(quotes);
   const [hermes, setHermes] = useState<{ botId: string; data: HermesState } | null>(null);
-  const [error, setError] = useState("");
+  const [{ error, loading }, setListState] = useState({ error: "", loading: true });
   const [hermesError, setHermesError] = useState("");
   const [runningBots, setRunningBots] = useState<string[]>([]);
   const [runningSubSessions, setRunningSubSessions] = useState<string[]>([]);
@@ -76,6 +76,8 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
+    // Silent background refresh: don't replace a usable empty state with a spinner.
+    setListState((previous) => previous.error ? { ...previous, loading: true } : previous);
     loadRequest.current?.abort();
     const request = new AbortController();
     loadRequest.current = request;
@@ -119,7 +121,8 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
       writeWorkspacePreference(SELECTED, next);
       return next;
     });
-    setError([validBots ? "" : "Bot 列表加载失败", validRooms ? "" : "群聊列表加载失败"].filter(Boolean).join(" · "));
+    const error = [validBots ? "" : "Bot 列表加载失败", validRooms ? "" : "群聊列表加载失败"].filter(Boolean).join(" · ");
+    setListState({ error, loading: false });
   }, []);
 
   useEffect(() => {
@@ -307,7 +310,7 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
   const running = useMemo(() => [...runningBots, ...runningSubSessions], [runningBots, runningSubSessions]);
   const isUnread = useBotSeen(bots, shown?.kind === "bot" ? shown.id : null);
   const unread = useMemo(() => bots.filter(isUnread).map((bot) => bot.id), [bots, isUnread]);
-  useSidebarSource("bot", slots ? { bots, rooms, running, unread, activeKey: activeEntry } : null, botSidebarActions);
+  useSidebarSource("bot", slots ? { bots, rooms, running, unread, activeKey: activeEntry, listError: error, loading, retry: load } : null, botSidebarActions);
 
   const roster = <BotRosterSidebar
       embedded={Boolean(slots)}
@@ -337,6 +340,7 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
     />;
   const rail = slots?.rail ? createPortal(<BotRosterRail bots={bots} rooms={rooms} selection={active ? selection : null} runningBots={runningBots}
       onSelect={(item) => item && useAppStore.getState().openConversation(item.kind === "bot" ? { kind: "bot", botId: item.id } : { kind: "room", roomId: item.id })} />, slots.rail) : null;
+  const hasOtherConversations = !hasWorkbench && (rooms.length > 0 || bots.some((bot) => !bot.archivedAt && bot.kind !== "persona"));
   const stage = stageVisible && <div className="crane-workspace flex min-h-0 flex-1 overflow-hidden" data-navigation-open={navigationOpen} data-side-open={sideOpen} data-workbench-open={workbenchOpen && hasWorkbench}>
     {!slots && <button type="button" className="crane-pane-backdrop" aria-label="关闭会话列表" onClick={() => useAppStore.getState().toggleNavigation(false)} />}
     <button type="button" className="crane-workbench-backdrop" aria-label="关闭详情面板" onClick={() => toggleWorkbench(false)} />
@@ -344,32 +348,31 @@ export function BotModeWorkspace({ active = true }: { active?: boolean } = {}) {
     {!slots && !sideOpen && !isMobileNav && <BotRosterRail bots={bots} rooms={rooms} selection={selection} runningBots={runningBots}
       onSelect={(item) => item && useAppStore.getState().openConversation(item.kind === "bot" ? { kind: "bot", botId: item.id } : { kind: "room", roomId: item.id })} />}
     {!slots && <div className="crane-left-resize"><ResizablePane cssVar="--side-w" defaultWidth={PANE_LIMITS.bot.side.default} minWidth={PANE_LIMITS.bot.side.min} maxWidth={PANE_LIMITS.bot.side.max} direction="left" persistMode="bot" ariaLabel="调整 Bot 列表宽度" controls={paneIds("bot").left} onCollapse={() => useAppStore.getState().toggleSidebar(false)} /></div>}
-    {activeRoom
-      ? <RoomStage key={activeRoom.id} room={activeRoom} bots={bots} {...quoteProps}
-          locateEventId={locateTarget?.kind === "room" && locateTarget.id === activeRoom.id ? locateTarget.eventId : null}
-          onLocated={clearLocateTarget}
-          onRefreshRoom={refresh} onFixMember={(issue) => void fixMemberIssue(issue, openConfiguration, refresh)} />
-      : activeBot
-        ? <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <InlineBanner tone="error" message={hermesError} onDismiss={() => setHermesError("")} dense className="mx-4 mt-2" />
-          <BotStage key={activeBot.id} bot={activeBot} hermes={hermesData}
-            sessionIdOverride={activeSubSessionId}
-            derivedSession={activeDerivedSession}
-            {...quoteProps} onOpenLibrary={() => {
-              setInspectorRequest({ botId: activeBot.id, section: "library" });
-              toggleWorkbench(true);
-            }}
-            onOpenConfiguration={() => openConfiguration(activeBot.id)}
-            locateEventId={locateTarget?.kind === "bot" && locateTarget.id === activeBot.id ? locateTarget.eventId : null}
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <ConversationListStatus selected={hasWorkbench} hasConversations={hasOtherConversations}
+        error={error} loading={loading} onRetry={load} />
+      {activeRoom
+        ? <RoomStage key={activeRoom.id} room={activeRoom} bots={bots} {...quoteProps}
+            locateEventId={locateTarget?.kind === "room" && locateTarget.id === activeRoom.id ? locateTarget.eventId : null}
             onLocated={clearLocateTarget}
-            onBotUpdated={refresh} />
-        </div>
-        : <main className="crane-main flex min-w-0 flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center"><MessagesSquare className="mx-auto mb-3 text-[var(--accent)]" />
-            <h1 className="text-xl font-semibold">开始一个对话</h1>
-            <InlineBanner tone="error" message={error} onDismiss={() => setError("")} className="mt-3 text-left" />
-          </div>
-        </main>}
+            onRefreshRoom={refresh} onFixMember={(issue) => void fixMemberIssue(issue, openConfiguration, refresh)} />
+        : activeBot
+          ? <>
+            <InlineBanner tone="error" message={hermesError} onDismiss={() => setHermesError("")} dense className="mx-4 mt-2" />
+            <BotStage key={activeBot.id} bot={activeBot} hermes={hermesData}
+              sessionIdOverride={activeSubSessionId}
+              derivedSession={activeDerivedSession}
+              {...quoteProps} onOpenLibrary={() => {
+                setInspectorRequest({ botId: activeBot.id, section: "library" });
+                toggleWorkbench(true);
+              }}
+              onOpenConfiguration={() => openConfiguration(activeBot.id)}
+              locateEventId={locateTarget?.kind === "bot" && locateTarget.id === activeBot.id ? locateTarget.eventId : null}
+              onLocated={clearLocateTarget}
+              onBotUpdated={refresh} />
+          </>
+          : null}
+    </div>
     {workbenchMounted && hasWorkbench && <>
       {workbenchOpen && <div className="crane-right-resize"><ResizablePane cssVar="--bench-w" defaultWidth={PANE_LIMITS.bot.bench.default} minWidth={PANE_LIMITS.bot.bench.min} maxWidth={PANE_LIMITS.bot.bench.max} direction="right" persistMode="bot" ariaLabel="调整详情面板宽度" controls={paneIds("bot").right} onCollapse={() => toggleWorkbench(false)} /></div>}
       <BotWorkbench asideRef={workbenchRef} drawerOpen={workbenchOpenAttr} sheet={workbenchSheet}

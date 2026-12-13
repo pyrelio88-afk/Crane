@@ -24,7 +24,8 @@ final class SidebarViewController: UITableViewController {
         title = "Crane"
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "thread")
         tableView.accessibilityIdentifier = "sidebar"
-        let add = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in self?.onNewSession?() })
+        let add = UIBarButtonItem(title: nil, image: Glyph.compose.actionImage, primaryAction: UIAction { [weak self] _ in self?.onNewSession?() }, menu: nil)
+        add.accessibilityLabel = "新建会话"
         add.accessibilityIdentifier = "new-session"
         navigationItem.rightBarButtonItem = add
         let bots = UIBarButtonItem(title: "Bot", primaryAction: UIAction { [weak self] _ in
@@ -79,7 +80,8 @@ final class SidebarViewController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "thread", for: indexPath)
         let t = rows[indexPath.row]
         var c = cell.defaultContentConfiguration()
-        c.text = (t.pinned == true ? "📌 " : "") + (t.isRoom ? "# " : "") + t.displayTitle + (t.settled == true ? " ✓" : "")
+        let title = ThreadTitle(t)
+        c.attributedText = title.text
         if (t.pendingApprovals ?? 0) > 0 { c.secondaryText = "待审批" } else if t.isRunning { c.secondaryText = "运行中" }
         c.secondaryTextProperties.color = .secondaryLabel
         c.textProperties.color = t.settled == true ? .secondaryLabel : .label
@@ -87,7 +89,7 @@ final class SidebarViewController: UITableViewController {
         // contentConfiguration can clear the cell's AX identity; re-assert so XCUITest `app.cells["thread-…"]` finds it.
         // Keep default cell traits (do not set .button — that moves the element out of `app.cells`).
         cell.isAccessibilityElement = true
-        cell.accessibilityLabel = c.text
+        cell.accessibilityLabel = title.spoken
         cell.accessibilityIdentifier = "thread-\(t.displayTitle)"
         return cell
     }
@@ -118,9 +120,9 @@ final class SidebarViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
         let t = rows[indexPath.row]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            let rename = UIAction(title: "重命名", image: UIImage(systemName: "pencil")) { _ in self?.rename(t) }
+            let rename = UIAction(title: "重命名", image: Glyph.rename.actionImage) { _ in self?.rename(t) }
             rename.accessibilityIdentifier = "menu-rename"
-            let delete = UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in self?.confirmDelete(t) }
+            let delete = UIAction(title: "删除", image: Glyph.delete.actionImage, attributes: .destructive) { _ in self?.confirmDelete(t) }
             delete.accessibilityIdentifier = "menu-delete"
             return UIMenu(children: [rename, delete])
         }

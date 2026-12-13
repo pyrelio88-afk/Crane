@@ -2,8 +2,9 @@
  * UX 第 2 批 · 一键导入 Claude Code / Codex / CC Switch 已有配置：先预览（地址、模型、Key 末 4 位），勾选后导入。
  * Core 只读对方的文件；完整 Key 不经过界面，导入时由 Core 直接写进 Crane 的密钥库。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../../lib/api.ts";
+import { quotaPanelUpdate } from "../../lib/quota-panel.ts";
 import { useAppStore } from "../../store/app-store.ts";
 import { Dialog } from "../../components/ui/Dialog.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -33,16 +34,18 @@ export function LocalImportDialog({ open, onClose, onImported }: { open: boolean
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [scan, rescan] = useState(0);
+  const scanStatus = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     if (!open) return;
     let live = true;
-    setPreview(null); setError(""); setResult(null);
+    setPreview(null); setError(""); setResult(null); setChosen(new Set());
     apiFetch<Preview>("/api/import/local-configs")
       .then((p) => { if (!live) return; setPreview(p); setChosen(new Set(p.candidates.filter(selectable).map((c) => c.id))); })
       .catch((e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
-  }, [open]);
+  }, [open, scan]);
 
   const run = async () => {
     setBusy(true); setError("");
@@ -58,15 +61,20 @@ export function LocalImportDialog({ open, onClose, onImported }: { open: boolean
 
   const toggle = (id: string) => setChosen((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const list = preview?.candidates ?? [];
+  const noCandidate = preview !== null && !list.some(selectable);
+  const canStartDirectly = !result && (noCandidate || (preview === null && Boolean(error)));
 
   return (
     <Dialog open={open} onClose={onClose} title="导入已有配置" maxWidth="max-w-2xl" trackOverlay>
       <div className="space-y-3 text-sm">
         <p className="text-xs leading-relaxed text-[var(--fg-2)]">
-          只读取本机 Claude Code、Codex、CC Switch 的配置文件，不会修改它们。Key 只保存到 Crane 的密钥库，这里只显示末 4 位；账号登录态（订阅、ChatGPT 登录）不会迁移。
+          仅读取本机 Claude Code、Codex 和 CC Switch 配置。Key 仅存 Crane 密钥库，只显示末 4 位。不迁移登录状态。
         </p>
-        {!preview && !error && <p className="text-xs text-[var(--fg-2)]">正在查找…</p>}
-        {preview && !list.length && <p className="text-xs text-[var(--fg-2)]">没有找到可导入的配置（~/.claude、~/.codex、~/.cc-switch）。</p>}
+        <p ref={scanStatus} role={!preview && error ? "alert" : "status"} tabIndex={-1}
+          className={`text-xs focus-visible:outline-2 ${!preview && error ? "text-[var(--err)]" : "text-[var(--fg-2)]"}`}>
+          {preview ? (list.length ? `找到 ${list.length} 项配置。` : "没有找到可导入的配置。")
+            : error || "正在查找…"}
+        </p>
         {preview?.problems.map((p) => <p key={p.source} className="text-xs text-[var(--warn)]">{SOURCE_LABEL[p.source as Candidate["source"]] ?? p.source}：{p.message}</p>)}
         {list.length > 0 && <ul className="max-h-[50vh] space-y-2 overflow-auto">
           {list.map((c) => (
@@ -90,10 +98,19 @@ export function LocalImportDialog({ open, onClose, onImported }: { open: boolean
           <p className="font-medium">已导入 {result.imported.length} 项</p>
           {result.skipped.map((s) => <p key={s.id} className="text-[var(--fg-2)]">跳过：{list.find((c) => c.id === s.id)?.name ?? s.id}（{s.reason}）</p>)}
         </div>}
-        {error && <p role="alert" className="text-xs text-[var(--err)]">{error}</p>}
-        <div className="flex justify-end gap-2 pt-1">
+        {preview && error && <p role="alert" className="text-xs text-[var(--err)]">{error}</p>}
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
           <Button size="sm" variant="ghost" onClick={onClose}>{result ? "关闭" : "取消"}</Button>
-          {!result && <Button size="sm" variant="primary" disabled={!chosen.size} loading={busy} onClick={() => void run()}>导入所选（{chosen.size}）</Button>}
+          {canStartDirectly ? <>
+            <Button size="sm" onClick={() => {
+              scanStatus.current?.focus();
+              rescan((n) => n + 1);
+            }}>重新查找</Button>
+            <Button size="sm" variant="primary" onClick={() => {
+              onClose();
+              useAppStore.setState(quotaPanelUpdate("vault"));
+            }}>添加 API 渠道</Button>
+          </> : !result && <Button size="sm" variant="primary" disabled={!chosen.size} loading={busy} onClick={() => void run()}>导入所选（{chosen.size}）</Button>}
         </div>
       </div>
     </Dialog>

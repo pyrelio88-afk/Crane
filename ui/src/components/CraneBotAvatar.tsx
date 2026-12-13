@@ -9,13 +9,14 @@ import { BehindAccessory, CrownPatch, PlushSizeCtx } from "../avatar/plushAccess
 import { accessoryLod, crownScale, lensHeight, strokeFloor, visibleAccessories, type AccessoryLod } from "../avatar/accessoryLod.ts";
 import { CRANE_GEOMETRY, CraneEye, CraneFigure, craneFigureHref, craneHidesAccessories, craneLod, craneVariantFor } from "../avatar/craneFigure.tsx";
 import { CranePivot } from "../avatar/craneRig.tsx";
-import { gazeToward, prefersReducedMotion, subscribePointer } from "../avatar/pointer.ts";
+import { gazeToward, subscribePointer } from "../avatar/pointer.ts";
 import { ensureIdleMotionCss, idleActionsFor } from "../avatar/idleActions.ts";
 import { startIdleActions } from "../avatar/idleScheduler.ts";
-import { useAppReduceMotion } from "../avatar/motionPrefs.ts";
+import { useAvatarReaction, useAvatarStill, useTurnRig } from "../avatar/turnRig.ts";
+import type { Gesture } from "../avatar/turnPose.ts";
 import "./crane-avatar.css";
 
-export type CraneBotStatus = "online" | "busy" | "attention" | "offline" | "error";
+type CraneBotStatus = "online" | "busy" | "attention" | "offline" | "error";
 
 export const CRANE_STATUS_LABEL: Record<CraneBotStatus, string> = {
   online: "在线",
@@ -332,11 +333,14 @@ export function eyeColorFor(body: string): string {
   return 1.05 / (value + 0.05) > (value + 0.05) / (luminance("#121212") + 0.05) ? "#ffffff" : "#121212";
 }
 
-export { avatarPointerSubscribers, gazeToward, prefersReducedMotion } from "../avatar/pointer.ts";
+export { avatarPointerSubscribers, gazeToward } from "../avatar/pointer.ts";
+export { prefersReducedMotion } from "../lib/use-media-query.ts";
 
 /* ------------------------------------------------------------------ component */
 
 export interface CraneBotAvatarProps extends AvatarStyle {
+  /** Stable snapshot for one foreground turn or welcome. Replaces the ambient engine. */
+  gesture?: Gesture;
   seed: string;
   name?: string;
   shape?: string | null;
@@ -364,19 +368,18 @@ export interface CraneBotAvatarProps extends AvatarStyle {
 
 export function CraneBotAvatar({
   seed, name, shape, color, avatar, avatarExpression = "calm", avatarAccessory, avatarAccessories, size = 36, status = null, thinking = false, streaming = false, follow = "near", poke = 0, still = false,
-  greetOnMount = false, ring = "var(--crane-avatar-ring, var(--surface))", className = "", label,
+  gesture, greetOnMount = false, ring = "var(--crane-avatar-ring, var(--surface))", className = "", label,
 }: CraneBotAvatarProps) {
   const isDark = useAppStore((state) => state.resolvedTheme) === "dark";
   const host = useRef<HTMLSpanElement>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const inst = useRef<AvatarInstance | null>(null);
   const uid = useId().replace(/:/g, "");
-  const [reduced, setReduced] = useState(prefersReducedMotion);
-  // 动画迭代: the system's reduced motion and the app's 「减少动态」 both mean a still frame (no blink either)
-  const appReduce = useAppReduceMotion();
-  const isStatic = still || reduced || appReduce;
+  const paused = useAvatarStill(still);
+  const isStatic = paused || !!gesture; // The legacy engine must never write to a gesturing face.
   const mode = motionMode(false, isStatic);
-  const photo = avatar && avatar.startsWith("data:image/") ? avatar : null;
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const photo = avatar?.startsWith("data:image/") && avatar !== failedPhoto ? avatar : null;
   const seal = parseSealSpec(avatar);
   const hasCustomArtwork = Boolean(photo || seal);
   const spec = parseBotAvatarSpec(avatar ?? null);
@@ -389,16 +392,7 @@ export function CraneBotAvatar({
   // Size-adaptive accessories: what is drawn at this size (the selection itself is unchanged).
   const lod = accessoryLod(size);
   const isCrane = shapeId === "crane"; // the felt figure: no accessory overlays (selection kept), its own eyelid rig
-  const craneLayered = isCrane && !hasCustomArtwork && mode === "full" && craneLod(size) === "full"; // 动画迭代: moving parts
   const shown = isCrane && craneHidesAccessories ? [] : visibleAccessories(selectedAccessories, size);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => setReduced(query.matches);
-    query.addEventListener?.("change", sync);
-    return () => query.removeEventListener?.("change", sync);
-  }, []);
 
   // av4: one shared rAF engine for every avatar (blink, saccades, breath, fidgets, doze, springs).
   useEffect(() => {
@@ -469,16 +463,7 @@ export function CraneBotAvatar({
     return () => { unsubscribe(); if (inst.current) inst.current.inputs.gaze = null; };
   }, [isStatic, hasCustomArtwork, follow, thinking, size]);
 
-  // Poke / greet: engine reaction; data-poke stays as a marker for the surface.
-  useEffect(() => {
-    if ((!poke && !greetOnMount) || isStatic) return;
-    const el = host.current;
-    if (!el) return;
-    el.setAttribute("data-poke", String(poke));
-    inst.current?.react(poke ? "poke" : "hop");
-    const done = setTimeout(() => el.removeAttribute("data-poke"), 700);
-    return () => { clearTimeout(done); el.removeAttribute("data-poke"); };
-  }, [poke, isStatic, greetOnMount]);
+  useAvatarReaction(host, inst, isStatic, poke, greetOnMount);
 
   const onEnter = () => { const i = inst.current; if (!i || mode !== "full") return; i.inputs.hovered = true; i.activity(); i.maybeBlink(0.4); };
   const onLeave = () => { const i = inst.current; if (!i) return; i.inputs.hovered = false; i.inputs.lean = 0; if (follow !== "global") i.inputs.gaze = null; };
@@ -512,6 +497,9 @@ export function CraneBotAvatar({
   const frame = plushFrameScale(geo.fit);
   const [failedHref, setFailedHref] = useState<string | null>(null);
   const bitmapOk = failedHref !== bodyHref;
+  const plush = !hasCustomArtwork && bitmapOk ? shapeId : null;
+  const once = useTurnRig(host, seed, size, gesture, paused, plush, accKey);
+  const craneLayered = plush === "crane" && craneLod(size) === "full" && (mode === "full" || once);
   useLayoutEffect(() => { ensurePlushTint(plushTone, plushVariant); }, [plushTone, plushVariant]);
   const shapeEls = () => geo.parts.map((part, index) => part.kind === "circle" ? <circle key={index} cx={part.cx} cy={part.cy} r={part.r} /> : <path key={index} d={part.d} />);
   const behind = BEHIND_ORDER.filter((item) => shown.includes(item) && (item !== "crane-wing" || !shown.includes("crane-wings")));
@@ -532,8 +520,12 @@ export function CraneBotAvatar({
       data-crane-rig={craneLayered ? "layers" : undefined}
       data-avatar-kind={photo ? "photo" : undefined}
       data-size-class={size <= 40 ? "sm" : undefined}
-      data-static={isStatic ? "true" : "false"}
-      data-motion={mode}
+      data-static={isStatic && !once ? "true" : "false"}
+      data-motion={once ? "once" : mode}
+      data-poke={once && greetOnMount ? poke : undefined}
+      data-phase={gesture?.phase}
+      data-rev={gesture?.rev}
+      data-beat={gesture && !once ? "none" : undefined}
       data-thinking={thinking ? "true" : "false"}
       data-streaming={streaming ? "true" : undefined}
       data-status={status ?? undefined}
@@ -550,7 +542,7 @@ export function CraneBotAvatar({
       }}
     >
       {photo ? (
-        <span className="crane-avatar-act"><img className="crane-avatar-photo" src={photo} alt="" draggable={false} /></span>
+        <span className="crane-avatar-act"><img className="crane-avatar-photo" src={photo} alt="" draggable={false} onError={() => setFailedPhoto(photo)} /></span>
       ) : seal ? (
         <span className="crane-avatar-seal" style={{ color: seal.color, fontSize: Math.max(9, Math.round(size * (seal.text.length > 1 ? 0.42 : 0.52))) }}>{seal.text}</span>
       ) : (<>

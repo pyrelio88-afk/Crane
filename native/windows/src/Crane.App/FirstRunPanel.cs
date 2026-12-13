@@ -80,7 +80,16 @@ internal sealed partial class FirstRunPanel : Grid
         _head.Text = all ? "三步都完成了" : $"三步开始使用 Crane · 还剩 {steps.Count - done} 步";
         _steps.Children.Clear();
         for (var i = 0; i < steps.Count; i++)
-            _steps.Children.Add(Ui.Id(new TextBlock { Text = (steps[i].Done ? "✓ " : $"{i + 1}. ") + steps[i].Title, Foreground = steps[i].Done ? Theme.TextTertiary : Theme.Text }, "firstrun:" + steps[i].Id, steps[i].Title + (steps[i].Done ? "（已完成）" : "")));
+        {
+            var step = steps[i];
+            var text = Ui.Id(new TextBlock
+            {
+                Text = (step.Done ? "" : $"{i + 1}. ") + step.Title,
+                Foreground = step.Done ? Theme.TextSecondary : Theme.Text,
+                TextWrapping = TextWrapping.Wrap,
+            }, "firstrun:" + step.Id, step.Title + (step.Done ? "（已完成）" : ""));
+            _steps.Children.Add(step.Done ? CraneGlyph.Beside(text, Glyph.Done) : text);
+        }
         _skip.Visibility = all ? Visibility.Collapsed : Visibility.Visible;
         _close.Visibility = all ? Visibility.Visible : Visibility.Collapsed;
         if (all) Save(FirstRun.State.Done); // 仍显示一次「完成」，直到用户关掉

@@ -1,5 +1,6 @@
 import { CraneBotAvatar } from "../../components/CraneBotAvatar.tsx";
 import { VendorBrandIcon } from "../../components/BrandIcons.tsx";
+import { MessageCircle } from "../../components/Icons.tsx";
 import type { BotFace } from "./model.ts";
 
 /**
@@ -14,7 +15,7 @@ export function RowFace({ face, size }: { face: BotFace; size: number }) {
     size={size} follow={false} still ring="var(--cr-side)" />;
 }
 
-/** The agent's official icon, unframed. */
-export function RowBrand({ brand, size }: { brand: string; size: number }) {
-  return <VendorBrandIcon idOrName={brand} size={size} framed={false} />;
+/** A thread without a known brand is a conversation, not a compute provider. Keep Bot badges independent. */
+export function RowBrand({ brand, size, thread }: { brand: string; size: number; thread?: boolean }) {
+  return <VendorBrandIcon idOrName={brand} size={size} framed={false} fallback={thread ? <MessageCircle /> : undefined} />;
 }

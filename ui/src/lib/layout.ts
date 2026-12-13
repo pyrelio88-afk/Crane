@@ -13,8 +13,9 @@ export interface PaneLayout {
 }
 
 export const LAYOUT_KEY = "crane_layout_v1";
+const DEFAULT_SIDE_WIDTH = 252;
 export const LAYOUT_DEFAULTS: Readonly<Record<LayoutMode, PaneLayout>> = {
-  code: { side: 280, bench: 380, sideOpen: true, benchOpen: false },
+  code: { side: DEFAULT_SIDE_WIDTH, bench: 380, sideOpen: true, benchOpen: false },
   bot: { side: 300, bench: 340, sideOpen: true, benchOpen: false },
 };
 const WIDTH_MIN = 160;
@@ -80,7 +81,7 @@ export function paneIds(mode: LayoutMode): { left: string; right: string } {
 
 /** Pixel limits shared by the drag handles; the two modes differ only in default widths. */
 export const PANE_LIMITS = {
-  code: { side: { min: 160, max: 680, default: 280 }, bench: { min: 260, max: 760, default: 380 } },
+  code: { side: { min: 160, max: 680, default: DEFAULT_SIDE_WIDTH }, bench: { min: 260, max: 760, default: 380 } },
   bot: { side: { min: 168, max: 640, default: 300 }, bench: { min: 260, max: 720, default: 340 } },
 } as const;
 /** Bot mode's collapsed left pane is an avatar rail (BotArk), not hidden. */

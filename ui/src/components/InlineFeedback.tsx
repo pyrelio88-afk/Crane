@@ -1,8 +1,13 @@
 import { describeError } from "../lib/error-copy.ts";
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "./Icons.tsx";
-import { useAppStore } from "../store/app-store.ts";
+import { useAppStore, type ToastItem } from "../store/app-store.ts";
+import { DRAWER_QUERY } from "../lib/layout.ts";
+import { useMediaQuery } from "../lib/use-media-query.ts";
 import { Button, IconButton, type ButtonSize, type ButtonVariant } from "./ui/Button.tsx";
+import { useReceiptGesture, type PreviousAction } from "./receipt-gesture.ts";
+import "./toast-layout.css";
 
 export type BannerTone = "error" | "warning" | "success" | "info";
 
@@ -260,22 +265,61 @@ export function ConfirmActionButton({
   );
 }
 
-function ToastCard({ toast, onDismiss }: { toast: ReturnType<typeof useAppStore.getState>["toasts"][number]; onDismiss: (id: string) => void }) {
+function ToastCard({ toast, dock, lastAction }: {
+  toast: ToastItem;
+  dock: HTMLDivElement | null;
+  lastAction: React.RefObject<PreviousAction | null>;
+}) {
+  const dismiss = useAppStore((s) => s.dismissToast);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<React.CSSProperties>();
   const [paused, setPaused] = useState(false);
   const Icon = TONE_ICON[toast.tone];
+  const messageId = React.useId();
 
+  const close = React.useCallback(() => {
+    const card = cardRef.current;
+    if (card?.contains(document.activeElement)) {
+      const target = card.closest("footer")?.querySelector<HTMLButtonElement>(".crane-shell-foot-main")
+        ?? document.getElementById("crane-nav-trigger");
+      target?.focus({ preventScroll: true });
+    }
+    dismiss(toast.id);
+  }, [dismiss, toast.id]);
+
+  // Only the presentation moves. An action such as a room Undo has its own real deadline;
+  // neither hovering it nor opening/closing the drawer may restart its clock.
+  const held = paused && !toast.onAction;
+  useEffect(() => setPaused(false), [dock, toast]);
   useEffect(() => {
     const ms = toast.durationMs ?? 4500;
-    if (paused || ms <= 0) return;
-    const t = setTimeout(() => onDismiss(toast.id), ms);
-    return () => clearTimeout(t);
-  }, [paused, toast.id, toast.durationMs, onDismiss]);
+    if (held || ms <= 0) return;
+    const timer = setTimeout(close, ms);
+    return () => clearTimeout(timer);
+  }, [held, toast, close]);
 
-  return (
+  const gesture = useReceiptGesture(toast, lastAction);
+  const activate = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!gesture.accept(event) || !useAppStore.getState().toasts.includes(toast)) return;
+    if (!dock && cardRef.current) {
+      // Computed layout retains fractional CSS pixels and excludes the entry animation.
+      const { width, height } = getComputedStyle(cardRef.current);
+      setAnchor({ minHeight: height, minWidth: `min(100%, ${width})` });
+    }
+    toast.onAction?.();
+    // The handler may already have exchanged this shortcut for in-place progress.
+    if (useAppStore.getState().toasts.includes(toast)) dismiss(toast.id);
+  };
+
+  const card = (
     <div
       role="status"
+      ref={cardRef}
+      aria-atomic="true"
       data-tone={toast.tone}
+      data-action={toast.actionLabel}
       className="crane-toast"
+      style={dock ? undefined : anchor}
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -284,14 +328,14 @@ function ToastCard({ toast, onDismiss }: { toast: ReturnType<typeof useAppStore.
       }}
     >
       <Icon aria-hidden={true} className="shrink-0" />
-      <span className="min-w-0 whitespace-normal break-words leading-snug">{toast.message}</span>
+      <span id={messageId} title={dock ? toast.message : undefined} className="min-w-0 whitespace-normal break-words leading-snug">{toast.message}</span>
       {toast.actionLabel && toast.onAction && (
         <button
           type="button"
-          onClick={() => {
-            toast.onAction?.();
-            onDismiss(toast.id);
-          }}
+          aria-describedby={messageId}
+          onPointerDown={gesture.onPointerDown}
+          onPointerCancel={gesture.onPointerCancel}
+          onClick={activate}
           className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)] hover:opacity-88"
         >
           {toast.actionLabel}
@@ -299,28 +343,29 @@ function ToastCard({ toast, onDismiss }: { toast: ReturnType<typeof useAppStore.
       )}
       <button
         type="button"
-        onClick={() => onDismiss(toast.id)}
+        onClick={close}
         aria-label="关闭通知"
+        aria-describedby={messageId}
         className="crane-banner-dismiss shrink-0"
       >
         <X />
       </button>
     </div>
   );
+  return dock ? createPortal(card, dock) : card;
 }
 
-/**
- * Floating top-center transient feedback pill stack with optional undo action (never shifts page layout).
- */
-export function ToastStack() {
+export function ToastStack({ drawerHost = null }: { drawerHost?: HTMLDivElement | null }) {
   const toasts = useAppStore((s) => s.toasts);
-  const dismissToast = useAppStore((s) => s.dismissToast);
-  if (!toasts.length) return null;
-
+  const navigationOpen = useAppStore((s) => s.navigationOpen);
+  const modalNavigation = useMediaQuery(DRAWER_QUERY) && navigationOpen;
+  const lastAction = useRef<PreviousAction | null>(null);
+  // Persistent receipts wait outside the focus trap; timed feedback belongs *inside* it.
+  const visible = modalNavigation ? toasts.filter((toast) => toast.durationMs !== 0) : toasts;
   return (
-    <div className="crane-toast-stack" aria-live="polite" aria-atomic="true">
-      {toasts.map((toast) => (
-        <ToastCard key={toast.id} toast={toast} onDismiss={dismissToast} />
+    <div className="crane-toast-stack" aria-live="polite">
+      {visible.map((toast) => (
+        <ToastCard key={toast.id} toast={toast} dock={modalNavigation ? drawerHost : null} lastAction={lastAction} />
       ))}
     </div>
   );

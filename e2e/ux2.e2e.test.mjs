@@ -98,3 +98,54 @@ test("Key 只在 Crane 的密钥库里：日志、审计、状态文件、Core �
   assert.ok(!core.log().includes(CODEX_KEY) && !core.log().includes(CLAUDE_KEY));
   metrics.keyLeakFiles = leaks.length;
 });
+
+test("360px 浅色和深色：空导入可重试，开启 API 渠道不经过网关", async () => {
+  const empty = await startCore();
+  try {
+    for (const colorScheme of ["light", "dark"]) {
+      const view = await browser.newPage({ viewport: { width: 360, height: 640 }, colorScheme, reducedMotion: "reduce" });
+      try {
+        const forbidden = [];
+        let scans = 0;
+        view.on("request", (req) => {
+          const path = new URL(req.url()).pathname;
+          if (req.method() === "GET" && path === "/api/import/local-configs") scans++;
+          if (req.method() !== "GET" && (path.includes("gateway") || path === "/api/import/local-configs")) forbidden.push(path);
+        });
+        await view.goto(empty.base);
+        const firstRun = view.getByRole("complementary", { name: "新手引导" });
+        await firstRun.getByRole("button", { name: "API 渠道", exact: true }).waitFor();
+        await firstRun.getByRole("button", { name: "原生账号", exact: true }).waitFor();
+        await firstRun.getByRole("button", { name: "导入已有配置" }).click();
+        const preview = view.getByRole("dialog", { name: "导入已有配置" });
+        await preview.getByText("没有找到可导入的配置。").waitFor();
+        await preview.getByRole("button", { name: "重新查找" }).press("Enter");
+        await preview.getByText("没有找到可导入的配置。").waitFor();
+        assert.equal(scans, 2);
+        assert.equal(await preview.getByRole("status").evaluate((el) => document.activeElement === el), true);
+        await preview.getByRole("button", { name: "添加 API 渠道" }).press("Enter");
+        const pool = view.getByRole("dialog", { name: /算力舱/ });
+        const formSubmit = pool.getByRole("button", { name: "添加 API 渠道", exact: true });
+        await formSubmit.waitFor();
+        assert.equal(await pool.getByRole("tab", { name: /API 渠道/ }).getAttribute("aria-selected"), "true");
+        const tabs = pool.getByRole("tablist");
+        assert.equal(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true);
+        for (const tab of await tabs.getByRole("tab").all()) {
+          const visibleLabel = (await tab.innerText()).trim();
+          assert.ok((await tab.getAttribute("aria-label"))?.includes(visibleLabel), visibleLabel);
+        }
+        assert.equal(await formSubmit.evaluate((el) => {
+          const purpose = el.closest("form")?.querySelector("fieldset");
+          return Boolean(purpose && purpose.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }), true);
+        assert.deepEqual(forbidden, []);
+        assert.equal(await view.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await shot(view, `16-empty-import-to-api-${colorScheme}`);
+      } finally {
+        await view.close();
+      }
+    }
+  } finally {
+    await empty.stop();
+  }
+});

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { apiFetch } from "../../lib/api.ts";
 import { useAppStore } from "../../store/app-store.ts";
 import { useSidebarSources } from "../../features/sidebar/sources.ts";
@@ -28,6 +28,7 @@ export function EvaluationRunnerModal() {
   const [revision, reload] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [projectId, setProject] = useState("");
+  const directoryHint = useId();
   const project = projects?.find((p) => p.id === projectId);
   const [prompt, setPrompt] = useState("");
   const [editing, configure] = useState(true);
@@ -120,14 +121,15 @@ export function EvaluationRunnerModal() {
             <button type="button" disabled={busy} aria-pressed={!split} onClick={() => setSplit(false)}>同题对比</button>
             <button type="button" disabled={busy} aria-pressed={split} onClick={() => setSplit(true)}>分工协作</button>
           </div>
-          <select className="crane-field" aria-label="运行目录" disabled={busy} value={projectId} onChange={(e) => setProject(e.target.value)}>
+          <select className="crane-field" aria-label="运行目录" aria-describedby={directoryHint} disabled={busy} value={projectId} onChange={(e) => setProject(e.target.value)}>
             <option value="">各角色默认目录</option>
             {projectId && !project && <option value={projectId}>项目不可用</option>}
-            {projects?.map((p) => <option key={p.id} value={p.id}>{p.name} · 独立 Worktree</option>)}
+            {projects?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </div>
-        <p>{projectId ? "每个角色使用独立 Git 工作树，仅包含已提交内容。创建失败时不会回退到原目录。"
-          : "默认目录可能重叠。并行修改代码时，请选择 Git 项目以隔离改动。"}</p>
+        <p id={directoryHint}>{project
+          ? "独立 Git 工作树，仅包含已提交内容。创建失败不会回退到原目录。"
+          : projectId ? "项目不可用，请重新选择运行目录。" : "默认目录可能重叠。并行改代码时，请选择 Git 项目。"}</p>
         {loadError && <div className="parallel-row"><span role="alert">{loadError}</span>
           <Button size="sm" onClick={() => reload(revision + 1)}>重新加载角色</Button></div>}
         <div className="crane-eval-roles" role="group" aria-label="参与对比的角色">
@@ -141,7 +143,7 @@ export function EvaluationRunnerModal() {
             </button>;
           })}
         </div>
-        <textarea disabled={busy} className="crane-field" rows={3} aria-label="并行评测提示词"
+        <textarea disabled={busy} className="crane-field" rows={3} aria-label="并行评测提示词" aria-keyshortcuts="Control+Enter Meta+Enter"
           placeholder={split ? "共同目标和约束，可留空并分别填写任务" : "输入所有角色要完成的任务…"}
           value={prompt} onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
@@ -155,7 +157,7 @@ export function EvaluationRunnerModal() {
         </label>)}</div>}
       </>}
       {(editing || busy) && <div className="parallel-row">
-        <span role="status">已选 {targets.length} 个角色{busy ? " · 关闭面板后继续运行" : " · Ctrl / ⌘ + Enter"}
+        <span role="status">已选 {targets.length} 个角色{busy ? " · 关闭面板后继续运行" : <span className="block sm:inline"> Ctrl / ⌘ + Enter</span>}
           {pending > 0 && ` · ${pending} 个等待审批`}</span>
         {stoppable.length > 1 && <Button onClick={() => stoppable.forEach((r) => void cancel(r))}>停止运行中的任务</Button>}
         {editing && <Button variant="primary" disabled={busy || invalid || !!loadError || !!projectId && !project} onClick={() => void execute()}>

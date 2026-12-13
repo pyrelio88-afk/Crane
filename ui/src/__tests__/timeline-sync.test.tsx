@@ -1,3 +1,6 @@
+import { NavSlotsContext } from "../lib/nav-slots.ts";
+import { useSidebarSources } from "../features/sidebar/sources.ts";
+import { buildSidebar } from "../features/sidebar/model.ts";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -301,6 +304,31 @@ describe("AgentModeWorkspace timeline sync & fallback", () => {
     localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("keeps repo-only and ambiguous default bindings in Recent without losing worktree metadata", async () => {
+    vi.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
+    const threads = ["standalone", "legacy", "filed"].map(sessionId => ({ roleId: "coder", sessionId, title: sessionId }));
+    const bindings = threads.map(({ sessionId }, i) => ({
+      threadKey: "coder/" + sessionId, projectId: "default", projectScope: ["repo-v1", undefined, "project-v1"][i],
+      mode: "worktree", worktreePath: "/workspace/" + sessionId, repoPath: "/repo",
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/projects") return jsonResponse({ projects: [{ id: "default", name: "Actual project" }] });
+      if (url === "/api/roles") return jsonResponse([{ id: "coder", name: "Coder" }]);
+      if (url === "/api/worktrees") return jsonResponse({ bindings });
+      if (url === "/api/threads") return jsonResponse(threads);
+      if (url === "/api/tickets") return jsonResponse({ ticket: "test-ticket" });
+      if (url.includes("/events")) return jsonResponse({ running: false, epoch: "test-epoch", hasMore: false, events: [] });
+      return jsonResponse({});
+    }));
+    render(<NavSlotsContext.Provider value={{ code: null, bot: null, search: "" }}><AgentModeWorkspace /></NavSlotsContext.Provider>);
+    await waitFor(() => expect(useSidebarSources.getState().code?.threads).toHaveLength(3));
+    const source = useSidebarSources.getState().code!;
+    const rows = buildSidebar({ ...source, bots: [], rooms: [], now: 0 });
+    expect(rows.projects[0].entries.map(row => row.id)).toEqual(["coder/filed"]);
+    expect(rows.recents.map(row => row.id).sort()).toEqual(["coder/legacy", "coder/standalone"]);
+    expect(source.threads.find(row => row.sessionId === "standalone")?.worktree).toEqual(bindings[0]);
   });
 
   it("toggles the selected Code terminal with Ctrl+J and Ctrl+Backquote only while Code is active", async () => {

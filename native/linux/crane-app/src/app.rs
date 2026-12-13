@@ -14,7 +14,7 @@ use crane_client::CoreClient;
 use gtk::{gio, glib};
 use serde_json::{json, Value};
 
-use crate::{bench, conversation, sidebar};
+use crate::{bench, conversation, glyph, glyph::Glyph, sidebar};
 
 /// Results from worker threads.
 pub enum Msg {
@@ -104,7 +104,7 @@ impl App {
         sidebar_list.add_css_class("navigation-sidebar");
         sidebar_list.update_property(&[gtk::accessible::Property::Label("会话列表")]);
         let side_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&sidebar_list).build();
-        let new_btn = gtk::Button::from_icon_name("list-add-symbolic");
+        let new_btn = glyph::button(Glyph::Compose);
         new_btn.set_tooltip_text(Some("新建会话"));
         new_btn.update_property(&[gtk::accessible::Property::Label("新建会话")]);
         let side_header = adw::HeaderBar::new();
@@ -123,10 +123,10 @@ impl App {
         conv_pages.set_vexpand(true);
         conv_pages.add_child(&conv_scroll);
         let title = adw::WindowTitle::new("Crane", "");
-        let top_btn = gtk::Button::from_icon_name("go-top-symbolic");
+        let top_btn = glyph::button(Glyph::Earliest);
         top_btn.set_tooltip_text(Some("跳到最早"));
         top_btn.update_property(&[gtk::accessible::Property::Label("跳到最早")]);
-        let bottom_btn = gtk::Button::from_icon_name("go-bottom-symbolic");
+        let bottom_btn = glyph::button(Glyph::Latest);
         bottom_btn.set_tooltip_text(Some("回到最新"));
         bottom_btn.update_property(&[gtk::accessible::Property::Label("回到最新")]);
         let header = adw::HeaderBar::new();
@@ -160,7 +160,8 @@ impl App {
         split.set_content(Some(&content_page));
         split.set_min_sidebar_width(260.0);
 
-        let status = adw::StatusPage::builder().title("正在启动 Crane Core…").icon_name("content-loading-symbolic").build();
+        let status = adw::StatusPage::builder().title("正在启动 Crane Core…").build();
+        status.set_child(Some(&glyph::icon(Glyph::Waiting, 48)));
         let stack = gtk::Stack::new();
         stack.add_named(&status, Some("status"));
         stack.add_named(&split, Some("main"));
@@ -279,7 +280,7 @@ impl App {
             Msg::CoreReady(Err(e)) => {
                 self.status.set_title("Crane Core 没有启动");
                 self.status.set_description(Some(&e));
-                self.status.set_icon_name(Some("dialog-warning-symbolic"));
+                self.status.set_child(Some(&glyph::icon(Glyph::Warning, 48)));
                 bench::fail(&e);
             }
             Msg::Threads(Ok(rows)) => {

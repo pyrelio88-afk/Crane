@@ -32,12 +32,12 @@ final class CraneMacSidebarUITests: XCTestCase {
         // pin: the row moves to the top and carries the pin mark
         row.rightClick()
         app.menuItems["menu-pin"].click()
-        XCTAssertTrue(wait(row, valueContains: "📌"), "pinned mark shown")
+        XCTAssertTrue(wait(row, valueContains: "已置顶"), "pin state announced")
 
         // mark handled
         row.rightClick()
         app.menuItems["menu-settle"].click()
-        XCTAssertTrue(wait(row, valueContains: "✓"), "handled mark shown")
+        XCTAssertTrue(wait(row, valueContains: "已置顶，已处理"), "both states survive row reuse")
 
         // search narrows the list
         let search = app.searchFields["sidebar-search"]

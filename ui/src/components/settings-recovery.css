@@ -1,0 +1,33 @@
+/* Keep the first panel action in view, without changing plugin tabs or other dialogs. */
+@media (max-height: 350px) {
+  :root:not(#\#) dialog :has(+ [data-dialog-body] > .crane-system-settings) {
+    padding: var(--cr-sp-1) var(--cr-sp-2) 0;
+  }
+  :root:not(#\#) dialog [data-dialog-body]:has(> .crane-system-settings) {
+    padding: var(--cr-sp-1) var(--cr-sp-2);
+  }
+  .crane-system-settings > [role="tablist"] { margin-bottom: var(--cr-sp-1); }
+}
+@media (max-width: 520px) {
+  /* Use the space left after dialog padding and let enlarged labels reflow in DOM order. */
+  .crane-system-settings { container: settings / inline-size; }
+  .crane-system-settings > [role="tablist"] {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) minmax(0, 3fr);
+  }
+  @container settings (width < 17rem) {
+    .crane-system-settings > [role="tablist"] {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    }
+  }
+  @container settings (width < 13.75rem) {
+    .crane-system-settings > [role="tablist"] { grid-template-columns: minmax(0, 1fr); }
+  }
+  .crane-system-settings > [role="tablist"] > [role="tab"] {
+    padding-inline: 2px;
+    white-space: normal;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+}

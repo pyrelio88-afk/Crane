@@ -30,6 +30,7 @@ import ai.crane.core.string
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -177,7 +178,14 @@ class ParityUiTest {
         waitTag("import_dialog")
         // CI 的 Core 用户目录是空的：预览如实说没有可导入的配置
         waitTag("import_empty")
-        compose.onNodeWithTag("import_confirm").assertIsNotEnabled()
+        compose.onNodeWithTag("import_confirm").assertDoesNotExist()
+        compose.tap("import_retry")
+        waitTag("import_empty")
+        compose.onNodeWithTag("import_confirm").assertDoesNotExist()
+        compose.tap("import_add_channel")
+        goneTag("import_dialog")
+        waitTag("channel_create")
+        compose.onNodeWithTag("channel_create").assertIsNotEnabled()
     }
 
     @Test fun firstRunCardFollowsCoreFactsAndSkipIsRemembered() {
@@ -205,6 +213,26 @@ class ParityUiTest {
 @RunWith(AndroidJUnit4::class)
 class FirstRunGuideUiTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun disconnectedScanCanRetryWithoutPretendingTheComputerIsEmpty() {
+        lateinit var model: AppModel
+        var closed = false
+        compose.setContent {
+            model = androidx.lifecycle.viewmodel.compose.viewModel()
+            CraneTheme(false) { LocalImportDialog(model) { closed = true } }
+        }
+        compose.onNodeWithTag("import_error").assertExists()
+        compose.onNodeWithTag("import_empty").assertDoesNotExist()
+        compose.onNodeWithTag("import_confirm").assertDoesNotExist()
+        compose.tap("import_retry")
+        compose.onNodeWithTag("import_error").assertExists()
+        compose.onNodeWithTag("import_add_channel").assertDoesNotExist()
+        compose.runOnIdle {
+            assertNull(model.message)
+            assertFalse(closed)
+            assertEquals(Screen.Servers, model.top)
+        }
+    }
 
     @Test fun showsEachStepStateAndRoutesActions() {
         UiPrefs.zh = false

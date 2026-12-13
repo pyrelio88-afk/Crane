@@ -5,6 +5,8 @@ import { FieldError, InlineBanner } from "./InlineFeedback.tsx";
 import { Button } from "./ui/Button.tsx";
 
 export function PairingGate({ onPaired }: { onPaired: () => void }) {
+  const codeId = useId();
+  const deviceId = useId();
   const codeErrorId = useId();
   const codeInputRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState(() => extractPairCodeFromLocation());
@@ -56,21 +58,20 @@ export function PairingGate({ onPaired }: { onPaired: () => void }) {
   };
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg)] p-9">
-      <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--line-2)] bg-[var(--panel)] p-9">
-        <div className="mb-7 flex items-center gap-4">
+    <main className="flex h-full w-full items-center-safe justify-center overflow-y-auto bg-[var(--bg)] p-4 sm:p-9">
+      <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--line-2)] bg-[var(--panel)] p-5 sm:p-9">
+        <div className="mb-6 flex items-center gap-3">
           <img src="/icon.png" alt="Crane" className="h-12 w-12 object-contain" />
-          <div>
-            <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--fg)]">局域网 / 远程设备配对</h1>
-          </div>
+          <h1 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--fg)]">设备配对</h1>
         </div>
 
         <form noValidate onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--fg-2)]">配对码</label>
+            <label htmlFor={codeId} className="mb-1.5 block text-xs font-medium text-[var(--fg-2)]">配对码</label>
             <div className="relative">
               <KeyRound className="pointer-events-none absolute left-3 top-2.5 text-[var(--fg-3)]" />
               <input
+                id={codeId}
                 ref={codeInputRef}
                 type="text"
                 autoFocus
@@ -92,8 +93,9 @@ export function PairingGate({ onPaired }: { onPaired: () => void }) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[var(--fg-2)]">设备名称</label>
+            <label htmlFor={deviceId} className="mb-1.5 block text-xs font-medium text-[var(--fg-2)]">设备名称</label>
             <input
+              id={deviceId}
               type="text"
               value={deviceName}
               onChange={(e) => setDeviceName(e.target.value)}
@@ -113,6 +115,6 @@ export function PairingGate({ onPaired }: { onPaired: () => void }) {
           </Button>
         </form>
       </div>
-    </div>
+    </main>
   );
 }

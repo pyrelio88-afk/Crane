@@ -1,6 +1,7 @@
 //! Conversation list: `GtkListView` over a `gio::ListStore` of `ThreadRow`s (boxed), single selection.
 
 use adw::prelude::*;
+use crate::glyph::{self, Glyph};
 use crane_client::models::ThreadRow;
 use gtk::{gio, glib, pango};
 
@@ -13,9 +14,8 @@ pub fn factory() -> gtk::SignalListItemFactory {
         row.set_margin_bottom(8);
         row.set_margin_start(10);
         row.set_margin_end(10);
-        let dot = gtk::Label::new(None);
+        let dot = glyph::canvas(16);
         dot.add_css_class("crane-dot");
-        dot.set_width_chars(1);
         let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
         text.set_hexpand(true);
         let title = gtk::Label::new(None);
@@ -36,7 +36,7 @@ pub fn factory() -> gtk::SignalListItemFactory {
         let Some(item) = obj.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(row), Some(data)) = (item.child().and_downcast::<gtk::Box>(), item.item().and_downcast::<glib::BoxedAnyObject>()) else { return };
         let t = data.borrow::<ThreadRow>();
-        let dot = row.first_child().and_downcast::<gtk::Label>().unwrap();
+        let dot = row.first_child().and_downcast::<gtk::DrawingArea>().unwrap();
         let text = dot.next_sibling().and_downcast::<gtk::Box>().unwrap();
         let title = text.first_child().and_downcast::<gtk::Label>().unwrap();
         let sub = title.next_sibling().and_downcast::<gtk::Label>().unwrap();
@@ -44,19 +44,20 @@ pub fn factory() -> gtk::SignalListItemFactory {
         title.set_text(&display);
         let pending = t.pending_approvals.unwrap_or(0);
         let (mark, state) = if pending > 0 {
-            ("●", format!("{pending} 项待审批"))
+            (Some(Glyph::Approval), format!("{pending} 项待审批"))
         } else if t.running == Some(true) {
-            ("◌", "运行中".to_string())
+            (Some(Glyph::Running), "运行中".to_string())
         } else if t.pinned == Some(true) {
-            ("•", "已置顶".to_string())
+            (Some(Glyph::Pin), "已置顶".to_string())
         } else {
-            (" ", String::new())
+            (None, String::new())
         };
-        dot.set_text(mark);
+        glyph::bind(&dot, mark);
         let kind = if t.is_room() { "群聊" } else { t.role.as_deref().unwrap_or("会话") };
         sub.set_text(&if state.is_empty() { kind.to_string() } else { format!("{kind} · {state}") });
         // What AT-SPI (dogtail) sees: one accessible label per row.
         item.set_accessible_label(&display);
+        item.set_accessible_description(&state);
     });
     f
 }

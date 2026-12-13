@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -117,7 +118,9 @@ fun ChatScreen(model: AppModel, screen: Screen.Chat) {
                     if (total > 0) listState.scrollToItem(total - 1)
                 }
             }, modifier = Modifier.testTag("jump_earliest")) { Text(tr("最早", "Oldest"), fontSize = 13.sp) }
-            TextButton(onClick = { showMore = true }, modifier = Modifier.testTag("chat_more")) { Text("⋯", fontSize = 18.sp) }
+            IconButton(onClick = { showMore = true }, modifier = Modifier.testTag("chat_more")) {
+                CraneGlyph(Glyph.More, tr("更多会话操作", "More conversation actions"), side = 20)
+            }
         }
         if (chat.unauthorized) Text(tr("此手机授权已失效，请重新配对。", "This phone was revoked. Pair it again to reconnect."), color = c.error, modifier = Modifier.padding(horizontal = 12.dp))
         chat.error?.let { err ->
@@ -273,8 +276,14 @@ private fun BlockView(b: Block, roleName: String, codeBg: androidx.compose.ui.gr
                     .combinedClickable(onClick = { onTool(t) }, onLongClick = onLong)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                val mark = when (t.ok) { true -> "✓"; false -> "✗"; null -> "…" }
-                Text("$mark ${t.name}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when (t.ok) {
+                        true -> CraneGlyph(Glyph.Success, tr("成功", "Succeeded"))
+                        false -> CraneGlyph(Glyph.Failure, tr("失败", "Failed"), color = c.error)
+                        null -> CraneGlyph(Glyph.Waiting, tr("等待结果", "Waiting for result"))
+                    }
+                    Text(t.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
                 if (t.args.isNotEmpty()) Text(t.args, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, color = c.onSurfaceVariant)
                 t.output?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 3, color = c.onSurfaceVariant) }
             }
@@ -353,11 +362,19 @@ private fun TodoPanel(chat: ChatController) {
     var open by remember { mutableStateOf(false) }
     val done = items.count { it.status == "done" }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(8.dp)) {
-        Text(tr("当前待办 ", "Tasks ") + "$done/${items.size}" + if (open) "  ▲" else "  ▼", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { open = !open })
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("当前待办 ", "Tasks ") + "$done/${items.size}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            if (open) CraneGlyph(Glyph.Collapse, tr("收起", "Collapse")) else CraneGlyph(Glyph.Expand, tr("展开", "Expand"))
+        }
         if (open) for (it in items) {
-            val mark = when (it.status) { "done" -> "● "; "in_progress" -> "◐ "; else -> "○ " }
-            val col = when (it.status) { "done" -> CraneColors.Ok; "in_progress" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurfaceVariant }
-            Text(mark + it.text, fontSize = 12.sp, color = col)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                when (it.status) {
+                    "done" -> CraneGlyph(Glyph.Done, tr("已完成", "Done"))
+                    "in_progress" -> CraneGlyph(Glyph.InProgress, tr("进行中", "In progress"), color = MaterialTheme.colorScheme.primary)
+                    else -> CraneGlyph(Glyph.Todo, tr("未开始", "Not started"))
+                }
+                Text(it.text, fontSize = 12.sp)
+            }
         }
     }
 }

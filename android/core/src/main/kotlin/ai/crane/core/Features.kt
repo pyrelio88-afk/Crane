@@ -19,6 +19,18 @@ object FirstRun {
     fun allDone(steps: List<Step>) = steps.all { it.done }
 }
 
+/** 只有扫描成功且没有来源异常时，空列表才表示“没找到”。 */
+class LocalImportPreview(data: JsonObject) {
+    val candidates = data.objects("candidates")
+    val problems = data.objects("problems")
+    val valid = data.arr("candidates")?.size == candidates.size
+    val empty = valid && candidates.isEmpty() && problems.isEmpty()
+    val selectableIds = candidates.filter { it.bool("importable") && !it.bool("duplicate") }
+        .mapNotNull { it.str("id")?.takeIf(String::isNotBlank) }.toSet()
+
+    fun selectedIds(chosen: Collection<String>): List<String> = selectableIds.filter { it in chosen }
+}
+
 /** 执行方式：供应商（API 渠道 pool:… 或 CLI cli:…）→ 账号 → 模型。 */
 object Execution {
     val usableAuth = setOf("signed_in", "unknown")

@@ -29,7 +29,7 @@ const BOT_SOURCES = [
  * also opens the archived and snoozed views), one 「+」, one 「云栖台」（算力舱 + Bot 库） entry under 项目 and one bottom entry (设置); no Code/Bot split: the
  * main area and right panel are whatever the selected conversation renders.
  */
-export function UnifiedShell({ children }: { children: React.ReactNode }) {
+export function UnifiedShell({ children, drawerFeedback }: { children: React.ReactNode; drawerFeedback?: React.Ref<HTMLDivElement> }) {
   const sideOpen = useAppStore((s) => s.sideOpen);
   const navigationOpen = useAppStore((s) => s.navigationOpen);
   const snoozed = useSidebarSources((s) => Boolean(s.code?.threads.some((thread) => thread.snoozedUntil)));
@@ -125,14 +125,14 @@ export function UnifiedShell({ children }: { children: React.ReactNode }) {
               <input ref={searchRef} type="search" aria-label="搜索对话" placeholder="搜索"
                 className="min-w-0 flex-1 bg-transparent text-xs text-[var(--fg)] outline-none placeholder:text-[var(--fg-3)]"
                 value={search} onChange={(event) => setSearch(event.target.value)}
-                onKeyDown={(event) => { if (event.key === "Escape" && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
+                onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && search) { event.preventDefault(); event.stopPropagation(); setSearch(""); } }} />
               {search && <button type="button" className="crane-row-action" aria-label="清除搜索" title="清除搜索"
                 onClick={() => { setSearch(""); searchRef.current?.focus(); }}><X /></button>}
             </label>
             <SidebarFilterButton filter={filter} onChange={updateFilter} snoozed={snoozed} />
             {(sideOpen || isMobileNav) && <div className="relative">
               <button ref={plusTrigger} type="button" className="crane-round-btn crane-shell-plus" aria-label="新建" title="新建"
-                aria-haspopup="menu" aria-expanded={plusOpen} aria-controls="crane-shell-plus-menu" onClick={() => setPlusOpen((v) => !v)}>
+                aria-haspopup="menu" aria-expanded={plusOpen} aria-controls={plusOpen ? "crane-shell-plus-menu" : undefined} onClick={() => setPlusOpen((v) => !v)}>
                 <Plus />
               </button>
               <Menu id="crane-shell-plus-menu" open={plusOpen} onClose={() => setPlusOpen(false)} triggerRef={plusTrigger} label="新建"
@@ -143,12 +143,17 @@ export function UnifiedShell({ children }: { children: React.ReactNode }) {
           <FilterChips filter={filter} onChange={updateFilter} />
           <div className="crane-shell-scroll min-h-0 flex-1 overflow-y-auto">
             <UnifiedSidebar search={search} folding={folding} filter={filter}
+              onReset={() => {
+                setSearch("");
+                if (filter.status !== "all" || filter.env !== "all") updateFilter({ status: "all", env: "all" });
+                searchRef.current?.focus();
+              }}
               slots={{ code: setCodeSlot, codeActions: setCodeActions, bot: setBotSlot, botActions: setBotActions }} />
           </div>
           <footer className="crane-nav-foot crane-shell-foot">
             <div className="relative min-w-0 flex-1">
               <button ref={settingsTrigger} type="button" className="crane-nav-foot-main crane-shell-foot-main" aria-haspopup="menu"
-                aria-expanded={settingsOpen} aria-controls="crane-shell-settings-menu" onClick={() => setSettingsOpen((v) => !v)}>
+                aria-expanded={settingsOpen} aria-controls={settingsOpen ? "crane-shell-settings-menu" : undefined} onClick={() => setSettingsOpen((v) => !v)}>
                 <CraneSettings aria-hidden />
                 <span className="min-w-0 flex-1 truncate text-left">设置</span>
               </button>
@@ -167,6 +172,7 @@ export function UnifiedShell({ children }: { children: React.ReactNode }) {
 
               </Menu>
             </div>
+            <div ref={drawerFeedback} className="crane-toast-dock" aria-live="polite" />
           </footer>
         </aside>
         <div className="crane-left-resize"><ResizablePane cssVar="--side-w" defaultWidth={PANE_LIMITS.code.side.default} minWidth={PANE_LIMITS.code.side.min} maxWidth={PANE_LIMITS.code.side.max} direction="left" persistMode="code" ariaLabel="调整侧栏宽度" controls={paneIds("code").left} onCollapse={() => useAppStore.getState().toggleSidebar(false)} /></div>

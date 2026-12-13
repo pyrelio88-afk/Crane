@@ -110,7 +110,10 @@ class CoreApi(val client: CoreClient) {
 
     // ---- 首次引导：一键导入电脑上已有的 Claude Code / Codex / CC Switch 配置 ----
     fun localConfigs(): JsonObject = client.get("/api/import/local-configs") as JsonObject
-    fun importLocalConfigs(ids: List<String>): JsonObject = client.call("POST", "/api/import/local-configs", json("ids" to ids), readTimeoutMs = 60_000) as JsonObject
+    fun importLocalConfigs(ids: List<String>): JsonObject {
+        require(ids.isNotEmpty() && ids.none(String::isBlank)) { "Choose a configuration to import." }
+        return client.call("POST", "/api/import/local-configs", json("ids" to ids), readTimeoutMs = 60_000) as JsonObject
+    }
 
     // ---- 代码工作区：工作树绑定 / git 状态 / diff / 暂存 / 提交 / 推送 / 终端 / PR ----
     private fun wt(key: String) = "/api/worktrees/" + enc(key)

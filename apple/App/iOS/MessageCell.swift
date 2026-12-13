@@ -36,6 +36,7 @@ final class MessageCell: UITableViewCell {
         rowId = item.id
         kind = item.kind
         textView.attributedText = content
+        textView.accessibilityLabel = item.kind == .tool ? Glyph.tool(item.ok).status : nil
         if item.isStreaming {
             styler = StreamStyler()
             _ = styler.append(item.text)

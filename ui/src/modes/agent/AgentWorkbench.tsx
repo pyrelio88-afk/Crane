@@ -1,5 +1,5 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ExternalLink, FileCode, GitCommit, GitCompare, GitPullRequest, MessageSquarePlus, Minus, Plus, RefreshCw, Undo2, X, SquareTerminal } from "../../components/Icons.tsx";
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, ExternalLink, FileCode, GitCommit, GitCompare, GitPullRequest, MessageSquarePlus, Plus, RefreshCw, Undo2, X, SquareTerminal } from "../../components/Icons.tsx";
 import { apiFetch, connectTicketSSE } from "../../lib/api.ts";
 import { paneIds } from "../../lib/layout.ts";
 import { newId } from "../../lib/ids.ts";
@@ -7,7 +7,7 @@ import { readWorkspacePreference, writeWorkspacePreference } from "../../lib/wor
 import { useAppStore } from "../../store/app-store.ts";
 import { ConfirmActionButton, InlineBanner } from "../../components/InlineFeedback.tsx";
 import { Button, IconButton } from "../../components/ui/Button.tsx";
-import { parseUnifiedDiff } from "./diff.worker.ts";
+import { readDiff } from "./read-diff.ts";
 import { DiffFileTree, type DiffTreeFile } from "./DiffFileTree.tsx";
 import type { TerminalOutputLine } from "./TerminalOutput.tsx";
 import { pruneExitedTerminals, stableTerminalNumbers } from "../../lib/terminal-chips.ts";
@@ -15,33 +15,30 @@ import { useTerminalTypeAhead } from "./terminal-keys.ts";
 import { middleEllipsisPath } from "../../lib/path-ellipsis.ts";
 import type { ParsedDiffFile, ReviewCommentItem, ThreadSummaryItem } from "./types.ts";
 const TerminalOutput = lazy(() => import("./TerminalOutput.tsx"));
+type WorkbenchCheck = { id: number; name?: string; ok?: boolean; output?: string };
+type GitChange =
+  | { action: "stage" | "unstage" | "discard"; target: { path: string } | { patch: string } }
+  | { action: "commit"; target: { message: string; amend: boolean } }
+  | { action: "push"; target: Record<string, never> };
+const pendingLabel = {
+  stage: "正在暂存", unstage: "正在取消暂存", discard: "正在丢弃改动", commit: "正在提交", push: "正在推送",
+};
+
+function checkRow(check: WorkbenchCheck) {
+  const status = check.ok === true ? "" : check.ok === false ? "失败 · " : "结果待确认 · ";
+  return <details key={check.id}>
+    <summary className={`cursor-pointer break-all py-1 ${check.ok === false ? "text-[var(--err)]" : "text-[var(--fg-2)]"}`}>
+      {status}{check.name || `检查 #${check.id}`}
+    </summary>
+    <pre className="max-h-36 overflow-auto whitespace-pre-wrap">{check.output || "无输出"}</pre>
+  </details>;
+}
+
 type TerminalSummary = { id: string; running: boolean; cwd?: string };
 interface GitStatus {
   git?: boolean;
   branch?: string;
   entries?: Array<{ path: string; staged?: boolean; unstaged?: boolean }>;
-}
-
-async function readDiff(raw: string, signal: AbortSignal): Promise<ParsedDiffFile[]> {
-  if (!raw || typeof Worker === "undefined") return parseUnifiedDiff(raw);
-  try {
-    signal.throwIfAborted();
-    const worker = new Worker(new URL("./diff.worker.ts", import.meta.url), { type: "module" });
-    try {
-      return await new Promise<ParsedDiffFile[]>((resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        worker.onmessage = (event: MessageEvent<{ files: ParsedDiffFile[] }>) => resolve(event.data.files);
-        worker.onerror = reject;
-        worker.onmessageerror = reject;
-        worker.postMessage({ id: 1, rawDiff: raw });
-      });
-    } finally {
-      worker.terminate();
-    }
-  } catch {
-    signal.throwIfAborted();
-    return parseUnifiedDiff(raw);
-  }
 }
 
 export function AgentWorkbench({
@@ -64,7 +61,7 @@ export function AgentWorkbench({
   onIssueThreadCreated?: (created: any) => void;
   terminalDock?: boolean;
   onClose?: () => void;
-  checks?: Array<{ id: number; name?: string; ok?: boolean; output?: string }>;
+  checks?: WorkbenchCheck[];
   asideRef?: React.RefObject<HTMLElement | null>;
   drawerOpen?: "true" | "false";
   /** R17.6: rendered inside CodeSidePanel's tool tab (no own aside, no own header). */
@@ -75,14 +72,24 @@ export function AgentWorkbench({
   const [stagedFiles, setStagedFiles] = useState<ParsedDiffFile[]>([]);
   const [selectedDiff, setSelectedDiff] = useState("");
   const [patchSide, setPatchSide] = useState<"staged" | "unstaged">("unstaged");
-  const [gitPending, setGitPending] = useState(false);
+  const [gitPending, setGitPending] = useState<GitChange["action"] | null>(null);
   const gitMutation = useRef(false);
   const [gitLoad, setGitLoad] = useState<"loading" | "ready" | "error">("loading");
   const gitRequest = useRef<AbortController | null>(null);
   const [commitMsg, setCommitMsg] = useState("");
   const [amend, setAmend] = useState(false);
-  const [commentTarget, setCommentTarget] = useState<{ file: string; line: number; snippet: string } | null>(null);
+  const commentOpener = useRef<HTMLButtonElement>(null);
+  const commentInput = useRef<HTMLInputElement>(null);
+  const [commentTarget, setCommentTarget] = useState<{
+    file: string; line: number; snippet: string; staged: boolean; hunk: number; row: number;
+  } | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
+  useLayoutEffect(() => {
+    if (!commentTarget) return;
+    const input = commentInput.current;
+    input?.focus({ preventScroll: true });
+    input?.form?.scrollIntoView?.({ block: "nearest" });
+  }, [commentTarget]);
 
   // Forge / Issues
   const [prs, setPrs] = useState<any[]>([]);
@@ -172,23 +179,35 @@ export function AgentWorkbench({
   /** Shared by both git-discard guards: discarding loses work, so the armed confirm is solid danger like the thread-delete confirm (R1h S-1). */
   const discardGuard = { confirmLabel: "确认丢弃", confirmLook: { variant: "danger", size: "sm" }, disabled: !canMutateGit } as const;
 
-  async function changeFile(action: "stage" | "unstage" | "discard", target: { path: string } | { patch: string }) {
+  async function changeGit({ action, target }: GitChange) {
     if (!threadKey || gitMutation.current || gitLoad !== "ready") return;
+    if (action === "commit" && !target.amend && !target.message.trim()) {
+      setError("请输入提交说明，或勾选「追加到上次提交」");
+      return;
+    }
     gitMutation.current = true;
-    setGitPending(true);
+    setGitPending(action);
+    setNotice(null);
     setError(null);
     try {
-      await apiFetch(`/api/worktrees/${encodeURIComponent(threadKey)}/${action}`, {
+      const result = await apiFetch<{ sha?: string }>(`/api/worktrees/${encodeURIComponent(threadKey)}/${action}`, {
         method: "POST",
-        signal: AbortSignal.timeout(15_000),
+        ...(action === "push" || action === "commit" ? {} : { signal: AbortSignal.timeout(15_000) }),
         body: JSON.stringify(target),
       });
-      await refreshGit();
+      if (action === "commit") {
+        setCommitMsg("");
+        setNotice(`已提交 ${result.sha?.slice(0, 7) ?? ""}`.trim());
+      } else if (action === "push") {
+        setNotice("已推送到远端");
+      }
+      if (action !== "push") await refreshGit();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "无法更新工作区");
+      const fallback = action === "push" ? "推送失败" : action === "commit" ? "提交失败" : "无法更新工作区";
+      setError(error instanceof Error ? error.message : fallback);
     } finally {
       gitMutation.current = false;
-      setGitPending(false);
+      setGitPending(null);
     }
   }
 
@@ -372,43 +391,77 @@ export function AgentWorkbench({
     );
   }
 
-  function renderBody() {
-    if (!thread) return null;
-    return <>
-      <InlineBanner tone="success" dense message={notice} onDismiss={() => setNotice(null)} className="mx-3 mt-2" />
-      <InlineBanner tone="error" dense message={error} onDismiss={() => setError(null)} className="mx-3 mt-2" />
+  function closeComment() {
+    setCommentTarget(null);
+    setCommentDraft("");
+    if (commentOpener.current?.isConnected) commentOpener.current.focus();
+  }
 
-      {activeTab === "diff" && (
-        <div {...(terminalDock ? {} : { id: "crane-code-tabpanel", role: "tabpanel", "aria-labelledby": `crane-code-tab-${activeTab}` })} data-code-panel="diff" className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            <dl className="flex flex-wrap gap-x-6 gap-y-2" aria-label="工作区改动概况">
-              <div className="flex min-w-0 items-baseline gap-2">
-                <dt className="shrink-0 text-[var(--fg-3)]">环境</dt>
-                <dd className="truncate font-medium">{thread.worktree ? `Worktree · ${thread.worktree.branch}` : gitStatus?.branch ? `本地 · ${gitStatus.branch}` : "本地目录"}</dd>
+  function renderDiff() {
+    if (!thread) return null;
+    const branch = thread.worktree ? `Worktree · ${thread.worktree.branch}` : gitStatus?.branch ? `本地 · ${gitStatus.branch}` : "本地目录";
+    const attention = checks.filter((check) => check.ok !== true);
+    const passed = checks.filter((check) => check.ok === true);
+    const targetLine = commentTarget && selectedPatch?.hunks[commentTarget.hunk]?.lines[commentTarget.row];
+    const inline = commentTarget && commentTarget.file === selectedPath && commentTarget.staged === showingStaged &&
+      targetLine && targetLine.text === commentTarget.snippet && (targetLine.newNo ?? targetLine.oldNo ?? 0) === commentTarget.line;
+    const editor = commentTarget && (
+      <form aria-label="行级批注" className="space-y-2 py-2 font-sans"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!commentDraft.trim()) return;
+          onAddReviewComment({
+            id: `rc-${newId()}`, file: commentTarget.file, line: commentTarget.line,
+            snippet: commentTarget.snippet, comment: commentDraft.trim(), createdAt: Date.now(),
+          });
+          closeComment();
+          setNotice("已添加到输入框待发送");
+        }}>
+        {!inline && <p className="break-all font-mono text-[11px]">{commentTarget.file}:{commentTarget.line}</p>}
+        <input ref={commentInput} type="text" value={commentDraft}
+          aria-label={`批注 ${commentTarget.file}:${commentTarget.line}`}
+          onChange={(event) => setCommentDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeComment(); }
+          }}
+          placeholder="输入审阅修改要求…" className="crane-field" />
+        <div className="flex flex-wrap justify-end gap-1.5">
+          <Button onClick={closeComment} size="sm">取消</Button>
+          <Button type="submit" variant="primary" size="sm" disabled={!commentDraft.trim()}>
+            <MessageSquarePlus aria-hidden /> 插入输入栏
+          </Button>
+        </div>
+      </form>
+    );
+    return (
+        <div role="tabpanel" data-code-panel="diff" className="flex flex-1 flex-col overflow-hidden"
+          {...(embedded ? { "aria-label": "Diff" } : { id: "crane-code-tabpanel", "aria-labelledby": "crane-code-tab-diff" })}>
+          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 [&>.crane-diff-tree]:max-h-[min(16rem,24dvh)]!">
+            <dl className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1" aria-label="工作区改动概况">
+              <div className="min-w-0 flex-1">
+                <dt className="sr-only">环境</dt>
+                <dd className="truncate font-medium" title={branch}>{branch}</dd>
               </div>
-              {changedFiles.length > 0 && <div className="flex min-w-0 items-baseline gap-2">
-                <dt className="shrink-0 text-[var(--fg-3)]">改动</dt>
-                <dd className="tabular-nums font-medium">
-                    <span className="text-[var(--ok)]">+{changedFiles.reduce((n, f) => n + (f.added ?? 0), 0)}</span>{" "}
-                    <span className="text-[var(--err)]">−{changedFiles.reduce((n, f) => n + (f.removed ?? 0), 0)}</span>
-                    <span className="text-[var(--fg-2)]"> · {changedFiles.length} 个文件</span>
+              {changedFiles.length > 0 && <div>
+                <dt className="sr-only">改动</dt>
+                <dd className="space-x-1.5 font-medium tabular-nums">
+                  <span className="text-[var(--fg-2)]">{changedFiles.length} 个文件</span>
+                  <span className="text-[var(--ok)]">+{changedFiles.reduce((n, f) => n + (f.added ?? 0), 0)}</span>
+                  <span className="text-[var(--err)]">−{changedFiles.reduce((n, f) => n + (f.removed ?? 0), 0)}</span>
                 </dd>
               </div>}
             </dl>
-            {checks.length > 0 && <section aria-label="检查结果" className="space-y-1.5">
-              <h3 className="font-medium text-[var(--fg-2)]">检查结果</h3>
-              {checks.map((check) => <details key={check.id} className="py-2">
-                <summary className={check.ok ? "text-[var(--ok)]" : "text-[var(--err)]"}>{check.ok ? "已通过" : "失败"} · {check.name}</summary>
-                <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap">{check.output}</pre>
-              </details>)}
-            </section>}
             {gitLoad === "error" && <InlineBanner dense>
               <div className="flex flex-wrap items-center gap-2">
-                <span>无法加载工作区改动</span>
+                <span>无法加载工作区改动{changedFiles.length > 0 && "，当前显示上次结果"}</span>
                 <Button size="sm" onClick={() => void refreshGit()}>重试</Button>
               </div>
             </InlineBanner>}
-            {gitLoad === "loading" && !changedFiles.length && <p role="status" className="text-[var(--fg-2)]">正在读取工作区改动…</p>}
+            {gitLoad === "loading" ? (
+              <p role="status" className="text-[var(--fg-2)]">{changedFiles.length ? "正在刷新工作区改动…" : "正在读取工作区改动…"}</p>
+            ) : gitPending && <p role="status" className="text-[var(--fg-2)]">{pendingLabel[gitPending]}…</p>}
+            {attention.length > 0 && <section aria-label="检查结果">{attention.map(checkRow)}</section>}
             {gitLoad === "ready" && !changedFiles.length && (
               <div className="px-4 py-10 text-center text-xs text-[var(--fg-2)]">
                 {gitStatus && gitStatus.git === false
@@ -420,53 +473,48 @@ export function AgentWorkbench({
               setSelectedDiff(path);
               setPatchSide("unstaged");
             }} />}
-            {selectedEntry && (
-              <div className="space-y-1.5">
-                {[selectedEntry].map((ent) => (
-                  <div key={ent.path} className="crane-code-file flex items-center justify-between gap-2">
-                    <span className="crane-code-file-path"><span className="crane-code-file-status" data-staged={ent.staged ? "true" : "false"} aria-hidden>{ent.staged ? "S" : "M"}</span><span className="truncate">{ent.path}</span></span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!canMutateGit}
-                        onClick={() => void changeFile(ent.staged ? "unstage" : "stage", { path: ent.path })}
-                        className="inline-flex items-center gap-1 rounded-full bg-[var(--cr-fill)] px-2.5 py-0.5 text-[11px] hover:bg-[var(--cr-hover)]"
-                      >
-                        {ent.staged ? <Minus /> : <Plus />}
-                        <span>{ent.staged ? "取消暂存" : "暂存"}</span>
-                      </button>
-                      {ent.staged && ent.unstaged && <button type="button" disabled={!canMutateGit}
-                        className="rounded-full bg-[var(--cr-fill)] px-2.5 py-0.5 text-[11px] hover:bg-[var(--cr-hover)]"
-                        onClick={() => void changeFile("stage", { path: ent.path })}>暂存全部</button>}
-                      <ConfirmActionButton
-                        ariaLabel={`丢弃 ${ent.path} 未提交改动`}
-                        title="丢弃该文件未提交改动"
-                        {...discardGuard}
-                        className="inline-flex items-center gap-0.5 rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[11px] text-[var(--err)] hover:bg-[var(--cr-hover)]"
-                        onConfirm={() => changeFile("discard", { path: ent.path })}
-                      >
-                        <Undo2 />
-                      </ConfirmActionButton>
-                    </div>
-                  </div>
-                ))}
+            {passed.length > 0 && <details className="text-[var(--fg-2)]">
+              <summary className="cursor-pointer py-1">{passed.length} 项检查已通过</summary>
+              <div className="pl-3">{passed.map(checkRow)}</div>
+            </details>}
+
+            {selectedPath && <div key={selectedPath} className="space-y-1.5">
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <h3 className="min-w-0 truncate font-mono text-[11px] font-semibold" title={selectedPath} aria-label={selectedPath}>
+                  {middleEllipsisPath(selectedPath)}
+                </h3>
+                {selectedPatch && <span className="shrink-0 text-[11px] tabular-nums">
+                  <span className="text-[var(--ok)]">+{selectedPatch.added}</span>{" "}
+                  <span className="text-[var(--err)]">−{selectedPatch.removed}</span>
+                </span>}
               </div>
-            )}
+              {selectedEntry && <div role="group" aria-label={`文件操作 ${selectedPath}`} className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" disabled={!canMutateGit}
+                  onClick={() => void changeGit({ action: selectedEntry.staged ? "unstage" : "stage", target: { path: selectedPath } })}>
+                  {selectedEntry.staged ? "取消暂存" : "暂存"}
+                </Button>
+                {selectedEntry.staged && selectedEntry.unstaged && <Button size="sm" disabled={!canMutateGit}
+                  onClick={() => void changeGit({ action: "stage", target: { path: selectedPath } })}>暂存全部</Button>}
+                <ConfirmActionButton ariaLabel={`丢弃 ${selectedPath} 未提交改动`} title="丢弃该文件未提交改动"
+                  {...discardGuard} look={{ variant: "ghost", size: "sm" }}
+                  onConfirm={() => changeGit({ action: "discard", target: { path: selectedPath } })}>
+                  <Undo2 aria-hidden /> 丢弃
+                </ConfirmActionButton>
+              </div>}
+            </div>}
 
             {stagedPatch && unstagedPatch && <div role="group" aria-label="差异来源" className="flex gap-1">
-              <Button size="sm" aria-pressed={!showingStaged} onClick={() => setPatchSide("unstaged")}>未暂存</Button>
-              <Button size="sm" aria-pressed={showingStaged} onClick={() => setPatchSide("staged")}>已暂存</Button>
+              <Button size="sm" variant={!showingStaged ? "secondary" : "ghost"} aria-pressed={!showingStaged} onClick={() => setPatchSide("unstaged")}>
+                <Check aria-hidden className={showingStaged ? "invisible" : ""} />未暂存
+              </Button>
+              <Button size="sm" variant={showingStaged ? "secondary" : "ghost"} aria-pressed={showingStaged} onClick={() => setPatchSide("staged")}>
+                <Check aria-hidden className={showingStaged ? "" : "invisible"} />已暂存
+              </Button>
             </div>}
             {selectedPath && !selectedPatch?.hunks.length && gitLoad === "ready" &&
               <p className="text-[var(--fg-2)]">此文件没有可显示的逐行差异</p>}
             {(selectedPatch?.hunks.length ? [selectedPatch] : []).map((file) => (
               <div key={file.path} className="min-w-0 space-y-3">
-                <div className="flex items-center justify-between gap-2 px-2 py-2 font-mono text-[11px]">
-                  <span className="truncate font-semibold">{file.path}</span>
-                  <span className="shrink-0 text-[11px]">
-                    <span className="text-[var(--ok)]">+{file.added}</span> / <span className="text-[var(--err)]">-{file.removed}</span>
-                  </span>
-                </div>
                 {file.hunks.map((hunk, hIdx) => {
                   const hunkPatch = hunk.patch;
                   const hunkKey = `${file.path}:${hunk.header}:${hunkPatch.length}:${hunkPatch.slice(0, 24)}:${hunkPatch.slice(-24)}`;
@@ -475,19 +523,15 @@ export function AgentWorkbench({
                     <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2 font-mono text-[11px] text-[var(--fg-3)]">
                       <span className="min-w-0 truncate">{hunk.header}</span>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={!canMutateGit}
-                          onClick={() => void changeFile(showingStaged ? "unstage" : "stage", { patch: hunk.patch })}
-                          className="rounded-full bg-[var(--cr-fill)] px-2.5 py-0.5 text-[11px] text-[var(--fg)] hover:bg-[var(--cr-hover)]"
-                        >
+                        <Button size="sm" variant="ghost" disabled={!canMutateGit}
+                          onClick={() => void changeGit({ action: showingStaged ? "unstage" : "stage", target: { patch: hunk.patch } })}>
                           {showingStaged ? "取消暂存此块" : "暂存此块"}
-                        </button>
+                        </Button>
                         {!showingStaged && <ConfirmActionButton
                           ariaLabel={`丢弃修改块 ${hIdx + 1}`}
                           {...discardGuard}
-                          className="rounded-full bg-[var(--cr-fill)] px-2.5 py-0.5 text-[11px] text-[var(--err)] hover:bg-[var(--cr-hover)]"
-                          onConfirm={() => changeFile("discard", { patch: hunkPatch })}
+                          look={{ variant: "ghost", size: "sm" }}
+                          onConfirm={() => changeGit({ action: "discard", target: { patch: hunkPatch } })}
                         >
                           丢弃此块
                         </ConfirmActionButton>}
@@ -496,29 +540,34 @@ export function AgentWorkbench({
                     <div className="font-mono text-[11px] leading-[1.4]">
                       {hunk.lines.map((ln, lIdx) => {
                         const lineNo = ln.newNo ?? ln.oldNo ?? 0;
+                        const editing = Boolean(inline && commentTarget?.hunk === hIdx && commentTarget.row === lIdx);
                         return (
-                          <button
-                            key={lIdx}
-                            type="button"
-                            onClick={() => {
-                              setCommentTarget({ file: file.path, line: lineNo, snippet: ln.text });
-                              setCommentDraft("");
-                            }}
-                            title="点击添加行级审阅批注"
-                            className={`flex w-full text-left hover:bg-[var(--hover)] ${
-                              ln.type === "add"
-                                ? "bg-[var(--ok)]/12"
-                                : ln.type === "del"
-                                ? "bg-[var(--err)]/12"
-                                : ""
-                            }`}
-                          >
-                            <span className="w-8 shrink-0 select-none px-1 text-right text-[11px] text-[var(--fg-3)]">{lineNo}</span>
-                            <span className="w-4 shrink-0 select-none text-center">
-                              {ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
-                            </span>
-                            <span className="flex-1 whitespace-pre-wrap break-all pr-2">{ln.text}</span>
-                          </button>
+                          <React.Fragment key={lIdx}>
+                            <button
+                              type="button" aria-expanded={editing}
+                              onClick={(event) => {
+                                if (editing || commentDraft.trim()) { commentInput.current?.focus(); return; }
+                                commentOpener.current = event.currentTarget;
+                                setCommentTarget({ file: file.path, line: lineNo, snippet: ln.text, staged: showingStaged, hunk: hIdx, row: lIdx });
+                                setCommentDraft("");
+                              }}
+                              title="点击添加行级审阅批注"
+                              className={`flex min-h-6 w-full items-baseline text-left hover:bg-[var(--hover)] ${
+                                ln.type === "add"
+                                  ? "bg-[var(--ok)]/12"
+                                  : ln.type === "del"
+                                  ? "bg-[var(--err)]/12"
+                                  : ""
+                              }`}
+                            >
+                              <span className="w-8 shrink-0 select-none px-1 text-right text-[11px] text-[var(--fg-3)]">{lineNo}</span>
+                              <span className="w-4 shrink-0 select-none text-center">
+                                {ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
+                              </span>
+                              <span className="flex-1 whitespace-pre-wrap break-all pr-2">{ln.text}</span>
+                            </button>
+                            {editing && editor}
+                          </React.Fragment>
                         );
                       })}
                     </div>
@@ -528,97 +577,30 @@ export function AgentWorkbench({
               </div>
             ))}
 
-            {commentTarget && (
-              <section className="space-y-3 pt-2" aria-label="行级批注">
-                <h3 className="flex items-center gap-2 font-mono text-[11px] font-medium text-[var(--fg)]">
-                  <MessageSquarePlus /><span className="min-w-0 truncate" title={`${commentTarget.file}:${commentTarget.line}`}>批注 {commentTarget.file}:{commentTarget.line}</span>
-                </h3>
-                <input
-                  type="text"
-                  autoFocus
-                  value={commentDraft}
-                  onChange={(e) => setCommentDraft(e.target.value)}
-                  placeholder="输入审阅修改要求…"
-                  className="crane-field"
-                />
-                <div className="flex justify-end gap-1.5">
-                  <Button onClick={() => setCommentTarget(null)} size="sm">
-                    取消
-                  </Button>
-                  <Button
-                    onClick={() => {
-                      if (!commentDraft.trim()) return;
-                      onAddReviewComment({
-                        id: `rc-${Date.now()}`,
-                        file: commentTarget.file,
-                        line: commentTarget.line,
-                        snippet: commentTarget.snippet,
-                        comment: commentDraft.trim(),
-                        createdAt: Date.now(),
-                      });
-                      setCommentTarget(null);
-                      setNotice("已添加到输入框待发送");
-                    }}
-                    variant="primary" size="sm"
-                  >
-                    <Check /> 插入输入栏
-                  </Button>
-                </div>
-              </section>
-            )}
+            {!inline && editor}
           </div>
 
           {/* Commit & Push Footer (only visible when working tree has changes) */}
           {Boolean(gitStatus?.entries?.length) && (
-          <div className="space-y-2.5 border-t border-[var(--line)] bg-[var(--surface)] p-4">
+          <div className="space-y-2 border-t border-[var(--line)] bg-[var(--surface)] p-3">
             <input
               type="text"
-              value={commitMsg}
+              aria-label="提交说明" disabled={gitPending === "commit"} value={commitMsg}
               onChange={(e) => setCommitMsg(e.target.value)}
               placeholder="输入提交说明…"
               className="crane-field"
             />
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--fg-2)]">
-                <input type="checkbox" checked={amend} onChange={(e) => setAmend(e.target.checked)} />
+                <input type="checkbox" disabled={gitPending === "commit"} checked={amend} onChange={(e) => setAmend(e.target.checked)} />
                 <span>追加到上次提交</span>
               </label>
               <div className="flex gap-1.5">
-                <Button
-                  onClick={async () => {
-                    if (!amend && !commitMsg.trim()) {
-                      setError("请输入提交说明，或勾选「追加到上次提交」");
-                      return;
-                    }
-                    setError(null);
-                    try {
-                      const res = await apiFetch<{ sha: string }>(`/api/worktrees/${encodeURIComponent(thread.key)}/commit`, {
-                        method: "POST",
-                        body: JSON.stringify({ message: commitMsg, amend }),
-                      });
-                      setCommitMsg("");
-                      setNotice(`已提交 ${res.sha.slice(0, 7)}`);
-                      await refreshGit();
-                    } catch (err: any) {
-                      setError(err?.message || "提交失败");
-                    }
-                  }}
-                  variant="primary" size="sm"
-                >
-                  <GitCommit /> 提交
+                <Button disabled={!canMutateGit} variant="primary" size="sm"
+                  onClick={() => void changeGit({ action: "commit", target: { message: commitMsg, amend } })}>
+                  <GitCommit aria-hidden /> 提交
                 </Button>
-                <Button
-                  onClick={async () => {
-                    setError(null);
-                    try {
-                      await apiFetch(`/api/worktrees/${encodeURIComponent(thread.key)}/push`, { method: "POST", body: "{}" });
-                      setNotice("已推送到远端");
-                    } catch (err: any) {
-                      setError(err?.message || "推送失败");
-                    }
-                  }}
-                  size="sm"
-                >
+                <Button size="sm" disabled={!canMutateGit} onClick={() => void changeGit({ action: "push", target: {} })}>
                   推送
                 </Button>
               </div>
@@ -626,7 +608,16 @@ export function AgentWorkbench({
           </div>
           )}
         </div>
-      )}
+    );
+  }
+
+  function renderBody() {
+    if (!thread) return null;
+    return <>
+      <InlineBanner tone="success" dense message={notice} onDismiss={() => setNotice(null)} className="mx-3 mt-2" />
+      <InlineBanner tone="error" dense message={error} onDismiss={() => setError(null)} className="mx-3 mt-2" />
+
+      {activeTab === "diff" && renderDiff()}
 
       {activeTab === "forge" && (
         <div {...(terminalDock ? {} : { id: "crane-code-tabpanel", role: "tabpanel", "aria-labelledby": `crane-code-tab-${activeTab}` })} data-code-panel="forge" className="flex-1 space-y-5 overflow-y-auto p-4">
@@ -936,7 +927,7 @@ export function AgentWorkbench({
         <div className="crane-code-panel-head">
           <div className="crane-code-tabs" role="tablist" aria-label="变更与终端">
             {([
-              { id: "diff", label: "改动", icon: GitCompare, count: diffFiles.length || gitStatus?.entries?.length || 0 },
+              { id: "diff", label: "改动", icon: GitCompare, count: changedFiles.length },
               { id: "forge", label: "PR 与工单", icon: GitPullRequest, count: prs.length },
               { id: "terminal", label: "终端", icon: SquareTerminal, count: 0 },
             ] as const).map((t) => (

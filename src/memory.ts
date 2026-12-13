@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import type { Message } from "./types.ts";
 import type { MemoryFact, MemorySource, ToolMemory } from "./types/memory.ts";
 import { SessionLog } from "./session.ts";
+import { moveTogether } from "./room-files.ts";
+import { restoreArchivedSession, type SessionWitness } from "./session-archive.ts";
 import { redactText } from "./security/redact.ts";
 import { localDayKey } from "./local-date.ts";
 
@@ -331,9 +333,14 @@ export class Memory implements ToolMemory {
 
   /** True when this id was deleted (its log sits in sessions-trash/), so a stale client cannot resurrect it. */
   wasTrashed(sessionId: string): boolean {
-    this.sessionPath(sessionId); // validates the id
     if (existsSync(this.sessionPath(sessionId))) return false;
-    try { return readdirSync(join(this.dir, "sessions-trash")).some((n) => n.startsWith(`${sessionId}.`) && n.endsWith(".jsonl")); } catch { return false; }
+    try {
+      return readdirSync(join(this.dir, "sessions-trash")).some(n =>
+        n === sessionId + ".retired" || (n.startsWith(sessionId + ".") && n.endsWith(".jsonl")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw Object.assign(new Error("无法核对会话回收记录。"), { status: 409 });
+    }
   }
 
   /** Set (or clear with "") the title of a session. Returns the stored title. */
@@ -347,30 +354,36 @@ export class Memory implements ToolMemory {
   }
 
   /** Delete a session from the list. The bytes are moved to sessions-trash/, never destroyed. */
-  trashSession(sessionId: string): boolean {
+  trashSession(sessionId: string, generation?: string): boolean {
     const path = this.sessionPath(sessionId);
     if (!existsSync(path)) return false;
     const trash = join(this.dir, "sessions-trash");
     mkdirSync(trash, { recursive: true });
-    const stamp = `${Date.now()}-${randomUUID().slice(0, 8)}`;
-    renameSync(path, join(trash, `${sessionId}.${stamp}.jsonl`));
+    const stamp = generation ?? `${Date.now()}-${randomUUID().slice(0, 8)}`;
+    if (!/^[\w-]+$/.test(stamp) || existsSync(join(trash, `${sessionId}.${stamp}.jsonl`))) {
+      throw Object.assign(new Error("invalid or occupied trash generation"), { status: 409 });
+    }
+    const dest = join(trash, `${sessionId}.${stamp}`);
+    const moves: Array<[string, string]> = [[path, dest + ".jsonl"]];
     const out = this.outDir(sessionId);
-    if (existsSync(out)) renameSync(out, join(trash, `${sessionId}.${stamp}.out`));
+    if (existsSync(out)) moves.unshift([out, dest + ".out"]);
     const titles = this.sessionTitles();
-    if (titles[sessionId]) { delete titles[sessionId]; writeMemoryAtomic(this.sessionTitlesPath, JSON.stringify(titles, null, 2)); }
+    // Keep the id reserved even when the archive is temporarily unavailable after a partial
+    // project recovery. A restored live log always wins. No session contents in this marker.
+    const retired = join(trash, sessionId + ".retired");
+    if (generation && !existsSync(retired)) writeFileSync(retired, "", { flag: "wx", mode: 0o600, flush: true });
+    moveTogether(moves, true);
+    try {
+      if (titles[sessionId]) { delete titles[sessionId]; writeMemoryAtomic(this.sessionTitlesPath, JSON.stringify(titles, null, 2)); }
+    } catch (error) {
+      moveTogether(moves.reverse().map(([from, to]) => [to, from]));
+      throw error;
+    }
     return true;
   }
 
-  /** Bring the newest trashed copy of a session back (its output folder too). False when none is in sessions-trash/; 409 when the id is live again. */
-  restoreSession(sessionId: string): boolean {
-    const path = this.sessionPath(sessionId), trash = join(this.dir, "sessions-trash");
-    if (existsSync(path)) throw Object.assign(new Error(`session ${sessionId} already exists`), { status: 409 });
-    const name = (() => { try { return readdirSync(trash).filter((n) => n.startsWith(`${sessionId}.`) && n.endsWith(".jsonl")).sort().at(-1); } catch { return undefined; } })();
-    if (!name) return false;
-    renameSync(join(trash, name), path);
-    const out = join(trash, `${name.slice(0, -".jsonl".length)}.out`);
-    if (existsSync(out) && !existsSync(this.outDir(sessionId))) renameSync(out, this.outDir(sessionId));
-    return true;
+  restoreSession(sessionId: string, generation: string, title: string, witness: SessionWitness | undefined, commit?: () => void): boolean {
+    return restoreArchivedSession(this, sessionId, generation, title, witness, commit);
   }
 
   sessionIds(): string[] {

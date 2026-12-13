@@ -20,6 +20,7 @@ import "./styles/r179.css";
 import "./modes/bot/bot-inspector.css";
 import "./components/crane-avatar.css";
 import "./styles/system.css";
+import "./styles/desk.css";
 import { initSavedAppearance } from "./lib/appearance.ts";
 import { App } from "./App.tsx";
 import { installOverflowTitles } from "./lib/overflow-title.ts";

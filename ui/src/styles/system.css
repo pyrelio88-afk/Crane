@@ -52,15 +52,17 @@ code, kbd, pre, samp, .font-mono { font-family: var(--cr-font-mono); }
 }
 :root:not(#\#) dialog::backdrop { background-color: var(--cr-scrim); -webkit-backdrop-filter: none; backdrop-filter: none; }
 
-/* composer: a large container, hairline only */
+/* The writing surface has a persistent edge and gains a second, solid stroke on focus. */
 :root:not(#\#) .crane-composer-card, :root:not(#\#) .crane-bot-capsule-composer {
-  background: var(--cr-raised) !important;
-  border: 1px solid var(--cr-edge) !important;
+  background: color-mix(in srgb, var(--cr-raised) 68%, var(--cr-side)) !important;
+  border: 1px solid color-mix(in srgb, var(--cr-ink-2) 72%, var(--cr-raised)) !important;
   box-shadow: none !important;
   border-radius: var(--radius-lg) !important;
 }
 :root:not(#\#) .crane-composer-card:focus-within, :root:not(#\#) .crane-bot-capsule-composer:focus-within {
-  border-color: color-mix(in oklab, var(--cr-ink-1) 28%, transparent) !important;
+  border-color: var(--cr-accent) !important;
+  outline: 1px solid var(--cr-accent);
+  outline-offset: 0;
   box-shadow: none !important;
 }
 
@@ -79,6 +81,18 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 :root:not(#\#) [data-mode-stage] .crane-thread-toolbar {
   background: var(--cr-canvas) !important; box-shadow: none !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+/* Keep the thread title, branch context and tools together as the page scrolls. */
+[data-mode-stage="code"] .crane-thread-toolbar { border-block-end: 1px solid var(--cr-line); }
+[data-mode-stage="code"] .crane-thread-title { font-size: var(--cr-fs-5); }
+.crane-branchbar-env { flex: none; white-space: nowrap; }
+.crane-branchbar > :has(> .crane-branchbar-btn) { min-width: 60px; }
+.crane-branchbar .crane-branchbar-btn { max-width: min(220px, 100%); }
+@container (max-width: 560px) {
+  [data-mode-stage="code"] .crane-thread-toolbar { padding-block: 8px; padding-inline-end: var(--cr-sp-2); }
+  [data-mode-stage="code"] .crane-thread-title { font-size: var(--cr-fs-4); }
+  .crane-branchbar, .crane-branchbar .crane-branchbar-btn { gap: 4px; }
+  .crane-branchbar :is(.crane-branchbar-btn, .crane-branchbar-env) { padding-inline: 5px; }
 }
 /* Bot avatar: no box around the hero avatar; pinned tiles are flat (no outline card) */
 :root:not(#\#) .crane-bot-hero-btn, :root:not(#\#) .crane-bot-hero-btn:hover:not(:disabled) { border-color: transparent; background: transparent; }
@@ -110,9 +124,39 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 :root:not(#\#) .crane-composer-card { padding: var(--cr-sp-3) var(--cr-sp-4) !important; }
 :root:not(#\#) [data-mode-stage="bot"] .crane-bot-capsule-composer { padding: 9px 9px 9px 12px; }
 :root:not(#\#) .crane-composer-dock { padding-top: var(--cr-sp-3); padding-bottom: var(--cr-sp-4); }
-/* transcript: turn gap 20 → 30 (Code + Bot logs), paragraph spacing .55em → .8em */
-:root:not(#\#) .crane-transcript > :not([hidden]) ~ :not([hidden]),
-:root:not(#\#) .crane-stream-log > div > :not([hidden]) ~ :not([hidden]) { margin-top: 30px; }
+/* Keep a question closer to its answer than the next turn. Avoid stacking utility
+   margins and the log's spacing, especially below a wrapped sticky toolbar. */
+.crane-transcript > * { margin-block-end: 0; }
+.crane-transcript > * + * { margin-block-start: var(--cr-sp-2); }
+.crane-transcript > * + div:has(> .crane-user-bubble) { margin-block-start: var(--cr-sp-4); }
+.crane-transcript .crane-user-bubble { background: var(--cr-accent-soft) !important; }
+.crane-transcript .crane-empty-hero { padding: var(--cr-sp-6) var(--cr-sp-2); }
+.crane-transcript .crane-empty-title { font-size: var(--cr-fs-6); }
+.crane-transcript .crane-starter-chips {
+  display: grid;
+  width: min(100%, 430px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.crane-transcript .crane-starter-chip {
+  min-height: 36px;
+  justify-content: center;
+  font-size: var(--cr-fs-3);
+  color: var(--cr-ink-1);
+  text-wrap: balance;
+}
+@container (max-width: 470px) {
+  .crane-transcript .crane-starter-chips { grid-template-columns: minmax(0, 220px); }
+}
+.crane-transcript .crane-starter-chip:hover { border-color: var(--cr-accent) !important; }
+@media (max-width: 760px), (max-height: 640px) {
+  :root:not(#\#) [data-mode-stage="code"] .crane-composer-dock { padding-block: var(--cr-sp-1) var(--cr-sp-2); }
+  :root:not(#\#) [data-mode-stage="code"] .crane-composer-card { padding: var(--cr-sp-2) !important; }
+  .crane-transcript .crane-user-bubble { padding: 8px var(--cr-sp-2); }
+  .crane-transcript .crane-empty-hero { padding-block: var(--cr-sp-2); gap: var(--cr-sp-1); }
+  .crane-transcript .crane-empty-title { font-size: var(--cr-fs-5); }
+  .crane-transcript .crane-starter-chips { gap: var(--cr-sp-1); }
+}
+:root:not(#\#) .crane-stream-log > div:not(.crane-transcript) > :not([hidden]) ~ :not([hidden]) { margin-top: 30px; }
 :root:not(#\#) .prose-crane p, :root:not(#\#) .prose-crane ul, :root:not(#\#) .prose-crane ol { margin-block: 0.8em; }
 /* dialogs: head + body 24 */
 :root:not(#\#) dialog [data-dialog-body] { padding: var(--cr-sp-4); }
@@ -129,15 +173,16 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 :root:not(#\#) .crane-shell .crane-shell-nav { background: var(--cr-side); box-shadow: none; padding-inline: var(--cr-sp-1); }
 .crane-shell-stage > [data-mode-stage] { background: transparent; }
 .crane-shell-head { display: flex; align-items: center; gap: var(--cr-sp-1); padding: var(--cr-sp-1) var(--cr-sp-1) var(--cr-sp-1); }
-.crane-shell-search { flex: 1; min-width: 0; }
+.crane-shell-search { flex: 1; min-width: 0; background: var(--cr-raised); border-color: var(--cr-line); }
+.crane-shell-search:hover:not(:focus-within) { border-color: var(--cr-accent); }
 .crane-shell-plus { flex: none; }
 .crane-shell-scroll { display: flex; flex-direction: column; gap: var(--cr-sp-1); padding-bottom: var(--cr-sp-2); overflow-x: hidden; }
 .crane-shell-section-head {
   display: flex; width: 100%; align-items: center; gap: 6px; height: 30px; padding: 0 8px;
   border-radius: var(--radius-sm); font-size: var(--cr-fs-2); font-weight: 600; color: var(--cr-ink-2);
 }
-.crane-shell-section-head:hover { background: var(--cr-hover); color: var(--cr-ink-1); }
-.crane-shell-section-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.crane-shell-section-head:hover { background: var(--cr-fill); color: var(--cr-ink-1); }
+.crane-shell-section-head:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
 .crane-shell-slot[hidden] { display: none; }
 .crane-shell-slot:not([hidden]) { display: block; background: transparent; min-height: 0; }
 /* Re-hosted lists: no own frame, no own scroll — the column scrolls once. */
@@ -157,7 +202,8 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
   display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-sm);
   font-size: var(--cr-fs-3); color: var(--cr-ink-1); text-align: left; white-space: nowrap;
 }
-.crane-shell-menu-item:hover, .crane-shell-menu-item:focus-visible { background: var(--cr-hover); outline: none; }
+.crane-shell-menu-item:hover, .crane-shell-menu-item:focus-visible { background: var(--cr-hover); }
+.crane-shell-menu-item:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
 .crane-shell-menu-item svg { color: var(--cr-ink-2); flex: none; }
 .crane-shell-menu-item .crane-kbd { font-size: var(--cr-fs-1); color: var(--cr-ink-3); }
 .crane-bl-row-main { position: relative; }
@@ -216,6 +262,13 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 .crane-shell-rail .crane-bot-rail { width: 100%; margin: 0; padding: 0; background: transparent; }
 .crane-shell-rail .crane-bot-rail-item { width: 44px; height: 44px; }
 .crane-shell-rail .crane-bot-rail-item[data-active="true"]::before { left: -9px; }
+/* Keep the open dial still and clear of the pin above and selection bar on the left. */
+.crane-bot-rail-item > .crane-ui-status-dot {
+  position: absolute; right: 5px; bottom: 5px; pointer-events: none; animation: none;
+  background: var(--cr-side); outline: 2px solid var(--cr-side);
+}
+.crane-bot-rail-item > .crane-ui-status-dot::after { content: none; }
+@media (forced-colors: active) { .crane-bot-rail-item > .crane-ui-status-dot { background: Canvas; outline-color: Canvas; } }
 .crane-shell-menu-rail { top: 0; left: calc(100% + 8px); }
 @media (min-width: 761px) {
   .crane-workspace.crane-shell[data-side-open="false"] .crane-navigation { display: none; }
@@ -314,3 +367,34 @@ input, textarea, [contenteditable="true"] { caret-color: var(--cr-accent); }
 .crane-turn-review::before { content: ""; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--cr-ink-3); }
 .crane-turn-review[data-verdict="verified"]::before { background: var(--cr-ok); }
 .crane-turn-review[data-verdict="doubtful"]::before { background: var(--cr-err); }
+
+/* The chat column stretches to the workspace; budget draft lines against its
+   actual height, not the outer window. Keep extra banners reachable too. */
+.crane-bot-center:has(> .crane-bot-chat-dock) {
+  container-type: size;
+  overflow-y: auto;
+}
+@container bot-stage (height < 420px) {
+  [data-mode-stage="bot"] .crane-bot-center .crane-bot-chat-log { padding-block: 2px; }
+  :root:not(#\#) .crane-bot-chat-dock { padding-block: 4px; }
+  .crane-bot-chat-dock .crane-bot-composer-input {
+    /* Reserve room for the toolbar, jump rail, card and readable scrollback. */
+    max-height: clamp(38px, 100cqh - 200px, 8lh);
+  }
+}
+@container bot-stage (height < 196px) {
+  /* Reuse the end of the toolbar instead of taking a row from the transcript. */
+  .crane-bot-center:has(> .crane-bot-chat-dock) > .crane-bc-top {
+    min-height: 38px;
+    &:has(~ .crane-jump-rail[data-open="true"]) { padding-inline-end: 86px; }
+  }
+  .crane-bot-center:has(> .crane-bot-chat-dock) > .crane-jump-rail {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 2px;
+    width: 82px;
+    min-height: 38px;
+    padding: 0;
+  }
+  :root:not(#\#) .crane-bot-chat-dock .crane-bot-capsule-composer { padding-block: 2px !important; }
+}

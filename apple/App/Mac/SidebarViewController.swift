@@ -116,21 +116,14 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
         }
-        cell.textField?.stringValue = Self.decoratedTitle(t)
+        let title = ThreadTitle(t)
+        cell.textField?.attributedStringValue = title.text
+        cell.textField?.setAccessibilityValue(title.spoken)
         cell.textField?.textColor = t.settled == true ? .secondaryLabelColor : .labelColor
         // NSTableCellView itself is not an accessibility element (it is skipped in the AX tree); its text field is,
         // so the per-thread identifier goes there.
         cell.textField?.setAccessibilityIdentifier("thread-\(t.displayTitle)")
         return cell
-    }
-
-    static func decoratedTitle(_ t: ThreadRow) -> String {
-        var title = t.displayTitle
-        if t.isRoom { title = "# " + title }
-        if (t.pendingApprovals ?? 0) > 0 { title = "◆ " + title } else if t.isRunning { title = "● " + title }
-        if t.pinned == true { title = "📌 " + title }
-        if t.settled == true { title += " ✓" }
-        return title
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {

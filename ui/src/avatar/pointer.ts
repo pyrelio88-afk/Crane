@@ -22,10 +22,6 @@ export function subscribePointer(fn: PointerFn): () => void {
 }
 export const avatarPointerSubscribers = () => pointerFns.size;
 
-export function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 /** Gaze in [-1, 1] for a pointer at (x, y) relative to a rect; `reach` px is where it saturates. */
 export function gazeToward(rect: { left: number; top: number; width: number; height: number }, x: number, y: number, reach = 160): [number, number] {
   const cx = rect.left + rect.width / 2;

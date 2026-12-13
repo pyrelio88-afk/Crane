@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { sameAvatarHue } from "../../lib/avatar-hue.ts";
-import { ArrowDown, ArrowUp, AtSign, Award, Check, Copy, Download, Pause, Play, Square, Stamp, X } from "../../components/Icons.tsx";
+import { RoomWelcome } from "./RoomWelcome.tsx";
+import { ArrowDown, ArrowUp, Award, Check, Copy, Download, Pause, Play, Square, Stamp, X } from "../../components/Icons.tsx";
 import { apiFetch, connectTicketSSE } from "../../lib/api.ts";
 import { tactileAudio } from "../../lib/audio.ts";
 import { newId } from "../../lib/ids.ts";
@@ -11,7 +11,8 @@ import { PersonaAvatar } from "../../components/BrandIcons.tsx";
 import { ComposerApprovalDeck } from "../../components/ComposerApprovalDeck.tsx";
 import { FieldError, InlineBanner } from "../../components/InlineFeedback.tsx";
 import { VoiceCaretButton } from "../../components/VoiceCaretButton.tsx";
-import { EmptyState } from "../../components/ui/EmptyState.tsx";
+import { ConversationHistoryStatus, type HistoryRead } from "./ConversationHistoryStatus.tsx";
+import { Button } from "../../components/ui/Button.tsx";
 import { streamStore } from "../../stream/stream-store.ts";
 import { StreamingMessage, useDeterministicScroll } from "../../stream/StreamingMessage.tsx";
 import type { BotItem, CanvasQuoteItem, RoomEntryItem, RoomItem, RoomMemberIssueItem } from "../../lib/types/bot.ts";
@@ -46,7 +47,9 @@ export function RoomStage({
   onFixMember?: (issue: RoomMemberIssueItem) => void;
 }) {
   const [entries, setEntries] = useState<RoomEntryItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [read, setRead] = useState<HistoryRead>({ state: "loading" });
+  const [olderError, setOlderError] = useState("");
+  const historyRequest = useRef<AbortController | null>(null);
   const roleNames = useRoleNames();
   const [hasMore, setHasMore] = useState(false);
   const [oldestId, setOldestId] = useState<number | null>(null);
@@ -59,7 +62,7 @@ export function RoomStage({
   const retiredTurns = useRef(new Set<string>());
   const [memberSessions, setMemberSessions] = useState<Record<string, string>>({});
   const draftKey = `crane_room_draft:${room.id}`;
-  const [text, setText] = useWorkspaceDraft(draftKey);
+  const [text, setText, isDraftCurrent] = useWorkspaceDraft(draftKey);
   const [sending, setSending] = useState(() => roomPosts.has(room.id));
   const [pickedMentions, setPickedMentions] = useState<Array<{ id: string; name: string }>>([]);
   const debateErrorId = useId();
@@ -111,36 +114,41 @@ export function RoomStage({
 
   const fetchRoomState = useCallback(async () => {
     const startEpoch = sseEpochRef.current;
+    historyRequest.current?.abort();
+    const request = new AbortController();
+    historyRequest.current = request;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
     try {
       const [meta, evRes] = await Promise.all([
-        apiFetch<RoomItem & { running: boolean }>(`/api/rooms/${encodeURIComponent(room.id)}`),
+        apiFetch<RoomItem & { running: boolean }>(`/api/rooms/${encodeURIComponent(room.id)}`, { signal }),
         apiFetch<{ running: boolean; entries: RoomEntryItem[]; hasMore?: boolean; oldestId?: number | null; latestId?: number | null }>(
-          `/api/rooms/${encodeURIComponent(room.id)}/events?stream=0&limit=${ROOM_PAGE_LIMIT}`,
+          `/api/rooms/${encodeURIComponent(room.id)}/events?stream=0&limit=${ROOM_PAGE_LIMIT}`, { signal },
         ),
       ]);
-      if (Array.isArray(evRes?.entries)) {
-        let maxNumeric = lastIdRef.current;
-        for (const e of evRes.entries) {
-          entryIdsRef.current.add(e.id);
-          if (typeof e.id === "number" && e.id > maxNumeric) maxNumeric = e.id;
-        }
-        if (typeof evRes.latestId === "number" && evRes.latestId > maxNumeric) maxNumeric = evRes.latestId;
-        lastIdRef.current = maxNumeric;
-        setEntries((prev) => {
-          const byId = new Map<string | number, RoomEntryItem>();
-          for (const e of evRes.entries) byId.set(e.id, e);
-          for (const e of prev) {
-            if (!byId.has(e.id)) byId.set(e.id, e);
-          }
-          return [...byId.values()].sort((a, b) => Number(a.id) - Number(b.id));
-        });
-        setHasMore(Boolean(evRes.hasMore));
-        setOldestId((cur) => {
-          const nextOld = evRes.oldestId ?? (evRes.entries[0]?.id !== undefined ? Number(evRes.entries[0].id) : null);
-          if (cur !== null && nextOld !== null) return Math.min(cur, nextOld);
-          return nextOld;
-        });
+      if (request.signal.aborted) return;
+      if (!Array.isArray(evRes?.entries)) throw new Error("服务器没有返回讨论记录");
+      setRead({ state: "ready" });
+      let maxNumeric = lastIdRef.current;
+      for (const e of evRes.entries) {
+        entryIdsRef.current.add(e.id);
+        if (typeof e.id === "number" && e.id > maxNumeric) maxNumeric = e.id;
       }
+      if (typeof evRes.latestId === "number" && evRes.latestId > maxNumeric) maxNumeric = evRes.latestId;
+      lastIdRef.current = maxNumeric;
+      setEntries((prev) => {
+        const byId = new Map<string | number, RoomEntryItem>();
+        for (const e of evRes.entries) byId.set(e.id, e);
+        for (const e of prev) {
+          if (!byId.has(e.id)) byId.set(e.id, e);
+        }
+        return [...byId.values()].sort((a, b) => Number(a.id) - Number(b.id));
+      });
+      setHasMore(Boolean(evRes.hasMore));
+      setOldestId((cur) => {
+        const nextOld = evRes.oldestId ?? (evRes.entries[0]?.id !== undefined ? Number(evRes.entries[0].id) : null);
+        if (cur !== null && nextOld !== null) return Math.min(cur, nextOld);
+        return nextOld;
+      });
       if (sseEpochRef.current === startEpoch) {
         const nextRunning = Boolean(meta?.running ?? evRes?.running);
         setRunning(nextRunning);
@@ -149,7 +157,9 @@ export function RoomStage({
         setSeal(meta?.seal ?? null);
       }
       setMemberSessions((prev) => ({ ...prev, ...meta?.sessions }));
-    } catch {}
+    } catch (problem) {
+      if (!request.signal.aborted) setRead({ state: "error", message: problem instanceof Error ? problem.message : "请稍后重试" });
+    }
   }, [room.id]);
 
   useEffect(() => {
@@ -180,8 +190,11 @@ export function RoomStage({
       const snap = el ? { prevScrollHeight: el.scrollHeight, prevScrollTop: el.scrollTop } : null;
       const page = await apiFetch<{ entries: RoomEntryItem[]; hasMore?: boolean; oldestId?: number | null }>(
         `/api/rooms/${encodeURIComponent(room.id)}/events?stream=0&limit=${ROOM_PAGE_LIMIT}&before=${oldestId}`,
+        { signal: AbortSignal.timeout(15_000) },
       );
-      const older = Array.isArray(page?.entries) ? page.entries.filter((e) => !entryIdsRef.current.has(e.id)) : [];
+      if (!Array.isArray(page?.entries)) throw new Error("服务器没有返回更早消息");
+      setOlderError("");
+      const older = page.entries.filter((e) => !entryIdsRef.current.has(e.id));
       if (older.length) {
         for (const e of older) entryIdsRef.current.add(e.id);
         if (snap) anchorAdjustRef.current = snap;
@@ -190,7 +203,8 @@ export function RoomStage({
       setHasMore(Boolean(page?.hasMore));
       if (typeof page?.oldestId === "number") setOldestId(page.oldestId);
       else if (older.length) setOldestId(Number(older[0].id));
-    } catch {
+    } catch (problem) {
+      setOlderError(problem instanceof Error ? problem.message : "请稍后重试");
     } finally {
       setLoadingOlder(false);
     }
@@ -220,7 +234,8 @@ export function RoomStage({
     entryIdsRef.current.clear();
     lastIdRef.current = 0;
     setEntries([]);
-    setLoaded(false);
+    setRead({ state: "loading" });
+    setOlderError("");
     setHasMore(false);
     setOldestId(null);
     setMemberSessions({});
@@ -229,7 +244,6 @@ export function RoomStage({
     void (async () => {
       await fetchRoomState();
       if (cancelled) return;
-      setLoaded(true);
       disconnectSse = connectTicketSSE(
         () => `/api/rooms/${encodeURIComponent(room.id)}/events?since=${lastIdRef.current}`,
         (ev) => {
@@ -276,6 +290,7 @@ export function RoomStage({
     })();
     return () => {
       cancelled = true;
+      historyRequest.current?.abort();
       disconnectSse?.();
       // Wait until children have unsubscribed before clearing their snapshots.
       const turns = [...Array.from(speakers.values(), (speaker) => speaker.turnId), ...retiredTurns.current];
@@ -574,63 +589,36 @@ export function RoomStage({
         ref={scrollRef}
         tabIndex={-1}
         onScroll={(e) => {
-          if (hasMore && !loadingOlder && e.currentTarget.scrollTop <= 36) {
+          if (hasMore && !loadingOlder && !olderError && e.currentTarget.scrollTop <= 36) {
             void loadOlderEntries();
           }
         }}
         className="crane-stream-log flex-1 px-5 py-6 outline-none"
       >
         <div className="mx-auto max-w-[760px] space-y-5">
+          <ConversationHistoryStatus kind="room" read={read} scroll={scrollRef}
+            onRetry={() => {
+              setRead({ state: "loading" });
+              void fetchRoomState();
+            }} />
           {hasMore && (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                disabled={loadingOlder}
-                onClick={() => void loadOlderEntries()}
-                className="crane-secondary crane-btn-sm text-xs"
-              >
-                {loadingOlder ? "加载更早消息中…" : "加载更早消息"}
-              </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {olderError && <span role="alert" className="text-xs text-[var(--cr-err)]">更早消息读取失败：{olderError}</span>}
+              <Button size="sm" loading={loadingOlder} onClick={() => void loadOlderEntries()}>
+                {olderError ? "重试加载更早消息" : "加载更早消息"}
+              </Button>
             </div>
           )}
-          {loaded && entries.length === 0 && Object.keys(liveSpeakers).length === 0 && (
-            <EmptyState className="crane-room-empty" titleId={`${debateErrorId}-empty`} title="讨论室已就绪"
-              media={room.members.length > 0 && <div className="crane-room-empty-stack">
-                  {room.members.slice(0, 4).map((m, i, shown) => {
-                    const b = bots.find((x) => x.id === m || x.roleId === m);
-                    // Same-hue neighbours get an offset + ring so two red faces never merge into one blob.
-                    const prev = i > 0 ? bots.find((x) => x.id === shown[i - 1] || x.roleId === shown[i - 1]) : undefined;
-                    const sameHue = i > 0 && sameAvatarHue(
-                      { seed: prev?.id || shown[i - 1], color: prev?.avatarColor, shape: prev?.avatarShape, avatar: prev?.avatar },
-                      { seed: b?.id || m, color: b?.avatarColor, shape: b?.avatarShape, avatar: b?.avatar });
-                    return (
-                      <span key={m} className="crane-room-empty-face" data-same-hue={sameHue ? "true" : undefined}>
-                        <PersonaAvatar id={b?.id || m} name={memberName(m)} avatar={b?.avatar} avatarShape={b?.avatarShape}
-                          avatarColor={b?.avatarColor} avatarExpression={b?.avatarExpression}
-                          avatarAccessory={b?.avatarAccessory} avatarAccessories={b?.avatarAccessories}
-                          kind={b?.kind} presetId={b?.presetId} size={40} />
-                      </span>
-                    );
-                  })}
-              </div>}
-              actions={room.members.length > 0 && <>
-                  <button type="button" className="crane-primary"
-                    onClick={() => { editDraft((cur) => (cur.trim() ? `@所有人 ${cur}` : "@所有人 ")); inputRef.current?.focus(); }}>
-                    <AtSign /> 请全员发言
-                  </button>
-                  {room.members.slice(0, 3).map((m) => (
-                    <button key={m} type="button" className="crane-secondary"
-                      onClick={() => {
-                        const nm = memberName(m);
-                        editDraft((cur) => (cur.trim() ? `@${nm} ${cur}` : `@${nm} `));
-                        setPickedMentions((prev) => (prev.some((x) => x.id === m) ? prev : [...prev, { id: m, name: nm }]));
-                        inputRef.current?.focus();
-                      }}>
-                      @{memberName(m)}
-                    </button>
-                  ))}
-              </>}
-            />
+          {read.state === "ready" && entries.length === 0 && Object.keys(liveSpeakers).length === 0 && (
+            <RoomWelcome members={room.members} bots={bots} titleId={`${debateErrorId}-empty`}
+              memberName={memberName} onMention={(id) => {
+                const name = id === null ? "所有人" : memberName(id);
+                editDraft((cur) => `@${name} ${cur.trim() ? cur : ""}`);
+                if (id !== null) {
+                  setPickedMentions((prev) => prev.some((x) => x.id === id) ? prev : [...prev, { id, name }]);
+                }
+                inputRef.current?.focus();
+              }} />
           )}
           {entries.map((ent, idx) => {
             const perfCls = idx < entries.length - 8 ? "crane-msg-row-offscreen" : "";
@@ -779,6 +767,7 @@ export function RoomStage({
             />
             <VoiceCaretButton
               compact
+              isDraftCurrent={isDraftCurrent}
               onCommitTranscript={(segment) => {
                 editDraft((prev) => appendVoiceSegment(prev, segment));
                 inputRef.current?.focus();

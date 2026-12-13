@@ -19,6 +19,7 @@ export interface AgentProject {
 }
 
 export interface WorktreeBinding {
+  projectScope?: "project-v1" | "repo-v1";
   threadKey: string;
   projectId: string;
   repoPath: string;
@@ -27,6 +28,11 @@ export interface WorktreeBinding {
   baseBranch: string;
   mode: "local" | "worktree";
   createdAt: number;
+}
+
+/** Old servers used "default" both for a real project and for no project. Never infer the former. */
+export function filedProjectId(binding?: WorktreeBinding) {
+  if (binding?.projectScope === "project-v1" || (binding?.projectScope === undefined && binding?.projectId !== "default")) return binding?.projectId;
 }
 
 export interface ThreadSummaryItem {

@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { Archive, Check, Clock3, FolderInput, FolderMinus, PenLine, Pin, Trash2 } from "../../components/Icons.tsx";
+import { ProjectMark } from "../../components/ProjectMark.tsx";
 import { Menu, MenuItem, MenuSeparator, Submenu } from "../../components/ui/Menu.tsx";
 import { noteReturnFocus } from "../../components/ui/layer.ts";
 import { focusNeighbor, navIndex, rowNav } from "./roving.ts";
@@ -72,7 +73,7 @@ export function RowMenu({ entry, projects, actions, triggerRef, onClose, onRenam
     {move && (projects.length || entry.projectId ? <Submenu label="移到项目…" className={item} icon={<FolderInput aria-hidden />} menuClassName="crane-sb-menu-list">
       {projects.map((project) => <MenuItem key={project.id} role="menuitemradio" aria-checked={entry.projectId === project.id}
         className={item} onClick={() => run(() => move(entry, project.id))}>
-        <span className="crane-project-mono" aria-hidden>{Array.from(project.monogram || project.name)[0]}</span>
+        <ProjectMark monogram={project.monogram} />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {entry.projectId === project.id && <Check aria-hidden />}
       </MenuItem>)}

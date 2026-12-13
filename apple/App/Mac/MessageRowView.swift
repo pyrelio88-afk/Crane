@@ -47,6 +47,7 @@ final class MessageRowView: NSTableCellView {
         rowId = item.id
         kind = item.kind
         textView.textStorage?.setAttributedString(content)
+        textView.setAccessibilityLabel(item.kind == .tool ? Glyph.tool(item.ok).status : nil)
         if item.isStreaming {
             styler = StreamStyler()
             _ = styler.append(item.text)

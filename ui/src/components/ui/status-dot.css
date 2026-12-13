@@ -10,20 +10,42 @@
 /* 空闲 is a hollow ring in the secondary-ink token at full strength: ≥3:1 on the sidebar, hover and selected fills in
    both themes (non-text contrast, N-10); it used to be faded to .55 (≈2.2:1 light, ≈2.9:1 dark). */
 .crane-ui-status-dot[data-attention="idle"] { border: 1.25px solid var(--fg-3); }
-.crane-ui-status-dot[data-attention="running"] { background: var(--code-run); border-color: transparent; }
-.crane-ui-status-dot[data-attention="needsYou"] { background: var(--code-attn); border-color: transparent; }
-.crane-ui-status-dot[data-attention="error"] { background: var(--code-fail); border-color: transparent; }
-.crane-ui-status-dot[data-attention="doneUnread"] { background: var(--ok); }
+/* At rest the same 6px slot reads as ring / open dial / diamond / cross / disc.
+   Keep the shapes independent of hue and the running animation. */
+.crane-ui-status-dot[data-attention="running"] {
+  border: 2px solid var(--code-run);
+  border-right-color: transparent;
+}
+.crane-ui-status-dot[data-attention="needsYou"] {
+  border: none;
+  border-radius: 0;
+  background: var(--code-attn);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.crane-ui-status-dot[data-attention="error"] {
+  border: none;
+  border-radius: 0;
+  background: var(--code-fail);
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+}
+.crane-ui-status-dot[data-attention="doneUnread"] { background: var(--ok); border-color: transparent; }
 /* Running breathes and pings; every other state holds still. Nothing moves under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .crane-ui-status-dot[data-attention="running"] { animation: crane-dot-pulse var(--dur-breathe) var(--ease-in-out) infinite; }
   .crane-ui-status-dot[data-attention="running"]::after {
-    content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit;
+    content: ""; position: absolute; inset: -2px; border-radius: inherit; background: var(--code-run);
     animation: crane-ui-dot-ping var(--dur-activity) var(--ease-out) infinite;
   }
 }
 /* The breathing keyframes are the shared `crane-dot-pulse` (tokens.css, also used by `.crane-stream-cursor`). */
 @keyframes crane-ui-dot-ping { 75%, 100% { transform: scale(2.6); opacity: 0; } }
 @media (forced-colors: active) {
-  .crane-ui-status-dot { forced-color-adjust: none; }
+  .crane-ui-status-dot {
+    forced-color-adjust: none;
+    --fg-3: CanvasText;
+    --code-run: CanvasText;
+    --code-attn: CanvasText;
+    --code-fail: CanvasText;
+    --ok: CanvasText;
+  }
 }

@@ -194,3 +194,32 @@ test("错误给出下一步：401 → 「账号鉴权失败」+「打开算力�
   await shot(page, "09-error-opened-compute");
   await page.keyboard.press("Escape");
 });
+
+test("命令面板：中文组词不执行命令，搜索失败可重试并保留键盘焦点", async () => {
+  const view = await browser.newPage({ viewport: { width: 360, height: 640 }, colorScheme: "dark" });
+  try {
+    let calls = 0;
+    await view.route("**/api/search?*", (route) => {
+      calls++;
+      return calls === 1 ? route.fulfill({ status: 503, json: {} })
+        : route.fulfill({ json: [{ title: "合成会话".repeat(80), snippet: "长文本".repeat(80) }] });
+    });
+    await view.goto(core.base);
+    await view.getByRole("button", { name: "搜索与命令" }).click();
+    const input = view.getByRole("combobox", { name: "搜索对话或命令" });
+    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    assert.ok(await input.isVisible());
+    await input.fill("zzzzzz");
+    await input.press("ArrowDown");
+    await view.getByRole("alert").filter({ hasText: "对话搜索失败" }).waitFor();
+    await view.getByRole("button", { name: "重试" }).press("Enter");
+    const selected = view.getByRole("option", { selected: true });
+    await selected.waitFor();
+    assert.equal(await input.getAttribute("aria-activedescendant"), await selected.getAttribute("id"));
+    assert.ok(await input.evaluate((node) => document.activeElement === node));
+    assert.equal(calls, 2);
+    await shot(view, "15-palette-recovery");
+  } finally {
+    await view.close();
+  }
+});

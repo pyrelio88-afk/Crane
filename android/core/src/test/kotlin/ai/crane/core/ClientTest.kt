@@ -36,6 +36,34 @@ class ClientTest {
 
     private fun record(origin: String, vararg alt: String) = ServerRecord(json("origin" to origin, "token" to "crd_SYNTHETIC", "deviceId" to "d1", "cert256" to "", "addresses" to alt.toList()))
 
+    @Test fun localImportRetriesReadAndOnlyPostsTheCurrentEligibleSelection() {
+        val calls = CopyOnWriteArrayList<String>()
+        val bodies = CopyOnWriteArrayList<String>()
+        val base = server { ex ->
+            calls.add(ex.requestMethod + " " + ex.requestURI.path)
+            when (calls.size) {
+                1 -> ex.reply(503, """{"error":"busy"}""")
+                2 -> ex.reply(200, """{"candidates":[]}""")
+                3 -> ex.reply(200, """{"candidates":[{"id":"ok","importable":true},{"id":"old","importable":true,"duplicate":true}]}""")
+                else -> {
+                    bodies.add(ex.requestBody.bufferedReader().readText())
+                    ex.reply(200, """{"imported":[],"skipped":[{"id":"ok","reason":"changed"}]}""")
+                }
+            }
+        }
+        val api = CoreApi(CoreClient(record(base)))
+        assertEquals(503, assertThrows(ApiError::class.java) { api.localConfigs() }.status)
+        val empty = LocalImportPreview(api.localConfigs())
+        assertThrows(IllegalArgumentException::class.java) { api.importLocalConfigs(empty.selectedIds(listOf("stale"))) }
+        assertThrows(IllegalArgumentException::class.java) { api.importLocalConfigs(listOf(" ")) }
+        val next = LocalImportPreview(api.localConfigs())
+        val reply = api.importLocalConfigs(next.selectedIds(listOf("ok", "old", "stale", "ok")))
+        assertEquals("changed", reply.objects("skipped").single().str("reason"))
+        val path = "/api/import/local-configs"
+        assertEquals(listOf("GET $path", "GET $path", "GET $path", "POST $path"), calls)
+        assertEquals(json("ids" to listOf("ok")), parseJson(bodies.single()))
+    }
+
     @Test fun sendsBearerNoOriginAndParsesErrors() {
         val seen = CopyOnWriteArrayList<String>()
         val base = server { ex ->

@@ -91,7 +91,7 @@ fun PoolTab(model: AppModel) {
             val keys = p.objects("keys")
             val ok = keys.count { it.obj("live")?.str("state") == "ok" }
             val detail = purposeLabel(p.str("purpose")) + " · " + (p.str("preset") ?: "custom") + " · " + tr("${keys.size} 个 Key（$ok 可用）", "${keys.size} key(s), $ok ok") + (if (p.bool("retired")) tr(" · 已退役", " · retired") else "")
-            ListCard(p.string("name").ifEmpty { p.string("id") }, detail, trailing = "›", tag = "channel_" + p.string("id")) { model.push(Screen.Channel(p.string("id"))) }
+            ListCard(p.string("name").ifEmpty { p.string("id") }, detail, disclosure = true, tag = "channel_" + p.string("id")) { model.push(Screen.Channel(p.string("id"))) }
         }
         item { CliAccountsSection(model, tick) }
         item { QuotasSection(model, tick); Gap(24) }

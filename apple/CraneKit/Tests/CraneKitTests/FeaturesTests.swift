@@ -2,6 +2,21 @@ import XCTest
 @testable import CraneKit
 
 final class FeaturesTests: XCTestCase {
+    func testImportPreviewKeepsSourceProblemsAndExcludesUnavailableIDs() throws {
+        let body = """
+        {"candidates":[{"source":"codex","id":"a","name":"A","importable":true},
+                       {"source":"codex","id":"b","name":"B","importable":true,"duplicate":true},
+                       {"source":"codex","id":"c","name":"C","importable":false}],
+         "problems":[{"source":"cc-switch","message":"busy"}]}
+        """
+        let scan = try JSONDecoder().decode(LocalImportPreview.self, from: Data(body.utf8))
+        XCTAssertEqual(scan.importableIDs, ["a"])
+        XCTAssertEqual(scan.problems?.first?.message, "busy")
+        let empty = try JSONDecoder().decode(LocalImportPreview.self, from: Data(#"{"candidates":[]}"#.utf8))
+        XCTAssertTrue(empty.importableIDs.isEmpty)
+        XCTAssertNil(empty.problems)
+    }
+
     private func row(_ id: String, pinned: Bool? = nil, settled: Bool? = nil, title: String? = nil, last: String? = nil) -> ThreadRow {
         ThreadRow(kind: "dm", key: "coder/\(id)", id: id, role: "coder", title: title ?? id, updated: 0,
                   pinned: pinned, settled: settled, last: last.map { ThreadRow.Last(from: "coder", text: $0) })

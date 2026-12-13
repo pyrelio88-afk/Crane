@@ -5,6 +5,7 @@ import type { ConversationTarget } from "../lib/navigation.ts";
 import { BENCH_DRAWER_QUERY, applyLayoutVars, isDrawerViewport, loadLayout, saveLayout } from "../lib/layout.ts";
 import { matchesQuery } from "../lib/use-media-query.ts";
 import { countingSink, setOverlaySink } from "../lib/overlay-sink.ts";
+import type { QuotaPanelState } from "../lib/quota-panel.ts";
 
 export type UIMode = "code" | "bot";
 
@@ -28,6 +29,7 @@ export interface ToastItem {
   tone: "info" | "success" | "warning" | "error";
   message: string;
   actionLabel?: string;
+  actionIntent?: "mutate" | "inspect";
   onAction?: () => void;
   durationMs?: number;
 }
@@ -100,7 +102,7 @@ export interface UnifiedQuotaData {
   summary: { totalAccounts: number; healthyAccounts: number; activeLeases: number };
 }
 
-interface AppState {
+interface AppState extends QuotaPanelState {
   mode: UIMode;
   theme: ThemePreference;
   resolvedTheme: ResolvedTheme;
@@ -119,12 +121,12 @@ interface AppState {
   pendingDeletes: string[];
   workspaceRevision: number;
   paired: boolean;
-  quotaOpen: boolean;
   /** Bot pool (platform accounts) panel; separate from the Code pool (quotaOpen). */
   botPoolOpen: boolean;
   botPoolSummary: { totalAccounts: number; signedIn: number; withProxy: number } | null;
   pluginsOpen: boolean;
   paletteOpen: boolean;
+  projectTrashOpen: boolean;
   settingsOpen: boolean;
   settingsEntry: "appearance" | "devices" | "shortcuts";
   evalOpen: boolean;
@@ -160,10 +162,9 @@ interface AppState {
   requestWorkspaceRefresh: () => void;
   setPaired: (v: boolean) => void;
   setSseStatus: (s: "connecting" | "open" | "closed") => void;
-  setModal: (which: "quotaOpen" | "botPoolOpen" | "pluginsOpen" | "paletteOpen" | "settingsOpen" | "evalOpen", open: boolean, settingsEntry?: AppState["settingsEntry"]) => void;
+  setModal: (which: "quotaOpen" | "botPoolOpen" | "pluginsOpen" | "paletteOpen" | "projectTrashOpen" | "settingsOpen" | "evalOpen", open: boolean, settingsEntry?: AppState["settingsEntry"]) => void;
   setSoundEnabled: (v: boolean) => void;
   setBotPoolSummary: (v: AppState["botPoolSummary"]) => void;
-  /** One account button, two pools: Code mode opens the Code pool, Bot mode the Bot pool. */
   openAccountPool: () => void;
   setApprovals: (list: PendingApprovalItem[]) => void;
   setInstances: (list: ProviderInstanceSummary[]) => void;
@@ -171,7 +172,8 @@ interface AppState {
   openConversation: (target: ConversationTarget) => void;
   clearNavigation: (nonce: number) => void;
   setApprovalReturnEl: (el: HTMLElement | null) => void;
-  pushToast: (toast: Omit<ToastItem, "id" | "tone"> & { tone?: ToastItem["tone"]; durationMs?: number }) => string;
+  /** A follow-up replaces its own slot, not another live action. */
+  pushToast: (toast: Omit<ToastItem, "id" | "tone"> & { tone?: ToastItem["tone"] }, replaceId?: string) => string;
   dismissToast: (id: string) => void;
 }
 
@@ -230,6 +232,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   botPoolSummary: null,
   pluginsOpen: false,
   paletteOpen: false,
+  projectTrashOpen: false,
   settingsOpen: false,
   settingsEntry: "appearance",
   evalOpen: false,
@@ -370,8 +373,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (nextMode !== get().mode) applyLayoutVars(nextMode);
     set((s) => {
-      const closePalette = s.paletteOpen;
-      const closedCount = closePalette ? 1 : 0;
       return {
         mode: nextMode,
         workbenchOpen: s.workbenches[nextMode],
@@ -379,22 +380,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         returnTo: nextMode !== s.mode ? leaving(s) : s.returnTo,
         navigationOpen: false,
         paletteOpen: false,
-        openOverlayCount: Math.max(0, s.openOverlayCount - closedCount),
+        openOverlayCount: Math.max(0, s.openOverlayCount - (s.paletteOpen ? 1 : 0)),
         pendingNavigation: { target, nonce: (s.pendingNavigation?.nonce ?? 0) + 1 },
       };
     });
   },
   clearNavigation: (nonce) => set((s) => (s.pendingNavigation?.nonce === nonce ? { pendingNavigation: null } : s)),
   setApprovalReturnEl: (approvalReturnEl) => set({ approvalReturnEl }),
-  pushToast: ({ tone = "info", message, actionLabel, onAction, durationMs = 4500 }) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    set((s) => {
-      const keptAction = s.toasts.find((t) => Boolean(t.actionLabel));
-      const next = [...s.toasts.filter((t) => t !== keptAction).slice(-1)];
-      if (keptAction) next.unshift(keptAction);
-      next.push({ id, tone, message, actionLabel, onAction, durationMs });
-      return { toasts: next.slice(-3) };
-    });
+  pushToast: ({ tone = "info", message, actionLabel, actionIntent, onAction, durationMs = 4500 }, replaceId) => {
+    const id = replaceId ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const toast = { id, tone, message, actionLabel, actionIntent, onAction, durationMs };
+    // Bound the viewport, not the queue: another operation must not evict a still-usable Undo.
+    set(({ toasts }) => ({ toasts: replaceId && toasts.some((item) => item.id === replaceId)
+      ? toasts.map((item) => item.id === replaceId ? toast : item)
+      : [...toasts, toast] }));
     return id;
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

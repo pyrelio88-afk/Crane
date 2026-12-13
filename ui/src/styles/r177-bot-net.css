@@ -25,6 +25,14 @@
 /* The host keeps a readable minimum next to the chips (the 460px rule below 560px used to squeeze it to "c…"). */
 .crane-native-address { flex: 0 1 auto; min-width: min(96px, 22cqi); }
 
+/* Keep these before the 560px rule: even when controls wrap, the row gap stays 6px. */
+@container bot-stage (max-width: 380px) {
+  .crane-native-address { display: none; }
+}
+@container bot-stage (max-width: 310px) {
+  .crane-bot-center[data-bot-view="native"] .crane-bc-sub { flex-wrap: wrap; gap: 2px; padding-block: 3px; }
+}
+
 /* Download chip: ≤560px collapses to icon + percent; the host stays readable. */
 .crane-native-download-short { display: none; font-variant-numeric: tabular-nums; }
 .crane-native-download-bytes { flex: none; font-variant-numeric: tabular-nums; opacity: .75; }

@@ -18,7 +18,7 @@ public enum FirstRun {
     public static func steps(providers: Int, bots: Int, threads: [ThreadRow]) -> [FirstRunStep] {
         [
             FirstRunStep(id: .account, title: "接入账号或 Key",
-                         detail: "在算力舱添加 API Key，或一键导入 Claude Code / Codex / CC Switch 里已有的配置。",
+                         detail: "在号池添加 API 渠道，或导入本机配置。",
                          done: providers > 0),
             FirstRunStep(id: .create, title: "建一个 Bot 或会话",
                          detail: "Bot 适合长期助手；写代码就新建一个会话。",
@@ -57,7 +57,15 @@ public struct LocalImportCandidate: Decodable, Hashable, Sendable {
 }
 
 public struct LocalImportPreview: Decodable, Sendable {
+    public struct Problem: Decodable, Sendable {
+        public var source: String
+        public var message: String
+    }
     public var candidates: [LocalImportCandidate]
+    public var problems: [Problem]?
+    public var importableIDs: [String] {
+        candidates.filter { $0.importable && $0.duplicate != true && !$0.id.isEmpty }.map(\.id)
+    }
 }
 
 public struct LocalImportResult: Decodable, Sendable {

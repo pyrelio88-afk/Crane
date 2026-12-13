@@ -22,9 +22,9 @@ const LAYERS = [
     id: "L1",
     name: "存储/领域",
     paths: [
-      f("session.ts"), f("session-recovery-index.ts"), f("memory.ts"), f("settings.ts"), f("vault.ts"), f("vault-file.ts"), f("vault-bots.ts"), f("vault-pins.ts"), f("bots.ts"), f("bot-accounts.ts"),
+      f("session.ts"), f("session-archive.ts"), f("session-recovery-index.ts"), f("memory.ts"), f("settings.ts"), f("vault.ts"), f("vault-file.ts"), f("vault-bots.ts"), f("vault-pins.ts"), f("bots.ts"), f("bot-accounts.ts"),
       f("bot-delivery.ts"), f("bot-compute.ts"), f("projects.ts"), f("role.ts"), f("role-cards.ts"), f("permissions.ts"), f("usage.ts"),
-      f("quota-store.ts"), f("provider-instances.ts"), f("profiles.ts"), f("automations.ts"), f("snapshots.ts"), f("worktrees.ts"),
+      f("quota-store.ts"), f("provider-instances.ts"), f("profiles.ts"), f("automations.ts"), f("snapshots.ts"), f("worktrees.ts"), f("worktree-create.ts"),
       f("auth.ts"), f("home-init.ts"), f("home-lease.ts"),
       f("pool-guard.ts"), f("pool-marks.ts"), f("pool-health.ts"),
       f("bot-turn.ts"), f("worktree-cwd-scope.ts"), f("bot-fields.ts"), f("turn-review.ts"), f("turn-review-model.ts"), f("thread-flags.ts"), f("room-migration.ts"), f("session-cache.ts"), f("room-files.ts"), f("room-cache.ts"),
@@ -52,7 +52,7 @@ const LAYERS = [
   {
     id: "L4",
     name: "接口：HTTP/SSE、本地网关、IM 频道、CLI",
-    paths: [f("server.ts"), f("bot-pool-routes.ts"), f("turn-review-route.ts"), f("local-config-import.ts"), f("pool-index-route.ts"), f("project-delete.ts"), d("gateway"), d("channels"), f("cli.ts"), f("rooms-cli.ts"), f("crash-guard.ts"), f("shutdown-signals.ts"), f("desktop-listener.ts")],
+    paths: [f("server.ts"), f("bot-pool-routes.ts"), f("turn-review-route.ts"), f("local-config-import.ts"), f("pool-index-route.ts"), f("project-delete.ts"), f("project-trash.ts"), f("project-sessions.ts"), d("gateway"), d("channels"), f("cli.ts"), f("rooms-cli.ts"), f("archive-inspect.ts"), f("crash-guard.ts"), f("shutdown-signals.ts"), f("desktop-listener.ts")],
   },
 ];
 

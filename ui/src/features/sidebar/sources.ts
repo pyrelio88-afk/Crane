@@ -29,6 +29,9 @@ interface CodeSource {
   actions: SourceActions;
 }
 interface BotSource {
+  listError?: string;
+  loading?: boolean;
+  retry?: () => void;
   bots: readonly BotInput[];
   rooms: readonly RoomInput[];
   running: readonly string[];

@@ -43,17 +43,22 @@ final class PoolViewController: NSViewController, NSTableViewDataSource, NSTable
         purpose.target = self
         purpose.action = #selector(formChanged)
         purpose.setAccessibilityIdentifier("pool-purpose")
+        purpose.setAccessibilityLabel("用途（必选，创建后锁定）")
         let hint = NSTextField(wrappingLabelWithString: PoolPurpose.lockHint)
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 11)
         nameField.placeholderString = "名称"
         nameField.setAccessibilityIdentifier("pool-name")
+        nameField.setAccessibilityLabel("名称")
         urlField.placeholderString = "Base URL（OpenAI 兼容）"
         urlField.setAccessibilityIdentifier("pool-baseurl")
+        urlField.setAccessibilityLabel("Base URL（OpenAI 兼容）")
         modelField.placeholderString = "默认模型"
         modelField.setAccessibilityIdentifier("pool-model")
+        modelField.setAccessibilityLabel("默认模型")
         keyField.placeholderString = "API Key"
         keyField.setAccessibilityIdentifier("pool-key")
+        keyField.setAccessibilityLabel("API Key")
         addButton.target = self
         addButton.action = #selector(addClicked)
         addButton.isEnabled = false
@@ -137,8 +142,11 @@ final class PoolViewController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let p = providers[row]
         let keys = p.keys.map(\.statusText)
-        let label = NSTextField(labelWithString: "\(p.name) · 🔒 \(p.lockedPurpose.lockedTag) · \(p.keys.count) 个 Key" +
-                                (keys.isEmpty ? "" : "（\(keys.joined(separator: "、"))）"))
+        let line = NSMutableAttributedString(string: "\(p.name) · ")
+        line.append(Glyph.lock.inline())
+        line.append(NSAttributedString(string: " \(p.lockedPurpose.lockedTag) · \(p.keys.count) 个 Key" +
+                                       (keys.isEmpty ? "" : "（\(keys.joined(separator: "、"))）")))
+        let label = NSTextField(labelWithAttributedString: line)
         label.setAccessibilityIdentifier("pool-row-\(p.name)")
         label.setAccessibilityLabel("\(p.name)，\(p.lockedPurpose.accessibilityTag)")
         return label

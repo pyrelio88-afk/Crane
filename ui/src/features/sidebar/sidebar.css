@@ -4,17 +4,30 @@
 .crane-sb-body { padding: 2px 0 var(--cr-sp-1); }
 
 .crane-sb-row { position: relative; display: flex; align-items: center; min-height: 32px; border-radius: var(--radius-sm); }
-.crane-sb-row:hover, .crane-sb-row[data-menu-open] { background: var(--cr-hover); }
-.crane-sb-row[data-selected="true"] { background: var(--cr-fill-2); }
+/* Keep the whole hit area, time and action gutter fixed across states. */
+.crane-sb-row:hover, .crane-sb-row[data-menu-open] { background: var(--cr-fill); }
+.crane-sb-row[data-selected="true"] {
+  background: color-mix(in srgb, var(--cr-accent) 18%, var(--cr-canvas));
+}
+.crane-sb-row[data-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 3px;
+  width: 3px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background: var(--cr-accent);
+  pointer-events: none;
+}
 /* Row and project head share one box; only colour and weight differ. */
 .crane-sb-main, .crane-sb-project-toggle {
   display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px;
   border-radius: var(--radius-sm); font-size: var(--cr-fs-3); text-align: left;
 }
 .crane-sb-main { color: var(--cr-ink-2); }
-.crane-sb-main:focus-visible, .crane-sb-project-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.crane-sb-main:focus-visible, .crane-sb-project-toggle:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
 .crane-sb-row:hover .crane-sb-main, .crane-sb-row[data-selected="true"] .crane-sb-main { color: var(--cr-ink-1); }
-.crane-sb-row[data-selected="true"] .crane-sb-title { font-weight: 500; }
+.crane-sb-row[data-selected="true"] .crane-sb-title { font-weight: var(--cr-w-title); }
 .crane-sb-title { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .crane-sb-lead { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; }
 .crane-sb-lead[data-lead="room"] { display: inline-flex; place-items: initial; align-items: center; }
@@ -35,25 +48,37 @@
 }
 .crane-sb-more { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 4px; border-radius: var(--radius-sm); color: var(--cr-ink-2); }
 .crane-sb-more:hover { background: var(--cr-fill-2); color: var(--cr-ink-1); }
-/* Secondary actions appear on hover or keyboard focus; the time and dot they replace stay put otherwise
-   (a row clicked with the mouse keeps focus but shows its time and status, as in the mock). */
+/* Only idle rows and project counts can give up their slot. For a live status, keep the action in
+   the flex layout even while hidden so revealing it never moves or covers the cue. */
 @media (hover: hover) and (pointer: fine) {
-  .crane-sb-row .crane-sb-more, .crane-sb-project-head .crane-sb-more { position: absolute; right: 0; opacity: 0; pointer-events: none; }
+  .crane-sb-row .crane-sb-more, .crane-sb-project-head .crane-sb-more { opacity: 0; pointer-events: none; }
+  .crane-sb-row[data-attention="idle"] .crane-sb-more, .crane-sb-project-head .crane-sb-more { position: absolute; right: 0; }
   .crane-sb-row:is(:hover, :has(:focus-visible), [data-menu-open]) .crane-sb-more,
   .crane-sb-project-head:is(:hover, :has(:focus-visible)) .crane-sb-more { opacity: 1; pointer-events: auto; background: var(--cr-hover); }
-  .crane-sb-row:is(:hover, :has(:focus-visible), [data-menu-open]) :is(.crane-sb-time, .crane-sb-dot),
+  .crane-sb-row[data-attention="idle"]:is(:hover, :has(:focus-visible), [data-menu-open]) :is(.crane-sb-time, .crane-sb-dot),
   .crane-sb-project-head:is(:hover, :has(:focus-visible)) .crane-sb-time { visibility: hidden; }
 }
 
 .crane-sb-project-head { position: relative; display: flex; align-items: center; border-radius: var(--radius-sm); }
 @media (hover: hover) and (pointer: fine) { .crane-sb-project-head .crane-sb-project-delete { right: 26px; } } /* left of 新建会话 (iter-1203 12-04) */
-.crane-sb-project-head:hover { background: var(--cr-hover); }
+/* Keep the full distinguishing ID under the name. Reserve the action gutter even before hover. */
+.crane-sb-project-label { flex: 1; min-width: 0; }
+.crane-sb-project-label > .crane-sb-title { display: block; }
+.crane-sb-project-id { display: block; overflow-wrap: anywhere; font-size: var(--cr-fs-1); color: var(--fg-2); }
+@media (hover: hover) and (pointer: fine) {
+  .crane-sb-project-toggle:has(.crane-sb-project-id) .crane-sb-time { min-width: 48px; text-align: end; }
+  .crane-sb-project-head:has(:focus-visible) .crane-sb-more { transition: none; }
+}
+.crane-sb-project-head:hover { background: var(--cr-fill); }
 .crane-sb-project-toggle { font-weight: 500; color: var(--cr-ink-1); }
 /* BU-05: the project that holds the selected thread cannot fold; its head reads as not clickable (review N-5). */
 .crane-sb-project-toggle[aria-disabled="true"] { cursor: default; }
 .crane-sb-project-body { padding-left: 14px; }
-/* The only empty line left (search / filter found nothing): one faint line starting where row titles start (8 + 20 + 8 px). */
-.crane-sb-empty { padding: 6px 8px 6px 36px; font-size: var(--cr-fs-2); color: var(--cr-ink-3); }
+/* Keep the recovery action in reach even when a long pasted query has no spaces. */
+.crane-sb-empty { display: grid; justify-items: start; gap: var(--cr-sp-1); padding: 6px 8px 6px 36px; font-size: var(--cr-fs-2); color: var(--cr-ink-2); }
+.crane-sb-empty p { overflow-wrap: anywhere; }
+.crane-shell-search input::-webkit-search-cancel-button { appearance: none; }
+.crane-shell-section-head[aria-disabled="true"] { cursor: default; }
 
 /* .crane-shell-menu is anchored (absolute); a row menu escapes the scrolling column: the Menu primitive places it fixed
    (overlay.css [data-floating="fixed"], --z-floating). */
@@ -66,6 +91,14 @@
 
 /* Filter entry beside the search box: the popover spans the column head instead of hanging off the small button. */
 .crane-shell-head { position: relative; }
+/* Keep search and its clear action operable even at the saved 160px minimum. */
+.crane-shell-nav { container: crane-sidebar / inline-size; }
+@container crane-sidebar (max-width: 245px) {
+  .crane-shell-head { flex-wrap: wrap; justify-content: flex-end; }
+  .crane-shell-search { flex: 1 0 100%; padding-inline: var(--cr-sp-1); gap: var(--cr-sp-1); }
+  .crane-shell-search > svg { display: none; }
+  .crane-shell-search .crane-row-action { min-width: 24px; min-height: 24px; }
+}
 .crane-shell-head .relative:has(> .crane-sb-filter-pop) { position: static; }
 .crane-sb-filter-pop { left: var(--cr-sp-1); right: var(--cr-sp-1); width: auto; }
 /* Stands in for the fields while they load on first open (S-3): the same height, so the popover never grows. */
@@ -95,7 +128,10 @@
 }
 .crane-shell .crane-shell-section-head { cursor: pointer; border-radius: var(--radius-sm); }
 .crane-shell .crane-shell-section-head:hover { background: var(--cr-hover); color: var(--cr-ink-2); }
-.crane-sb-head-chevron { width: 12px; height: 12px; opacity: .45; transition: opacity var(--dur-fast) ease, transform var(--dur-fast) ease; }
+/* The trailing edge is reserved for the independent Add action on hover, focus and touch. */
+.crane-sb-head-chevron { order: -1; width: 12px; height: 12px; opacity: .45; transition: opacity var(--dur-fast) ease, transform var(--dur-fast) ease; }
+/* The arrow is the only visible disclosure cue. Keep search-locked sections subdued. */
+:where(.crane-shell-section-head:not(:disabled, [aria-disabled="true"])) .crane-sb-head-chevron { opacity: .75; }
 .crane-shell-section-head:is(:hover, :focus-visible) .crane-sb-head-chevron, .crane-sb-head-chevron[data-open="false"] { opacity: 1; }
 .crane-shell-section[hidden] { display: none; }
 /* No divider lines anywhere in the column: the bottom entry is set off by space only. */
@@ -104,14 +140,14 @@
 /* iter-1203: the one 「云栖台」（算力舱 + Bot 库） entry under 群聊 — a row like any other (same box, lead slot and title column), its
    button opens the two pools; the Bot list's library actions (import, archived Bots) sit at its right end, always shown. */
 .crane-sb-compute { display: flex; align-items: center; gap: 2px; min-height: 32px; margin-top: var(--cr-sp-1); border-radius: var(--radius-sm); }
-.crane-sb-compute:hover { background: var(--cr-hover); }
+.crane-sb-compute:hover { background: var(--cr-fill); }
 .crane-sb-compute-main {
   display: flex; width: 100%; min-width: 0; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px;
   border-radius: var(--radius-sm); font-size: var(--cr-fs-3); text-align: left; color: var(--cr-ink-2);
 }
 .crane-sb-compute-main > svg { flex: none; width: 16px; height: 16px; margin-inline: 2px; color: var(--cr-ink-3); }
 .crane-sb-compute-main:hover { color: var(--cr-ink-1); }
-.crane-sb-compute-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.crane-sb-compute-main:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
 .crane-sb-library-actions { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
 .crane-sb-library-actions :is(.crane-icon-button, .crane-ui-icon-button) { width: 24px; height: 24px; min-width: 24px; min-height: 24px; color: var(--cr-ink-3); }
 /* Group actions have nothing to act on in the column (spec §4: no group heads in the Bot area). */

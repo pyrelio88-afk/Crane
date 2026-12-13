@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ResizablePane } from "../components/ResizablePane.tsx";
 import { TopBar } from "../components/TopBar.tsx";
 import { useAppStore } from "../store/app-store.ts";
-import { LAYOUT_DEFAULTS, LAYOUT_KEY, loadLayout, saveLayout } from "../lib/layout.ts";
+import { applyLayoutVars, LAYOUT_DEFAULTS, LAYOUT_KEY, PANE_LIMITS, loadLayout, saveLayout } from "../lib/layout.ts";
 
 const root = document.documentElement;
 const width = () => root.style.getPropertyValue("--side-w");
@@ -24,6 +24,25 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("R5 layout persistence (crane_layout_v1)", () => {
+  it("starts the shared column at 252px for either selection without persisting a preference", () => {
+    for (const mode of ["code", "bot"] as const) {
+      applyLayoutVars(mode);
+      expect(width()).toBe("252px");
+    }
+    expect(PANE_LIMITS.code.side.default).toBe(252);
+    expect(localStorage.getItem(LAYOUT_KEY)).toBeNull();
+  });
+
+  it.each([280, 336])("keeps a saved %ipx column, even when it matches the old default", (side) => {
+    const saved = JSON.stringify({ code: { side }, bot: { side: 230 } });
+    localStorage.setItem(LAYOUT_KEY, saved);
+    applyLayoutVars("code");
+    expect(width()).toBe(`${side}px`);
+    applyLayoutVars("bot");
+    expect(width()).toBe(`${side}px`);
+    expect(localStorage.getItem(LAYOUT_KEY)).toBe(saved);
+  });
+
   it("falls back to defaults on missing or corrupt storage and clamps bad numbers", () => {
     expect(loadLayout()).toEqual(LAYOUT_DEFAULTS);
     localStorage.setItem(LAYOUT_KEY, "{not json");

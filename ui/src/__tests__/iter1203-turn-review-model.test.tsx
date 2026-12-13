@@ -65,9 +65,10 @@ describe("iter-1203 审查器模型复核", () => {
     render(<ReviewerSettings />);
     const toggle = await screen.findByRole("checkbox", { name: /用模型复核/ });
     expect(toggle).not.toBeChecked();
-    expect(screen.getByPlaceholderText("留空 = 使用该会话自己的模型")).toBeDisabled();
+    expect(screen.queryByRole("textbox", { name: "审查模型" })).not.toBeInTheDocument();
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
+    expect(screen.getByRole("textbox", { name: "审查模型" })).toBeEnabled();
     const model = screen.getByPlaceholderText("留空 = 使用该会话自己的模型");
     fireEvent.change(model, { target: { value: "review" } });
     fireEvent.blur(model);
@@ -81,5 +82,18 @@ describe("iter-1203 审查器模型复核", () => {
     render(<SettingsModal />);
     fireEvent.click(await screen.findByRole("tab", { name: "审查器" }));
     expect(await screen.findByTestId("reviewer-settings")).toBeInTheDocument();
+  });
+
+  it("distinguishes a failed settings read from an off switch and offers recovery", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ modelReview: false, timeoutMs: 20_000 }));
+    vi.stubGlobal("fetch", fetch);
+    render(<ReviewerSettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法读取审查设置");
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("checkbox", { name: /用模型复核/ })).not.toBeChecked();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

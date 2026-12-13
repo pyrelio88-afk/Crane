@@ -183,7 +183,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         vc.threadKey = c.conversation.state.flatMap { c.model.thread(withPath: $0.path)?.key }
     }
     @objc private func showSettings(_ sender: Any?) { show("settings") { SettingsViewController(model: $0) } }
-    @objc private func showOnboarding(_ sender: Any?) { show("onboarding") { OnboardingViewController(model: $0) } }
+    @objc private func showOnboarding(_ sender: Any?) {
+        show("onboarding") { model in
+            OnboardingViewController(model: model) { [weak self] in self?.showPool(nil) }
+        }
+    }
 
     private var poolWindow: NSWindowController?
     @objc private func showPool(_ sender: Any?) {

@@ -2,7 +2,7 @@
 // Each case builds a throwaway repo, so the check is exercised on violations, not only on the clean tree.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 // @ts-ignore
@@ -58,4 +58,53 @@ test("other agent instruction files are in scope when present; budget is enforce
   assert.ok(errs.some((e) => e.startsWith("CLAUDE.md:1: cites `src/old.ts`")), errs.join("\n"));
   assert.ok(errs.some((e) => e.startsWith(".github/copilot-instructions.md:1:")), errs.join("\n"));
   assert.deepEqual(errorsFor({}), ["AGENTS.md is missing"]);
+});
+
+test("scoped instructions and project rule and skill files check citations; ordinary and generated files do not", () => {
+  const sourceFiles = [
+    "packages/client/AGENTS.md",
+    "packages/client/AGENTS.override.md",
+    ".cursor/rules/source.mdc",
+    ".cursor/rules/nested/source.md",
+    ".agents/skills/format/SKILL.md",
+    "skills/format/SKILL.md",
+  ];
+  const ignored = [
+    "docs/product/README.md",
+    "examples/SKILL.md",
+    "packages/client/dist/AGENTS.md",
+    "packages/client/node_modules/example/AGENTS.md",
+    "desktop/tauri/src-tauri/gen/nested/AGENTS.md",
+  ];
+  const docs = Object.fromEntries([...sourceFiles, ...ignored].map((path) => [path, "See `src/gone.ts`."]));
+  docs["packages/client/AGENTS.md"] = "[valid](../../src/vault.ts)\n[broken](../../src/gone.ts)\n";
+  const errors = errorsFor({ "AGENTS.md": "Root", ...docs });
+  assert.deepEqual(errors.map((line) => line.split(":")[0]), sourceFiles.sort());
+  assert.ok(errors.some((line) => line.startsWith("packages/client/AGENTS.md:2:")));
+});
+
+test("fenced examples remain inert until a matching closing fence", () => {
+  const doc = [
+    "~~~~text", "~~~", "See `src/not-a-citation.ts`.", "```ts", "See `src/not-a-citation.ts`.", "~~~~",
+    "See `src/real-missing.ts`.",
+  ].join("\r\n");
+  const errors = errorsFor({ "AGENTS.md": "Root", ".cursor/rules/example.mdc": doc });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^\.cursor\/rules\/example\.mdc:7:/);
+});
+
+test("symlinked instruction files and directories are not scanned, even at the root", {
+  skip: process.platform === "win32" && !process.env.CI,
+}, () => {
+  const root = repo({ "nested/README.md": "" });
+  const external = repo({ "AGENTS.md": "See `src/nonexistent.ts`." });
+  try {
+    symlinkSync(join(external, "AGENTS.md"), join(root, "AGENTS.md"), "file");
+    symlinkSync(join(external, "AGENTS.md"), join(root, "nested", "AGENTS.md"), "file");
+    symlinkSync(external, join(root, "link"), "dir");
+    assert.deepEqual(checkAgentDocs(root).errors, ["AGENTS.md is missing"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(external, { recursive: true, force: true });
+  }
 });

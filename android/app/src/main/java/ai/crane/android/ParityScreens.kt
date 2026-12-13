@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +43,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import ai.crane.core.Execution
 import ai.crane.core.FirstRun
 import ai.crane.core.GitView
+import ai.crane.core.LocalImportPreview
 import ai.crane.core.MAX_IMAGES
 import ai.crane.core.MAX_IMAGE_BYTES
 import ai.crane.core.Quotas
@@ -126,7 +133,7 @@ fun AttachmentBar(model: AppModel, rid: String, sid: String, att: Attachments) {
         }
         if (att.uploading > 0) Muted(tr("正在上传 ${att.uploading} 张…", "Uploading ${att.uploading}…"), Modifier.testTag("attach_uploading"), size = 12)
         att.paths.forEachIndexed { i, p ->
-            Chip(p.substringAfterLast('/') + " ✕", false, Modifier.testTag("attachment_$i")) { att.paths.remove(p) }
+            Chip(p.substringAfterLast('/'), false, Modifier.testTag("attachment_$i"), removable = true) { att.paths.remove(p) }
         }
     }
 }
@@ -149,7 +156,8 @@ fun ExecutionChip(model: AppModel, rid: String, sid: String, running: Boolean) {
     val pending = runtime?.str("pendingRuntimeLabel")
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { open = true }, modifier = Modifier.testTag("exec_picker")) {
-            Text("⚙ " + summary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("exec_summary"))
+            CraneGlyph(Glyph.Settings, tr("执行配置", "Execution settings"), Modifier.padding(end = 4.dp))
+            Text(summary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("exec_summary"))
         }
         if (pending != null) Muted(tr("下一轮：", "Next turn: ") + pending, Modifier.testTag("exec_pending"), size = 12)
     }
@@ -279,7 +287,7 @@ fun CliAccountsSection(model: AppModel, tick: Int) {
                 val bits = listOf(Execution.cliName(i.string("agent")), purposeLabel(i.str("purpose") ?: "code"), authLabel(i.string("authStatus", "unknown")),
                     if (i.bool("enabled")) null else tr("已停用", "Disabled"), i.str("defaultModel"), i.str("plan"),
                     i.long("cooldownUntil")?.takeIf { it > System.currentTimeMillis() }?.let { tr("冷却中", "Cooling down") }).filterNotNull()
-                ListCard(i.string("displayName", i.string("id")), bits.joinToString(" · "), trailing = "›", tag = "cli_" + i.string("id")) { sel = i }
+                ListCard(i.string("displayName", i.string("id")), bits.joinToString(" · "), disclosure = true, tag = "cli_" + i.string("id")) { sel = i }
             }
         }
     }
@@ -427,20 +435,21 @@ fun FirstRunGuide(steps: List<FirstRun.Step>, onSkip: () -> Unit, onImport: () -
             TextButton(onClick = onSkip, modifier = Modifier.testTag("first_run_skip")) { Text(tr("跳过", "Skip")) }
         }
         val titles = mapOf(
-            "account" to (tr("接入账号或 Key", "Connect an account or key") to tr("在号池添加 API Key 或 CLI 账号，或一键导入电脑上已有的配置。", "Add an API key or CLI account in Pool, or import configs already on the computer.")),
+            "account" to (tr("接入账号或 Key", "Connect an account or key") to tr("号池支持 API 渠道和 CLI 账号。", "Pool accepts API channels and CLI accounts.")),
             "create" to (tr("建一个 Bot 或会话", "Create a Bot or conversation") to tr("Bot 适合长期助手；写代码就在「角色」里新建会话。", "Bots are long-running helpers; for code, start a conversation under Roles.")),
             "message" to (tr("发出第一条消息", "Send your first message") to tr("在会话里说一句话，收到回复就完成了。", "Say something in a conversation; a reply completes this step.")),
         )
         steps.forEach { s ->
             val (t, d) = titles.getValue(s.id)
             Row(Modifier.padding(top = 6.dp).testTag("first_run_" + s.id + if (s.done) "_done" else "_todo"), verticalAlignment = Alignment.Top) {
-                Text(if (s.done) "✓" else "○", color = if (s.done) CraneColors.Ok else c.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
+                CraneGlyph(if (s.done) Glyph.Done else Glyph.Todo, if (s.done) tr("已完成", "Done") else tr("未完成", "Not done"),
+                    Modifier.padding(end = 8.dp), color = if (s.done) c.onSurface else c.onSurfaceVariant)
                 Column(Modifier.weight(1f)) { Text(t, fontSize = 14.sp); Muted(d, size = 12) }
             }
             if (!s.done) when (s.id) {
                 "account" -> FlowChips {
-                    SmallButton(tr("导入电脑上的配置", "Import from computer"), Modifier.testTag("first_run_import")) { onImport() }
                     SmallButton(tr("去号池", "Open Pool"), Modifier.testTag("first_run_pool")) { goTab(2) }
+                    SmallButton(tr("导入电脑上的配置", "Import from computer"), Modifier.testTag("first_run_import")) { onImport() }
                 }
                 "create" -> SmallButton(tr("去新建", "Create one"), Modifier.testTag("first_run_roles")) { goTab(1) }
             }
@@ -450,35 +459,79 @@ fun FirstRunGuide(steps: List<FirstRun.Step>, onSkip: () -> Unit, onImport: () -
 
 @Composable
 fun LocalImportDialog(model: AppModel, onClose: () -> Unit) {
-    var preview by remember { mutableStateOf<JsonObject?>(null) }
+    var preview by remember { mutableStateOf<LocalImportPreview?>(null) }
     val chosen = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { model.exec({ it.localConfigs() }) { p -> preview = p; chosen.addAll(p.objects("candidates").filter { it.bool("importable") && !it.bool("duplicate") }.mapNotNull { it.str("id") }) } }
+    var skipped by remember { mutableIntStateOf(0) }
+    fun failed(reason: String) { failure = reason; busy = false }
+    fun scan() {
+        if (busy) return
+        busy = true
+        failure = null
+        result = null
+        skipped = 0
+        preview = null
+        chosen.clear()
+        model.exec({ it.localConfigs() }, failed = ::failed) { data ->
+            val next = LocalImportPreview(data)
+            if (!next.valid) return@exec failed(tr("电脑返回的配置列表不完整。", "The computer returned an incomplete list."))
+            preview = next
+            chosen.addAll(next.selectableIds)
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { scan() }
+    val p = preview
+    val recover = !busy && result == null && (failure != null || p != null) && p?.selectableIds.isNullOrEmpty()
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(tr("导入电脑上的配置", "Import configs from the computer")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).testTag("import_dialog")) {
-                val p = preview
-                val items = p?.objects("candidates") ?: emptyList()
-                if (p == null) Muted(tr("正在扫描电脑上的 Claude Code / Codex / CC Switch 配置…", "Scanning the computer for Claude Code / Codex / CC Switch configs…"))
-                else if (items.isEmpty()) Muted(tr("电脑上没有找到可导入的配置。", "No importable configs found on the computer."), Modifier.testTag("import_empty"))
-                items.forEach { c ->
+                if (p == null && failure == null) Muted(tr("正在扫描电脑上的 Claude Code / Codex / CC Switch 配置…", "Scanning the computer for Claude Code / Codex / CC Switch configs…"))
+                if (p?.empty == true) Muted(tr("电脑上没有找到可导入的配置。", "No importable configs found on the computer."), Modifier.testTag("import_empty"))
+                p?.candidates?.forEach { c ->
                     val id = c.string("id")
                     val src = when (c.str("source")) { "claude-code" -> "Claude Code"; "codex" -> "Codex"; "cc-switch" -> "CC Switch"; else -> c.string("source") }
                     val label = listOfNotNull(src, c.str("name"), c.str("baseUrl"), c.str("model"), c.str("keyHint")?.let { "…$it" }).filter { it.isNotBlank() }.joinToString(" · ")
-                    val ok = c.bool("importable") && !c.bool("duplicate")
-                    Chip(label + (if (c.bool("duplicate")) tr("（已导入）", " (already imported)") else if (!ok) tr("（不可导入）", " (not importable)") else ""), id in chosen,
-                        Modifier.padding(vertical = 2.dp).testTag("import_item_$id")) { if (!ok) return@Chip; if (id in chosen) chosen.remove(id) else chosen.add(id) }
+                    val ok = id in p.selectableIds && c.bool("importable") && !c.bool("duplicate")
+                    val enabled = ok && !busy && result == null
+                    val checked = ok && id in chosen
+                    Row(Modifier.fillMaxWidth().testTag("import_item_$id")
+                        .toggleable(checked, enabled = enabled, role = Role.Checkbox) { if (it) chosen.add(id) else chosen.remove(id) }
+                        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = checked, enabled = enabled, onCheckedChange = null)
+                        Text(label + (if (c.bool("duplicate")) tr("（已导入）", " (already imported)") else if (!ok) tr("（不可导入）", " (not importable)") else ""), Modifier.padding(start = 8.dp))
+                    }
                 }
-                p?.objects("problems")?.forEach { pr -> Muted(pr.string("source") + "：" + pr.string("message"), size = 11) }
+                p?.problems?.forEach { pr -> Text(pr.string("source") + "：" + pr.string("message")) }
+                failure?.let { Text(it, Modifier.testTag("import_error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
                 result?.let { Text(it, modifier = Modifier.testTag("import_result")) }
+                if (recover || skipped > 0) TextButton(onClick = ::scan, modifier = Modifier.testTag("import_retry")) { Text(tr("重新查找", "Scan again")) }
             }
         },
         confirmButton = {
-            TextButton(enabled = chosen.isNotEmpty() && result == null, onClick = {
-                model.exec({ it.importLocalConfigs(chosen.toList()) }) { r -> result = tr("已导入 ${r.objects("imported").size} 个渠道", "Imported ${r.objects("imported").size} channel(s)") + (r.objects("skipped").size.takeIf { it > 0 }?.let { tr("，跳过 $it 个", ", skipped $it") } ?: ""); model.bumpPool() }
-            }, modifier = Modifier.testTag("import_confirm")) { Text(tr("导入", "Import")) }
+            if (recover && model.api != null && !model.revoked) {
+                TextButton(onClick = { onClose(); model.push(Screen.NewChannel) }, modifier = Modifier.testTag("import_add_channel")) {
+                    Text(tr("新建 API 渠道", "New API channel"))
+                }
+            } else if (!recover && p != null && result == null) {
+                TextButton(enabled = chosen.isNotEmpty() && !busy, onClick = {
+                    val ids = p.selectedIds(chosen)
+                    if (busy || ids.isEmpty()) return@TextButton
+                    busy = true
+                    failure = null
+                    model.exec({ it.importLocalConfigs(ids) }, failed = ::failed) { r ->
+                        skipped = r.objects("skipped").size
+                        result = tr("已导入 ${r.objects("imported").size} 个渠道", "Imported ${r.objects("imported").size} channel(s)") +
+                            (if (skipped > 0) tr("，跳过 $skipped 个", ", skipped $skipped") else "")
+                        busy = false
+                        model.bumpPool()
+                    }
+                }, modifier = Modifier.testTag("import_confirm")) { Text(if (busy) tr("正在导入…", "Importing…") else tr("导入", "Import")) }
+            }
         },
         dismissButton = { TextButton(onClick = onClose) { Text(tr("关闭", "Close")) } },
     )
@@ -564,7 +617,15 @@ private fun GitChanges(model: AppModel, key: String) {
             if (st == null) Muted(tr("正在读取 git 状态…", "Reading git status…"))
             else if (!st.bool("git")) Muted(tr("这里不是 git 仓库。", "Not a git repository."))
             else Row(verticalAlignment = Alignment.CenterVertically) {
-                Muted(st.string("branch") + (if (st.int("ahead") > 0) " ↑" + st.int("ahead") else "") + (if (st.int("behind") > 0) " ↓" + st.int("behind") else "") + " · " + (if (st.bool("clean")) tr("没有改动", "clean") else tr("${entries.size} 个文件有改动", "${entries.size} changed file(s)")), Modifier.weight(1f).testTag("code_status"), size = 13)
+                Column(Modifier.weight(1f).testTag("code_status")) {
+                    Muted(st.string("branch") + " · " + (if (st.bool("clean")) tr("没有改动", "clean") else tr("${entries.size} 个文件有改动", "${entries.size} changed file(s)")))
+                    val ahead = st.int("ahead")
+                    val behind = st.int("behind")
+                    if (ahead > 0 || behind > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (ahead > 0) { CraneGlyph(Glyph.Ahead, tr("领先", "Ahead")); Muted(ahead.toString()) }
+                        if (behind > 0) { CraneGlyph(Glyph.Behind, tr("落后", "Behind")); Muted(behind.toString()) }
+                    }
+                }
                 SmallButton(tr("刷新", "Refresh"), Modifier.testTag("code_refresh")) { refresh() }
             }
         }

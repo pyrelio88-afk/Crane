@@ -8,8 +8,10 @@ import { ADD_BOT_EVENT, BOT_BACKUP_EVENT, NEW_ROOM_EVENT, type BotCreationSource
 import { Menu, MenuItem, Submenu } from "../../components/ui/Menu.tsx";
 import type { SheetProps } from "../../components/ui/Sheet.ts";
 import { VendorBrandIcon } from "../../components/BrandIcons.tsx";
+import { isFeltBot } from "./felt-bot.ts";
 import { CraneBotAvatar } from "../../components/CraneBotAvatar.tsx";
 import { StatusDot } from "../../components/ui/StatusDot.tsx";
+import { ATTENTION_LABEL } from "../../lib/attention.ts";
 import { resolveBrandSpec } from "../../lib/brand-resolver.ts";
 import { BotAppearanceModal } from "../../features/bot-appearance/BotAppearanceModal.tsx";
 import { botSwatchProps } from "../../features/bot-appearance/avatar-image.ts";
@@ -20,9 +22,9 @@ import { shortAgo } from "../../lib/time.ts";
 import { FieldError, InlineBanner } from "../../components/InlineFeedback.tsx";
 import { sameAvatarHue } from "../../lib/avatar-hue.ts";
 import { Dialog } from "../../components/ui/Dialog.tsx";
+import { SUBSCRIPTION_CLI_OPTIONS } from "./bot-credential-source.ts";
 import { paneIds } from "../../lib/layout.ts";
 import type {
-  BotCliProfileMode,
   BotComputeCapabilities,
   BotComputeHostMode,
   BotCredentialSource,
@@ -42,15 +44,6 @@ const CANONICAL_PRESET_ORDER = [
   "cue",
   "hermes",
 ] as const;
-
-const SUBSCRIPTION_CLI_OPTIONS: Array<{ id: BotSubscriptionAgent; label: string }> = [
-  { id: "claude-code", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "gemini-cli", label: "Gemini CLI" },
-  { id: "antigravity", label: "Antigravity" },
-  { id: "copilot", label: "GitHub Copilot" },
-  { id: "opencode", label: "OpenCode" },
-];
 
 export type BotSelection =
   | { kind: "bot"; id: string; sessionId?: string }
@@ -151,7 +144,6 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
   const [runtimeMode, setRuntimeMode] = useState<BotRuntimeMode>("chat");
   const [credentialSource, setCredentialSource] = useState<BotCredentialSource>("none");
   const [subscriptionAgent, setSubscriptionAgent] = useState<BotSubscriptionAgent>("claude-code");
-  const [cliProfileMode, setCliProfileMode] = useState<BotCliProfileMode>("isolated");
   const [botApiProvider, setBotApiProvider] = useState("openai");
   const [botApiModel, setBotApiModel] = useState("");
   const [botApiBaseUrl, setBotApiBaseUrl] = useState("");
@@ -203,7 +195,6 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
   const [backupPassError, setBackupPassError] = useState("");
 
   const [pokeMap, setPokeMap] = useState<Record<string, number>>({});
-  const [pressedBotId, setPressedBotId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
 
   const searchField = useRef<HTMLInputElement>(null);
@@ -235,20 +226,9 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
   useEffect(() => {
     const onOpenAddBot = (event: Event) => {
       const detail = (event as CustomEvent<{ agentMode?: boolean; source?: BotCreationSource }>).detail;
-      if (detail?.source) { chooseCreationSource(detail.source); return; }
-      open(embedded && !detail?.agentMode ? "bot-source" : "bot");
-      if (detail?.agentMode) {
-        setCreationSource("agent");
-        setRuntimeMode("agent");
-        const installedCli = computeCaps?.clis.find((c) => c.installed);
-        if (installedCli) {
-          setCredentialSource("subscription-cli");
-          setSubscriptionAgent(installedCli.id);
-          setCliProfileMode("inherit");
-        } else {
-          setCredentialSource("bot-api");
-        }
-      }
+      const source = detail?.source ?? (detail?.agentMode ? "agent" : null);
+      if (source) chooseCreationSource(source);
+      else open(embedded ? "bot-source" : "bot");
     };
     window.addEventListener(ADD_BOT_EVENT, onOpenAddBot);
     return () => window.removeEventListener(ADD_BOT_EVENT, onOpenAddBot);
@@ -325,7 +305,6 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
     setRuntimeMode("chat");
     setCredentialSource("none");
     setBotApiKey("");
-    setCliProfileMode("inherit");
     closeMenu();
     setSection(next);
   }
@@ -588,6 +567,7 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
       );
     }
 
+    const felt = isFeltBot(bot);
     const thinking = runningBots.includes(bot.id);
     const unread = isUnread(bot);
     // RB2b U2 (BotArk method, original build): a compact roster row — small avatar, name, one last-message
@@ -607,16 +587,14 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
             className="crane-bl-row-main"
             title={accountLabel}
             aria-label={embedded ? accountLabel : undefined}
-            onPointerDown={() => setPressedBotId(bot.id)}
-            onPointerUp={() => setPressedBotId((cur) => (cur === bot.id ? null : cur))}
             onClick={() => {
-              setPokeMap((prev) => ({ ...prev, [bot.id]: (prev[bot.id] ?? 0) + 1 }));
+              if (!felt) setPokeMap((prev) => ({ ...prev, [bot.id]: (prev[bot.id] ?? 0) + 1 }));
               onSelect({ kind: "bot", id: bot.id });
             }}
           >
             <CraneBotAvatar seed={bot.id} name={bot.name} shape={bot.avatarShape} color={bot.avatarColor} avatar={bot.avatar} size={30}
               avatarExpression={bot.avatarExpression} avatarAccessory={bot.avatarAccessory} avatarAccessories={bot.avatarAccessories}
-              thinking={thinking} poke={pokeMap[bot.id] ?? 0} follow="near" status={null}
+              still={felt || thinking} poke={pokeMap[bot.id] ?? 0} follow={felt ? false : "near"} status={null}
               ring={active ? "var(--bl-active)" : "var(--bl-bg)"} />
             <span className="min-w-0 flex-1">
               <span className="crane-bl-row-line">
@@ -633,7 +611,7 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                 {preview}
               </span>}
             </span>
-            {(thinking || unread) && <StatusDot className="crane-bl-dot" attention={thinking ? "running" : "needsYou"} label={thinking ? "正在回复" : "有新消息"} />}
+            {(thinking || unread) && <StatusDot className="crane-bl-dot" attention={thinking ? "running" : "needsYou"} label={thinking ? "进行中" : "有新消息"} />}
           </button>
           <button
             type="button"
@@ -662,7 +640,7 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                   >
                     <CornerDownLeft className="crane-bl-subrow-icon" aria-hidden />
                     <span className="crane-bl-subrow-title truncate">{sub.title}</span>
-                    {subRunning && <StatusDot className="crane-bl-dot" attention="running" label="正在回复" />}
+                    {subRunning && <StatusDot className="crane-bl-dot" attention="running" label="进行中" />}
                   </button>
                   <button
                     type="button"
@@ -794,7 +772,7 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                       ? {
                           mode: runtimeMode,
                           credentialSource,
-                          ...(credentialSource === "subscription-cli" ? { subscriptionAgent, cliProfileMode } : {}),
+                          ...(credentialSource === "subscription-cli" ? { subscriptionAgent, cliProfileMode: "isolated" } : {}),
                           ...(credentialSource === "bot-api" ? {
                             botApiProvider: botApiProvider.trim() || "openai",
                             ...(botApiModel.trim() ? { botApiModel: botApiModel.trim() } : {}),
@@ -935,17 +913,7 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                           <span>普通对话</span>
                         </button>
                         <button type="button" role="radio" aria-checked={runtimeMode === "agent"}
-                          onClick={() => {
-                            setRuntimeMode("agent");
-                            if (credentialSource === "none") {
-                              const installedCli = computeCaps?.clis.find((c) => c.installed);
-                              if (installedCli) {
-                                setCredentialSource("subscription-cli");
-                                setSubscriptionAgent(installedCli.id);
-                                setCliProfileMode("inherit");
-                              }
-                            }
-                          }}
+                          onClick={() => setRuntimeMode("agent")}
                           className="crane-option">
                           <VendorBrandIcon idOrName="openbot" size={14} framed={false} />
                           <span>OpenBot Agent 模式</span>
@@ -958,8 +926,8 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                         <span className="crane-form-field-label">认证来源</span>
                         <select className="crane-select" aria-label="认证来源" value={credentialSource}
                           onChange={(event) => setCredentialSource(event.target.value as BotCredentialSource)}>
-                          <option value="none">无需额外凭据</option>
-                          <option value="subscription-cli">订阅 CLI 账号</option>
+                          <option value="none">暂不绑定</option>
+                          <option value="subscription-cli">订阅 CLI · Bot 独立登录</option>
                           <option value="bot-api">Bot 专用 API</option>
                         </select>
                       </label>
@@ -981,29 +949,6 @@ export function BotRosterSidebar({ bots, presets, rooms, selection, onSelect, on
                         </label>
                       )}
                     </div>
-
-                    {credentialSource === "subscription-cli" && (
-                      <div className="crane-form-field">
-                        <span className="crane-form-field-label">CLI 配置模式</span>
-                        <div className="crane-option-row crane-option-row-2" role="radiogroup" aria-label="CLI 配置模式">
-                          {([
-                            ["inherit", "复用本机已登录 CLI（已归 Code）"],
-                            ["isolated", "Bot 独立隔离登录"],
-                          ] as const).map(([modeVal, modeLabel]) => (
-                            <button
-                              key={modeVal}
-                              type="button"
-                              role="radio"
-                              aria-checked={cliProfileMode === modeVal} disabled={modeVal === "inherit"} title={modeVal === "inherit" ? "本机默认的 CLI 登录现在归 Code 使用，Bot 只能用「Bot 独立隔离登录」" : undefined}
-                              onClick={() => setCliProfileMode(modeVal)}
-                              className="crane-option"
-                            >
-                              {modeLabel}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
 
                     {credentialSource === "bot-api" && (
                       <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
@@ -1643,7 +1588,7 @@ export function RoomAvatarCluster({ members, bots, size = 26, max = 3 }: { membe
  * Bot mode's collapsed left pane (desktop): a 72px avatar rail, as in BotArk's AppShell collapsed sidebar.
  * Code mode hides its left pane entirely instead; only the toggle/resize/persist mechanics are shared.
  */
-export function BotRosterRail({ bots, rooms, selection, onSelect, runningBots = [] }: {
+export function BotRosterRail({ bots, runningBots, selection, onSelect }: {
   runningBots?: string[];
   bots: BotItem[];
   rooms: RoomItem[];
@@ -1654,18 +1599,22 @@ export function BotRosterRail({ bots, rooms, selection, onSelect, runningBots = 
   const rosterBots = bots.filter((bot) => bot.kind !== "persona" && !pendingDeletes.includes(bot.id));
   const visible = rosterBots.filter((bot) => !bot.archivedAt);
   const ordered = [...visible.filter((bot) => bot.pinned), ...visible.filter((bot) => !bot.pinned)];
+  const running = new Set(runningBots);
   return (
     <nav className="crane-bot-rail" aria-label="Bot 列表（已收起）" data-pane="bot-rail">
       <div className="crane-bot-rail-list">
         {ordered.map((bot) => {
           const active = selection?.kind === "bot" && selection.id === bot.id;
+          const busy = running.has(bot.id);
+          const label = busy ? `${bot.name} · ${ATTENTION_LABEL.running}` : bot.name;
           return (
             <button key={bot.id} type="button" className="crane-bot-rail-item" data-active={active} aria-current={active ? "page" : undefined}
-              title={bot.name} aria-label={bot.name} onClick={() => onSelect({ kind: "bot", id: bot.id })}>
+              title={label} aria-label={label} onClick={() => onSelect({ kind: "bot", id: bot.id })}>
               <CraneBotAvatar seed={bot.id} name={bot.name} avatar={bot.avatar} shape={bot.avatarShape} color={bot.avatarColor}
                 avatarExpression={bot.avatarExpression} avatarAccessory={bot.avatarAccessory} avatarAccessories={bot.avatarAccessories}
-                size={36} follow="near" thinking={runningBots.includes(bot.id)} ring={active ? "var(--bl-active)" : "var(--bl-bg)"} />
+                size={36} follow={false} still ring={active ? "var(--bl-active)" : "var(--bl-bg)"} />
               {bot.pinned && <span className="crane-bot-rail-pin" aria-hidden />}
+              {busy && <StatusDot attention="running" decorative />}
             </button>
           );
         })}

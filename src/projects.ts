@@ -107,6 +107,10 @@ export class ProjectStore {
   home: string;
   file: string;
   private projects = new Map<string, ProjectConfig>();
+  // Private restore lineage: a project ID, name, repo or creation clock can be reused.
+  // Stored with the project, never taken from an HTTP create/update body or returned as config.
+  private restoredFrom = new Map<string, string>();
+  private pending = new Map<string, Promise<void>>();
   private corrupt?: CorruptStore;
 
   constructor(home: string) {
@@ -117,6 +121,7 @@ export class ProjectStore {
 
   private load() {
     this.projects.clear();
+    this.restoredFrom.clear();
     const loaded = loadJsonStore(this.file); // BC-10: unreadable → backed up, saves refused
     if (loaded.state === "corrupt") this.corrupt = loaded.corrupt;
     if (loaded.state !== "ok") return;
@@ -125,6 +130,8 @@ export class ProjectStore {
       const list: any[] = Array.isArray(raw?.projects) ? raw.projects : Array.isArray(raw) ? raw : [];
       for (const item of list) {
         if (!item || typeof item !== "object" || typeof item.id !== "string" || typeof item.primaryRepo !== "string") continue;
+        if (typeof item.restoredFrom === "string") this.restoredFrom.set(item.id, item.restoredFrom);
+        else this.restoredFrom.delete(item.id);
         let execution: ExecutionSelection | null | undefined;
         try { if (item.execution !== undefined) execution = parseExecutionSelection(item.execution); } catch {}
         this.projects.set(item.id, {
@@ -148,7 +155,8 @@ export class ProjectStore {
   private save() {
     assertStoreWritable(this.corrupt);
     mkdirSync(dirname(this.file), { recursive: true });
-    writeJsonAtomic(this.file, { version: 1, projects: [...this.projects.values()] });
+    const projects = [...this.projects.values()].map(p => ({ ...p, restoredFrom: this.restoredFrom.get(p.id) }));
+    writeJsonAtomic(this.file, { version: 1, projects });
   }
 
   list(): ProjectConfig[] {
@@ -160,7 +168,33 @@ export class ProjectStore {
     return p ? structuredClone(p) : undefined;
   }
 
-  create(input: CreateProjectInput): ProjectConfig {
+  isRestoredFrom(id: string, generation: string) {
+    return this.projects.has(id) && this.restoredFrom.get(id) === generation;
+  }
+
+  trashPath(id: string) {
+    return join(this.home, "state", "projects-trash", `${id.replace(/[^\w-]/g, "_")}.json`);
+  }
+
+  /** Async binding changes queue per project, including the Git probe, publication and any compensation.
+   * Reserve synchronously: even a queued parallel creation must not be overtaken by a delete. */
+  async withBindingChange<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.pending.get(id) ?? Promise.resolve();
+    const result = previous.then(operation);
+    const tail = result.then(() => {}, () => {}); // a failed creation mustn't poison the next one
+    this.pending.set(id, tail);
+    try { return await result; }
+    finally { if (this.pending.get(id) === tail) this.pending.delete(id); }
+  }
+
+  /** Other project writes are synchronous. Check before the FIRST write (including the trash manifest). */
+  assertIdle(id: string) {
+    if (this.pending.has(id)) throw Object.assign(new Error("项目正在更新会话，请稍后重试。"), {
+      status: 409, code: "project_mutation_in_progress",
+    });
+  }
+
+  create(input: CreateProjectInput, restoredFrom?: string): ProjectConfig {
     const primaryRepo = normalizeWslOrLocalPath(input.primaryRepo);
     if (!existsSync(primaryRepo) || !statSync(primaryRepo).isDirectory()) {
       throw Object.assign(new Error(`Project directory does not exist: ${primaryRepo}`), { status: 400 });
@@ -169,6 +203,7 @@ export class ProjectStore {
     if (!repos.includes(primaryRepo)) repos.unshift(primaryRepo);
 
     const id = (typeof input.id === "string" ? input.id.trim() : input.id == null ? "" : badId()) || `proj-${randomUUID().slice(0, 8)}`;
+    this.assertIdle(id);
     if (this.projects.has(id)) throw Object.assign(new Error(`Project already exists: ${id}`), { status: 409 });
     assertStoreWritable(this.corrupt); // refuse before changing anything: a 503 leaves no ghost in memory (RB1 S-1)
     const name = input.name?.trim() || basename(primaryRepo) || id;
@@ -190,11 +225,13 @@ export class ProjectStore {
       updatedAt: now,
     };
     this.projects.set(id, proj);
+    if (restoredFrom) this.restoredFrom.set(id, restoredFrom);
     this.save();
     return structuredClone(proj);
   }
 
   update(id: string, patch: Partial<Omit<ProjectConfig, "id" | "createdAt">>): ProjectConfig {
+    this.assertIdle(id);
     const cur = this.projects.get(id);
     if (!cur) throw Object.assign(new Error(`No such project: ${id}`), { status: 404 });
     assertStoreWritable(this.corrupt); // RB1 S-1
@@ -217,8 +254,10 @@ export class ProjectStore {
   }
 
   remove(id: string): boolean {
+    this.assertIdle(id);
     assertStoreWritable(this.corrupt); // RB1 S-1
     const deleted = this.projects.delete(id);
+    this.restoredFrom.delete(id);
     if (deleted) this.save();
     return deleted;
   }

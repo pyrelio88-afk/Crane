@@ -32,7 +32,7 @@ export const STATUS_COPY: Record<BotAccountStatus, string> = {
   "signed-in": "已登录", expired: "需重新登录", unknown: "未检测", pending: "登录中",
 };
 
-export function fetchBotPool() { return apiFetch<BotPoolData>("/api/bot-accounts"); }
+export function fetchBotPool(signal?: AbortSignal) { return apiFetch<BotPoolData>("/api/bot-accounts", { signal }); }
 
 /**
  * How a platform login window is opened. Desktop: a shell window on the account's own isolated

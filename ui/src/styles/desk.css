@@ -1,0 +1,190 @@
+/* Desk: keep project, selected conversation and draft on one reading path. */
+.crane-shell-nav .crane-sb-row[data-selected="true"] .crane-sb-lead { color: var(--cr-accent); }
+.crane-shell-nav .crane-sb-row[data-selected="true"] .crane-sb-time { color: var(--cr-ink-1); }
+.crane-shell-nav .crane-sb-project:has([data-selected="true"]) .crane-sb-project-toggle .crane-sb-title { color: var(--cr-current-task); }
+.crane-shell-nav .crane-sb-row[data-selected="true"]::before { background: var(--cr-current-task); }
+.crane-shell-nav .crane-sb-project-body:has([data-selected="true"]) { border-color: color-mix(in srgb, var(--cr-current-task) 42%, var(--cr-edge)); }
+.crane-shell-nav .crane-sb-row[data-selected="true"] { background: var(--cr-accent-soft); }
+
+.crane-shell-nav .crane-sb-project + .crane-sb-project { margin-block-start: var(--cr-sp-2); }
+.crane-shell-nav .crane-sb-project-toggle { font-weight: var(--cr-w-title); }
+.crane-shell-nav .crane-sb-project-body {
+  margin-inline-start: 14px;
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--cr-edge);
+}
+.crane-sb-project-body .crane-sb-row[data-selected="true"]::before {
+  inset-inline-start: -16px;
+  height: 22px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .crane-shell-nav .crane-sb-project-toggle .crane-sb-time { min-width: 48px; text-align: end; }
+}
+.crane-shell-nav .crane-sb-compute { margin-block-start: var(--cr-sp-2); }
+.crane-shell-nav .crane-shell-section-head { font-size: var(--cr-fs-2); }
+.crane-shell-nav .crane-shell-plus {
+  color: var(--cr-canvas);
+  background: var(--cr-accent);
+  border-radius: var(--radius-md);
+}
+
+[data-mode-stage="code"] .crane-send-btn:not(:disabled) {
+  background: var(--cr-accent);
+  color: var(--cr-canvas);
+}
+.crane-shell-nav .crane-shell-plus:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--cr-accent) 72%, var(--cr-ink-1));
+  color: var(--cr-canvas);
+}
+/* Keep the same sticky context for empty and populated threads. */
+[data-mode-stage="code"] .crane-thread-toolbar .crane-toolbar-group {
+  background: color-mix(in srgb, var(--cr-side) 80%, var(--cr-canvas));
+  border-radius: var(--radius-md);
+}
+[data-mode-stage="code"] .crane-thread-scroll[data-starting="true"] {
+  display: flex;
+  flex-direction: column;
+  padding-block-end: var(--cr-sp-1);
+}
+.crane-thread-scroll[data-starting="true"] > * { flex-shrink: 0; }
+.crane-thread-scroll[data-starting="true"] .crane-transcript {
+  margin-block: auto;
+  width: 100%;
+}
+.crane-thread-scroll .crane-transcript .crane-empty-hero {
+  align-items: stretch;
+  text-align: start;
+  gap: var(--cr-sp-2);
+  padding: var(--cr-sp-2) 0;
+}
+#root .crane-thread-scroll .crane-transcript .crane-empty-title {
+  font: var(--cr-w-strong) clamp(20px, 2.6cqi, 22px) / 1.45 var(--font-ui);
+  color: color-mix(in srgb, var(--cr-ink-1) 86%, var(--cr-ink-2));
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.crane-thread-scroll .crane-transcript .crane-starter-chips {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  gap: var(--cr-sp-1) var(--cr-sp-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 252px), 1fr));
+}
+.crane-thread-scroll .crane-transcript .crane-starter-chip {
+  min-height: 48px;
+  gap: var(--cr-sp-2);
+  justify-content: start;
+  padding: 8px var(--cr-sp-1) 8px 0;
+  background: transparent !important;
+  border: 0 !important;
+  border-block-end: 1px solid var(--cr-edge) !important;
+  border-radius: 0;
+  font-size: var(--cr-fs-4);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.crane-thread-scroll .crane-starter-chip > svg {
+  flex: none;
+  color: var(--cr-accent);
+  width: 18px;
+  height: 18px;
+}
+.crane-thread-scroll .crane-transcript .crane-starter-chip:is(:hover, :focus-visible) {
+  background: var(--cr-accent-soft) !important;
+  border-color: var(--cr-accent) !important;
+}
+@container (max-width: 560px) {
+  .crane-thread-scroll .crane-transcript .crane-empty-hero { padding-block: var(--cr-sp-1); gap: var(--cr-sp-2); }
+  .crane-thread-scroll .crane-transcript .crane-starter-chips { gap: 0; }
+  .crane-thread-scroll .crane-transcript .crane-starter-chip { min-height: 44px; gap: 8px; }
+}
+/* One metadata line: project identity, branch disclosure, location.
+   Match the line boxes, not the heights of the surrounding controls. */
+.crane-thread-heading .crane-branchbar {
+  gap: 10px;
+  margin-block-start: 0;
+  font: var(--cr-w-body) var(--cr-fs-2) / 18px var(--font-ui);
+  color: var(--cr-ink-2);
+}
+.crane-thread-title + .crane-branchbar { padding-block-start: 4px; }
+.crane-branchbar .crane-branchbar-proj {
+  min-inline-size: 0;
+  padding-inline-end: 4px;
+  font-weight: var(--cr-w-strong);
+  color: var(--cr-ink-1);
+}
+.crane-branchbar > .crane-branch-slot {
+  display: flex;
+  flex: none;
+  min-inline-size: 0;
+  max-inline-size: min(220px, 43%);
+}
+.crane-branchbar > :is(.crane-branchbar-proj, .crane-branch-slot, .crane-branchbar-env),
+.crane-branchbar .crane-branchbar-btn {
+  height: 28px;
+  align-items: center;
+}
+.crane-branchbar .crane-branchbar-btn,
+.crane-branchbar .crane-branchbar-env {
+  font: inherit;
+  color: inherit;
+  opacity: 1;
+  padding: 0 var(--cr-sp-1);
+  border: 0 !important;
+  background: transparent !important;
+}
+.crane-branchbar .crane-branchbar-env {
+  padding-inline: var(--cr-sp-1) 0;
+}
+.crane-branchbar :is(.crane-branch-slot, .crane-branchbar-env)::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -5px;
+  width: 1px;
+  height: 12px;
+  background: var(--cr-edge);
+}
+.crane-branchbar .crane-branchbar-env { position: relative; }
+.crane-branchbar .crane-branchbar-btn {
+  gap: 4px;
+  min-inline-size: 0;
+}
+.crane-branchbar .crane-branchbar-btn:not(:disabled) {
+  color: var(--cr-ink-1);
+}
+.crane-branchbar .crane-branchbar-btn:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) {
+  background: var(--cr-accent-soft) !important;
+}
+.crane-branchbar .crane-branchbar-btn > svg { flex: none; width: 14px; height: 14px; }
+
+/* When the split button collapses the disclosure still needs to name its action. */
+.crane-gitactions-label { display: none; }
+@container (max-width: 560px) {
+  .crane-thread-toolbar .crane-gitactions { height: 32px; }
+  .crane-thread-toolbar .crane-gitactions-caret {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    width: 58px;
+    background: var(--cr-side);
+    color: var(--cr-ink-1);
+    font-size: var(--cr-fs-2);
+  }
+  .crane-thread-toolbar .crane-gitactions-label { display: inline; }
+  .crane-thread-toolbar .crane-gitactions-caret > svg { width: 14px; height: 14px; }
+  .crane-thread-toolbar .crane-gitactions-caret:is(:hover, [aria-expanded="true"]) { background: var(--cr-accent-soft); }
+}
+
+/* In short, narrow Code panes the draft leaves only one toolbar of height.
+   Recover blank space, not the 28px branch and 32px action hit areas. */
+@media (max-height: 300px) {
+  @container (max-width: 560px) {
+    [data-mode-stage="code"] .crane-thread-scroll .crane-thread-toolbar { padding-block: 2px; row-gap: 4px; }
+    .crane-thread-toolbar .crane-thread-title + .crane-branchbar { padding-block-start: 0; }
+  }
+}

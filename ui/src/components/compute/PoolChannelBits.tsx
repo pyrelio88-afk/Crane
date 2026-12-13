@@ -46,16 +46,15 @@ export function LoginAccountsSection({ count, onOpenCli, children }: { count: nu
         <div className="flex items-center gap-2">
           <LogIn className="text-[var(--fg-2)]" />
           <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">登录账号</h3>
-          <span className="rounded-full bg-[var(--cr-fill)] px-2 py-0.5 text-[10px] text-[var(--fg-2)]">订阅 / OAuth</span>
         </div>
         <button type="button" className="text-[12px] text-[var(--fg-2)] underline-offset-2 hover:text-[var(--fg)] hover:underline" onClick={onOpenCli}>
-          CLI 订阅账号见「CLI 与额度」
+          CLI 与额度
         </button>
       </div>
       {count ? (
         <div className="space-y-3">{children}</div>
       ) : (
-        <p className="text-[12px] text-[var(--fg-3)]">还没有登录账号。用 ChatGPT 登录或导入插件账号后会出现在这里；按量付费的 Key 在上面的「API 渠道」。</p>
+        <p className="text-[12px] text-[var(--fg-3)]">还没有已登录的账号。</p>
       )}
     </div>
   );

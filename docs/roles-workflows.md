@@ -28,7 +28,9 @@
 
 ## 程序员（src/roles/coder.ts）
 
-编辑后跑 lint / 类型 / 测试 → 失败按 `shouldRetryFix` 最多修 3 轮、原地打转即停 → `stopGate` 三槽全过且退出码真实才算完成 → `testOnlyChange` 拦「只改测试就变绿」。
+编辑后跑项目适用的 lint / 类型 / 测试 → 失败按 `shouldRetryFix` 最多修 3 轮、原地打转即停 → `stopGate` 适用项全过且退出码真实才算完成 → `testOnlyChange` 拦「只改测试就变绿」。
+
+带预加载参数的独立 Node 测试（如 `node --import=./setup.mjs --test docs/content.mjs`）按实际退出码记入测试。只编辑普通 `README.md` 后，若 `npm test` 已通过、聚合脚本只是它的无钩子别名，别名本身不再额外要求 lint 和类型检查。有独立配置、明确要求、其他写入或不确定时，仍按原门禁处理。
 
 ## 已接入实际运行（R440–R469）
 

@@ -19,7 +19,7 @@ import { UnifiedComposer } from "./UnifiedComposer.tsx";
 import { AgentWorkbench } from "./AgentWorkbench.tsx";
 import { BranchToolbar, CodeSidePanel, GitActionsControl, requestOpenTool } from "./CodeChrome.tsx";
 import type { BotItem, BotSessionItem } from "../../lib/types/bot.ts";
-import type { AgentProject, CodeMessage, ReviewCommentItem, ThreadRuntime, ThreadSummaryItem, WorktreeBinding } from "./types.ts";
+import { filedProjectId, type AgentProject, type CodeMessage, type ReviewCommentItem, type ThreadRuntime, type ThreadSummaryItem, type WorktreeBinding } from "./types.ts";
 import { mergedWorktreePr, type ThreadPullRequest } from "./merged-pr.ts";
 
 const THREAD_KEY = "crane_code_thread";
@@ -34,7 +34,7 @@ function saveThreadMeta(key: string, patch: ThreadMeta) {
 
 type ThreadFromAPI = Partial<ThreadSummaryItem> & { role?: string; id?: string; kind?: string; turnStatus?: string; corrupt?: boolean };
 
-export function AgentModeWorkspace() {
+export function AgentModeWorkspace({ startAreaRef }: { startAreaRef?: React.Ref<HTMLDivElement> } = {}) {
   const navigationOpen = useAppStore((s) => s.navigationOpen);
   const sideOpen = useAppStore((s) => s.sideOpen);
   const workbenchOpen = useAppStore((s) => s.workbenchOpen);
@@ -92,7 +92,7 @@ export function AgentModeWorkspace() {
         if (item.kind === "room" || !roleId || !sessionId) return [];
         const key = `${roleId}/${sessionId}`;
         const worktree = worktrees.get(key);
-        return [{ key, roleId, sessionId, worktree, projectId: worktree?.projectId,
+        return [{ key, roleId, sessionId, worktree, projectId: filedProjectId(worktree),
           title: item.corrupt ? "无法读取的线程" : !item.title || item.title === sessionId ? "新线程" : item.title,
           corrupt: item.corrupt || undefined,
           updated: item.updated ?? 0, running: Boolean(item.running),
@@ -290,19 +290,17 @@ export function AgentModeWorkspace() {
         onProjectCreated={() => void refresh()}
         archivedThreads={archived}
         onRenameThread={renameThread}
-        onDeleteThread={async (key) => {
+        onDeleteThread={(key) => {
           const target = threads.find((item) => item.key === key) ?? archived.find((item) => item.key === key);
-          if (!target) return;
-          await apiFetch(`/api/roles/${encodeURIComponent(target.roleId)}/sessions/${encodeURIComponent(target.sessionId)}`, { method: "DELETE" });
+          ++loadVersion.current; // Ignore lists started before the confirmed move.
           const meta = readWorkspacePreference<Record<string, ThreadMeta>>(META_STORAGE_KEY, {});
           delete meta[key];
           writeWorkspacePreference(META_STORAGE_KEY, meta);
-          writeWorkspacePreference(`crane_code_draft:${key}`, null);
           setThreads((list) => list.filter((item) => item.key !== key));
           setArchived((list) => list.filter((item) => item.key !== key));
           setClosedStack((stack) => stack.filter((item) => item.key !== key));
           if (activeKey === key) select(threads.find((item) => item.key !== key)?.key ?? null);
-          useAppStore.getState().pushToast({ tone: "info", message: `已删除会话「${target.title || "新线程"}」` });
+          useAppStore.getState().pushToast({ tone: "info", message: `已删除会话「${target?.title || "新线程"}」` });
         }}
         onUnarchiveThread={(key) => {
           const target = archived.find((item) => item.key === key);
@@ -354,8 +352,8 @@ export function AgentModeWorkspace() {
           }}
           workspaceError={error} />
       ) : (
-        <main className="crane-main flex min-w-0 flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center">
+        <main className="crane-main flex min-w-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto p-4 sm:p-8">
+          <div ref={startAreaRef} className="w-full max-w-md text-center">
             <Code2 className="mx-auto mb-3 text-[var(--accent)]" />
             <h1 className="text-xl font-semibold">开始一个开发线程</h1>
             <InlineBanner tone="error" message={error} onDismiss={() => setError("")} className="mt-3 text-left" />

@@ -20,15 +20,14 @@ export interface FirstRunFacts {
 interface FirstRunStep {
   id: "account" | "create" | "message";
   title: string;
-  detail: string;
   done: boolean;
 }
 
 export function firstRunSteps(facts: FirstRunFacts): FirstRunStep[] {
   return [
-    { id: "account", title: "接入账号或 Key", detail: "在算力舱添加 API Key，或一键导入 Claude Code / Codex / CC Switch 里已有的配置。", done: facts.providers > 0 },
-    { id: "create", title: "建一个 Bot 或会话", detail: "Bot 适合长期助手；写代码就新建一个会话。", done: facts.bots > 0 || facts.threads.length > 0 },
-    { id: "message", title: "发出第一条消息", detail: "在会话里说一句话，收到回复就完成了。", done: facts.threads.some((t) => (t.kind === "room" ? t.answered === true : t.turnStatus === "done")) },
+    { id: "account", title: "接入账号或渠道", done: facts.providers > 0 },
+    { id: "create", title: "新建会话或 Bot", done: facts.bots > 0 || facts.threads.length > 0 },
+    { id: "message", title: "发一条消息并收到回复", done: facts.threads.some((t) => (t.kind === "room" ? t.answered === true : t.turnStatus === "done")) },
   ];
 }
 

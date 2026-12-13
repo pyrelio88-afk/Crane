@@ -101,10 +101,11 @@ enum Theme {
             }
             return attributed(MarkdownLite.render(item.text.isEmpty ? " " : item.text))
         case .tool:
-            let status = item.ok == nil ? "…" : (item.ok == true ? "✓" : "✗")
-            var line = "\(status) \(item.text)"
+            let result = Glyph.tool(item.ok)
+            var line = " \(item.text)"
             if let m = item.meta, !m.isEmpty { line += "  \(m)" }
-            let s = NSMutableAttributedString(string: line, attributes: [.font: smallMono, .foregroundColor: secondary, .paragraphStyle: paragraph])
+            let s = NSMutableAttributedString(attributedString: result.mark.inline())
+            s.append(NSAttributedString(string: line, attributes: [.font: smallMono, .foregroundColor: secondary, .paragraphStyle: paragraph]))
             if let d = item.detail, !d.isEmpty {
                 let firstLines = d.split(separator: "\n", maxSplits: 3, omittingEmptySubsequences: false).prefix(3).joined(separator: "\n")
                 s.append(NSAttributedString(string: "\n" + firstLines, attributes: [.font: smallMono, .foregroundColor: secondary, .paragraphStyle: paragraph]))

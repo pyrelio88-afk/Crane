@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EvaluationRunnerModal } from "../components/parallel/ParallelWorkspace.tsx";
 import { initial, run, type Result } from "../components/parallel/run.ts";
@@ -27,6 +27,30 @@ async function launch() {
   fireEvent.change(screen.getByLabelText("运行目录"), { target: { value: "p" } });
   fireEvent.change(screen.getByLabelText("并行评测提示词"), { target: { value: "共同目标" } });
 }
+
+it("shows both worktree limits without disclosure, and blocks a vanished project instead of defaulting", async () => {
+  const fetch = vi.fn(async () => Response.json(roles));
+  vi.stubGlobal("fetch", fetch);
+  await launch();
+  const directory = screen.getByLabelText("运行目录");
+  const prompt = screen.getByLabelText("并行评测提示词");
+  const run = screen.getByRole("button", { name: "开始并行对比" });
+  const warning = screen.getByText(/仅包含已提交内容.*创建失败不会回退到原目录/);
+  expect(warning).toBeVisible();
+  expect(warning.closest("details")).toBeNull();
+  expect(directory).toHaveAccessibleDescription(warning.textContent!);
+  expect(run).toBeEnabled();
+
+  act(() => useSidebarSources.setState({ code: null }));
+  expect(directory).toHaveAccessibleDescription(/项目不可用/);
+  expect(run).toBeDisabled();
+  fireEvent.keyDown(prompt, { ctrlKey: true, key: "Enter" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.change(directory, { target: { value: "" } });
+  expect(directory).toHaveAccessibleDescription(/默认目录可能重叠/);
+  expect(prompt).toHaveValue("共同目标");
+  expect(run).toBeEnabled();
+});
 
 it("splits prompts, creates independent worktrees, and compares matching paths without sending extra turns", async () => {
   const messages: string[] = [];

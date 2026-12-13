@@ -73,7 +73,19 @@ export function useRovingFocus(root: RefObject<HTMLElement | null>) {
 export function onSidebarKeyDown(event: KeyboardEvent<HTMLElement>) {
   // Focus returned to a row's 「…」 after its menu closes: keys act as if on that row.
   const origin = event.target as HTMLElement;
-  const target = origin.matches(".crane-sb-more") ? origin.closest(".crane-sb-row")?.querySelector<HTMLElement>(NAV) ?? origin : origin;
+  // Expanded project: → reaches the create and delete buttons without adding tab stops to every row.
+  const project = origin.closest(".crane-sb-project-head");
+  if (project && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+    const controls = [...project.querySelectorAll<HTMLButtonElement>("button")];
+    const index = controls.indexOf(origin as HTMLButtonElement);
+    const next = event.key === "ArrowRight" ? index + 1 : index - 1;
+    if (index >= 0 && controls[next] && (index > 0 || origin.getAttribute("aria-expanded") === "true")) {
+      event.preventDefault();
+      controls[next].focus();
+      return;
+    }
+  }
+  const target = origin.matches(".crane-sb-more") ? rowNav(origin) ?? origin : origin;
   if (!target.matches(NAV)) return;
   const items = navigable(event.currentTarget);
   const at = items.indexOf(target);
