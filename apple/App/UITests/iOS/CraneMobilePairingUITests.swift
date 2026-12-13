@@ -19,9 +19,11 @@ final class CraneMobilePairingUITests: XCTestCase {
         if link.waitForExistence(timeout: 20) {
             link.tap()
             link.typeText(f.base)
+            XCTAssertEqual(link.label, "配对链接或电脑地址")
             let codeField = app.textFields["pair-code"]
             codeField.tap()
             codeField.typeText(try XCTUnwrap(code))
+            XCTAssertEqual(codeField.label, "配对码")
             app.buttons["pair-submit"].tap()
         }   // else: this simulator was paired by an earlier run and reconnects with its keychain token
         XCTAssertTrue(app.cells["thread-\(f.sessions[0].title)"].waitOrDump(app, timeout: 40), "paired and connected")

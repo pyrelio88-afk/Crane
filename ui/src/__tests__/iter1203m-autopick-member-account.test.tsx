@@ -18,14 +18,20 @@ const PROVIDERS = [
     accounts: [{ id: "a1", name: "Plus 账号", enabled: true, chatgpt: "cgabcd" }] },
 ];
 
-function stub() {
+function stub(failFirstGatewayRead = false) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
+  let gatewayReads = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
     if (url === "/api/quotas/unified") return jsonRes({ at: 0, summary: { totalAccounts: 0, healthyAccounts: 0, activeLeases: 0 }, bars: [] });
     if (url === "/api/pool") return jsonRes({ presets: [], providers: PROVIDERS });
     if (url === "/api/roles") return jsonRes([{ id: "coder", name: "Coder" }, { id: "writer", name: "Writer" }]);
-    if (url === "/api/gateway/status") return jsonRes({ enabled: false, running: false, port: 7790, maskingEnabled: true, autoPickGroups: [] });
+    if (url === "/api/subagent-routing") return jsonRes({ mode: "role" });
+    if (url === "/api/gateway/status") {
+      if (failFirstGatewayRead && gatewayReads++ === 0) return jsonRes({ error: "not available" }, 503);
+      return jsonRes({ enabled: false, running: false, port: 7790, maskingEnabled: true,
+        autoPickGroups: failFirstGatewayRead ? [{ id: "keep", name: "保留组", strategy: "rotate", candidates: [] }] : [] });
+    }
     if (url === "/api/gateway/config") return jsonRes({ enabled: false, running: false, port: 7790, maskingEnabled: true, autoPickGroups: JSON.parse(String(init?.body ?? "{}")).autoPickGroups ?? [] });
     return jsonRes({ providers: [], instances: [] });
   }));
@@ -47,7 +53,7 @@ describe("iter-1203 member account picker", () => {
     const calls = stub();
     useAppStore.setState({ mode: "code", quotaOpen: true });
     render(<QuotaConsoleModal />);
-    fireEvent.click(await screen.findByRole("tab", { name: /故障转移组 & 本地网关/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: "路由与故障转移" }));
     fireEvent.change(await screen.findByLabelText("路由组 ID"), { target: { value: "pin" } });
     await waitFor(() => expect((screen.getByLabelText("候选渠道") as HTMLSelectElement).value).toBe("relay"));
     fireEvent.change(screen.getByLabelText("候选模型"), { target: { value: "m" } });
@@ -76,5 +82,24 @@ describe("iter-1203 member account picker", () => {
     await waitFor(() => expect(calls.some((c) => c.url === "/api/pool/relay/keys/k1" && c.init?.method === "PATCH")).toBe(true));
     const patch = calls.find((c) => c.url === "/api/pool/relay/keys/k1" && c.init?.method === "PATCH")!;
     expect(JSON.parse(String(patch.init!.body))).toEqual({ only: "coder" });
+  });
+
+  it("does not replace stored groups after a failed read; after retry it preserves the existing groups", async () => {
+    const calls = stub(true);
+    useAppStore.setState({ mode: "code", quotaOpen: true });
+    render(<QuotaConsoleModal />);
+    fireEvent.click(await screen.findByRole("tab", { name: "路由与故障转移" }));
+    const edit = await screen.findByLabelText("路由组 ID");
+    fireEvent.change(edit, { target: { value: "new" } });
+    const submit = screen.getByRole("button", { name: "保存路由组" });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form")!);
+    expect(calls.some((c) => c.url === "/api/gateway/config")).toBe(false);
+    fireEvent.click(await screen.findByRole("button", { name: "重试加载" }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/gateway/config")).toBe(true));
+    const saved = JSON.parse(String(calls.find((c) => c.url === "/api/gateway/config")!.init!.body));
+    expect(saved.autoPickGroups.map((g: { id: string }) => g.id)).toEqual(["keep", "new"]);
   });
 });

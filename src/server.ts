@@ -1,5 +1,7 @@
 import { reviewerSettingsRoute, turnReviewRoute } from "./turn-review-route.ts";
 import { projectDeleteRoute } from "./project-delete.ts";
+import { listProjectTrash } from "./project-trash.ts";
+import { createProjectSession, createThreadBinding, removeThreadBinding, sessionRemovalReviews } from "./project-sessions.ts";
 import { allowBotRoute, botCliLoginRoute, botPoolOptions, checkBotBinding, checkBotPatch, moveBotKeyToPool, usageRowNames } from "./bot-pool-routes.ts";
 import { detectAgents, startLogin } from "./runtimes/external.ts";
 import { SIWC } from "./providers/chatgpt.ts";
@@ -216,6 +218,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
   const settings = new SettingsStore(crane.home);
   const videoStudio = new VideoStudio();
   const streams = new Map<string, Set<ServerResponse>>();
+  const checkRemoval = sessionRemovalReviews(crane);
   const protectStream = (res: ServerResponse, deviceId: string) => {
     let responses = streams.get(deviceId);
     if (!responses) streams.set(deviceId, responses = new Set());
@@ -1489,17 +1492,12 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const body = await readBody(req) ?? {};
           let created: ReturnType<Crane["createSession"]>;
           if (typeof body.projectId === "string" && body.projectId) {
-            const project = crane.projects.get(body.projectId);
-            if (!project) return json(res, 404, { error: "project not found" });
-            const id = crane.newSessionId();
-            const spec = { threadKey: `${rid}/${id}`, projectId: project.id, repoPath: project.primaryRepo };
-            if (body.worktree === true) {
-              await crane.worktrees.createWorktree({ ...spec, baseBranch: typeof body.baseBranch === "string" ? body.baseBranch : project.worktreeBaseBranch });
-            } else {
-              await crane.worktrees.bindLocal(spec);
-            }
-            created = crane.createSession(rid, id, false);
-            broadcastEvent("worktrees_updated", { threadKey: spec.threadKey });
+            const session = await createProjectSession(crane, rid, {
+              kind: "code", projectId: body.projectId, worktree: body.worktree === true,
+              baseBranch: typeof body.baseBranch === "string" ? body.baseBranch : undefined,
+            });
+            created = session.created;
+            broadcastEvent("worktrees_updated", { threadKey: session.threadKey });
           } else {
             created = crane.createSession(rid, undefined, body.greet !== false);
           }
@@ -1507,19 +1505,29 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           return json(res, 200, created);
         }
         if (parts[2] === "sessions" && sid && !parts[4] && m === "GET") return json(res, 200, agent.memory.load(sid));
+        const sessionInput = (read = readBody) => crane.sessionInput(rid, sid, () => read(req));
         // R18-F1 · thread rename / delete (delete moves the log to sessions-trash/; never while running).
         if (parts[2] === "sessions" && sid && !parts[4] && m === "PATCH") {
-          const body = await readBody(req) ?? {};
+          const body = await sessionInput() ?? {};
           const renamed = crane.renameSession(rid, sid, body.title);
           broadcastEvent("thread_updated", { kind: "dm", roleId: rid, sessionId: sid });
           return json(res, 200, renamed);
         }
-        if (parts[2] === "sessions" && sid && !parts[4] && m === "DELETE") {
+        // A distinct endpoint cannot accidentally issue a bare DELETE on an older Core.
+        const removal = parts[2] === "sessions" && sid && parts[4] === "removal" && parts.length === 5;
+        if (removal && m === "GET") {
+          res.setHeader("cache-control", "no-store");
+          return json(res, 200, checkRemoval(rid, sid, device.id));
+        }
+        if (parts[2] === "sessions" && sid && (!parts[4] || removal) && m === "DELETE") {
+          const match = req.headers["if-match"];
+          const receipt = removal || match !== undefined ? checkRemoval(rid, sid, device.id, match ?? "") : undefined;
+          crane.worktrees.assertBindingIdle(`${rid}/${sid}`);
           const removed = crane.deleteSession(rid, sid);
           if (!removed.ok) return json(res, 404, { ...removed, error: "no such session" });
           crane.audit.append("session_deleted", { role: rid, session: sid, by: device.id });
           broadcastEvent("thread_updated", { kind: "dm", roleId: rid, sessionId: sid, deleted: true });
-          return json(res, 200, removed);
+          return json(res, 200, receipt ? { ...removed, ...receipt } : removed);
         }
 
         if (parts[2] === "sessions" && sid && parts[4] === "review" && !parts[5] && m === "GET") { const r = await turnReviewRoute(crane, rid, sid, url.searchParams.get("turn")); return json(res, r.status, r.body); }
@@ -1527,13 +1535,15 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         if (parts[2] === "sessions" && sid && parts[4] === "events" && m === "GET") {
           const rawSince = url.searchParams.get("since") ?? req.headers["last-event-id"] ?? "0";
           const since = typeof rawSince === "string" && /^\d+$/.test(rawSince) && url.searchParams.getAll("since").length <= 1 ? Number(rawSince) : NaN;
-          // BX-S09: a one-shot read of a session that does not exist is answered without creating (and caching) one
-          const log = url.searchParams.get("stream") !== "0" || crane.hasSession(rid, sid) ? crane.session(rid, sid) : null;
+          // A new conversation may subscribe before its first turn. A deleted one must not be recreated by reconnecting.
+          const stream = url.searchParams.get("stream") !== "0";
+          const present = crane.hasSession(rid, sid);
+          const log = stream || present ? crane.session(rid, sid) : null;
           if (!Number.isSafeInteger(since) || since < 0) return json(res, 400, { error: "cursor_reset", lastEventId: log?.lastId ?? 0 });
           if (!log) return since > 0 ? json(res, 409, { error: "cursor_reset", lastEventId: 0 }) : json(res, 200, { running: false, events: [] });
           const requestedEpoch = url.searchParams.get("epoch");
           const rawLimit = url.searchParams.get("limit");
-          const paged = rawLimit !== null && url.searchParams.get("stream") === "0";
+          const paged = rawLimit !== null && !stream;
           let epoch = timelineEpochs.get(log);
           if ((paged || requestedEpoch !== null) && epoch === undefined) {
             epoch = randomUUID();
@@ -1542,7 +1552,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           if (since > log.lastId || (requestedEpoch !== null && requestedEpoch !== epoch)) {
             return json(res, 409, { error: "cursor_reset", lastEventId: log.lastId });
           }
-          if (url.searchParams.get("stream") === "0") {
+          if (!stream) {
             const running = crane.isRunning(rid, sid);
             if (!paged) return json(res, 200, { running, events: log.since(since) });
             const limit = Number(rawLimit);
@@ -1557,7 +1567,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
 
         if (parts[2] === "sessions" && sid && parts[4] === "mode" && m === "POST") {
-          const { mode } = await readBody(req);
+          const { mode } = await sessionInput();
           const nextMode = crane.setMode(rid, sid, mode);
           broadcastEvent("mode_changed", { roleId: rid, sessionId: sid, mode: nextMode });
           return json(res, 200, { mode: nextMode });
@@ -1570,7 +1580,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
 
         if (parts[2] === "sessions" && sid && parts[4] === "compact" && m === "POST") {
-          const { focus } = await readBody(req);
+          const { focus } = await sessionInput();
           return json(res, 200, await crane.compact(rid, sid, typeof focus === "string" && focus.trim() ? focus.trim() : undefined));
         }
 
@@ -1581,7 +1591,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
 
         if (parts[2] === "sessions" && sid && parts[4] === "fork" && !parts[5] && m === "POST") {
-          const body = await readJson(req);
+          const body = await sessionInput(readJson);
           if (body !== undefined && (typeof body !== "object" || Array.isArray(body))) return json(res, 400, { error: "body must be an object" });
           const forked = crane.forkSession(rid, sid, body?.upToEventId ?? undefined);
           return json(res, 201, forked);
@@ -1593,7 +1603,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
             return json(res, 200, { count: items.length, items });
           }
           if (!parts[5] && m === "POST") {
-            const body = await readBody(req);
+            const body = await sessionInput();
             if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be an object" });
             const images = cleanImagePaths(body.images);
             const ws = crane.worktrees.getBinding(`${rid}/${sid}`)?.worktreePath ?? agent.role.workspace!;
@@ -1633,9 +1643,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
 
         if (parts[2] === "sessions" && sid && parts[4] === "messages" && m === "POST") {
-          // R18-F1 · a deleted thread stays deleted: a stale tab or phone must not recreate it by sending.
-          if (agent.memory.wasTrashed(sid)) return json(res, 410, { error: "会话已删除" });
-          const { text: rawText, model, mode, images: rawImages, providerInstanceId, toolReason, injectPersona, personaRoleId, roleCardId } = await readBody(req);
+          const { text: rawText, model, mode, images: rawImages, providerInstanceId, toolReason, injectPersona, personaRoleId, roleCardId } = await sessionInput();
           const images = cleanImagePaths(rawImages);
           if (!images) return json(res, 400, { error: `images: up to ${MAX_IMAGES} workspace paths to .png / .jpg / .gif / .webp files` });
           const ws = crane.worktrees.getBinding(`${rid}/${sid}`)?.worktreePath ?? agent.role.workspace!;
@@ -1698,6 +1706,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
       }
 
       // ---- M4: Multi-Repo Projects, Worktrees & Checkpoints ----
+      if (parts[0] === "project-trash" && !parts[1] && m === "GET") return json(res, 200, listProjectTrash(crane));
       if (parts[0] === "projects") {
         const pid = parts[1];
         if (!pid && m === "GET") return json(res, 200, { projects: crane.projects.list() });
@@ -1715,8 +1724,13 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           broadcastEvent("projects_updated", { projectId: pid });
           return json(res, 200, updated);
         }
-        // iter-1203 (user 12-04): deleting a project takes its sessions to the 回收区 with it; contents for the confirm, restore from the 回收区
-        if (pid && ((!parts[2] && m === "DELETE") || (parts[2] === "contents" && !parts[3] && m === "GET") || (parts[2] === "restore" && !parts[3] && m === "POST"))) { const r = projectDeleteRoute(crane, pid, parts[2], m, device.id, broadcastEvent); return json(res, r.status, r.body); }
+        const single = ["restore-detached", "restore-room", "restore-bound"].includes(parts[2]) && !parts[3] && m === "POST";
+        if (pid && (single || (!parts[2] && m === "DELETE") || (parts[2] === "contents" && !parts[3] && m === "GET") || (parts[2] === "restore" && !parts[3] && m === "POST"))) {
+          const index = single ? (await readBody(req))?.index : undefined;
+          if (single && authed(req, url)?.id !== device.id) return json(res, 401, { error: "请重新连接。" });
+          const r = projectDeleteRoute(crane, pid, parts[2], m, device.id, broadcastEvent, { ifMatch: req.headers["if-match"], index, isBotRunning });
+          return json(res, r.status, r.body);
+        }
         if (pid && parts[2] === "branches" && !parts[3] && m === "GET") {
           const project = crane.projects.get(pid);
           if (!project) return json(res, 404, { error: "project not found" });
@@ -1731,6 +1745,10 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const agent = crane.agents.get(roleId);
           return agent && !extra && /^[\w-]+$/.test(sessionId ?? "") ? { roleId, sessionId, agent } : undefined;
         };
+        const checkpointInput = (key: string) => {
+          const session = sessionOf(key);
+          return session ? crane.sessionInput(session.roleId, session.sessionId, () => readBody(req)) : readBody(req);
+        };
         const workspaceOf = (key: string) => crane.worktrees.getBinding(key)?.worktreePath ?? sessionOf(key)?.agent.role.workspace ?? "";
         const cwdRoots = () => [...[...crane.agents.values()].map((a) => a.role.workspace), ...crane.worktrees.listBindings().flatMap((b) => [b.worktreePath, b.repoPath]),
           ...crane.projects.list().flatMap((p) => [p.primaryRepo, ...(p.repos ?? [])])];
@@ -1741,26 +1759,19 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         };
         if (!sub && m === "GET") {
           const pid = url.searchParams.get("projectId") ?? undefined;
-          return json(res, 200, { bindings: crane.worktrees.listBindings(pid) });
+          return json(res, 200, { bindings: crane.worktrees.listBindings(pid, Boolean(pid && pid !== "default" && !crane.projects.get(pid))) });
         }
         if (sub === "create" && !parts[2] && m === "POST") {
           const b = await readBody(req) ?? {};
-          const mode = b.mode === "local" ? "local" : "worktree";
           const threadKey = typeof b.threadKey === "string" && b.threadKey.trim()
             ? b.threadKey.trim()
             : `${b.roleId || "coder"}/${crane.newSessionId()}`;
-          const proj = b.projectId ? crane.projects.get(String(b.projectId)) : undefined;
-          const repoPath = String(b.repoPath || proj?.primaryRepo || "");
-          if (!repoPath) return json(res, 400, { error: "repoPath or valid projectId required" });
-          const binding = mode === "local"
-            ? await crane.worktrees.bindLocal({ threadKey, projectId: String(b.projectId || "default"), repoPath })
-            : await crane.worktrees.createWorktree({
-                threadKey,
-                projectId: String(b.projectId || "default"),
-                repoPath,
-                branch: typeof b.branch === "string" ? b.branch : undefined,
-                baseBranch: typeof b.baseBranch === "string" ? b.baseBranch : proj?.worktreeBaseBranch,
-              });
+          const binding = await createThreadBinding(crane, {
+            threadKey, local: b.mode === "local", projectId: b.projectId ? String(b.projectId) : undefined,
+            repoPath: b.repoPath ? String(b.repoPath) : undefined,
+            branch: typeof b.branch === "string" ? b.branch : undefined,
+            baseBranch: typeof b.baseBranch === "string" ? b.baseBranch : undefined,
+          });
           broadcastEvent("worktrees_updated", { threadKey: binding.threadKey });
           return json(res, 201, binding);
         }
@@ -1852,7 +1863,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (sub && parts[2] === "checkpoints" && !parts[3] && m === "POST") {
           const tk = decodeURIComponent(sub);
-          const b = await readBody(req) ?? {};
+          const b = await checkpointInput(tk);
           const session = sessionOf(tk);
           if (session && crane.isRunning(session.roleId, session.sessionId)) return json(res, 409, { error: "stop the turn before saving a checkpoint" });
           const cwd = cwdFor(b.cwd, tk);
@@ -1879,7 +1890,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (sub && parts[2] === "checkpoints" && parts[3] === "restore" && m === "POST") {
           const tk = decodeURIComponent(sub);
-          const b = await readBody(req) ?? {};
+          const b = await checkpointInput(tk);
           const expectedTree = typeof b.expectedTree === "string" ? b.expectedTree : undefined;
           const cpId = String(b.checkpointId ?? "");
           if (cpId.startsWith("snap:")) {
@@ -1906,30 +1917,9 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         }
         if (sub && !parts[2] && m === "DELETE") {
           const tk = decodeURIComponent(sub);
-          const session = sessionOf(tk);
-          if (session && crane.isRunning(session.roleId, session.sessionId)) return json(res, 409, { error: "stop the turn before removing a worktree" });
-          const force = url.searchParams.get("force") === "1";
-          if (!force) {
-            const binding = crane.worktrees.getBinding(tk);
-            if (binding?.mode === "worktree" && existsSync(binding.worktreePath)) {
-              const st = await crane.worktrees.status(binding.worktreePath);
-              if (st.git && st.ahead > 0) {
-                return json(res, 409, {
-                  error: st.clean
-                    ? "Worktree has unpushed commits; pass ?force=1 to remove"
-                    : "Worktree has uncommitted changes and unpushed commits; pass ?force=1 to discard",
-                  removed: false,
-                  dirty: !st.clean,
-                  ahead: st.ahead,
-                  entries: st.entries,
-                });
-              }
-            }
-          }
-          const resRm = await crane.removeThreadWorktree(tk, force);
-          if (resRm.dirty) return json(res, 409, { error: "Worktree has uncommitted changes; pass ?force=1 to discard", ...resRm });
-          broadcastEvent("worktrees_updated", { threadKey: tk, removed: true });
-          return json(res, 200, resRm);
+          const r = await removeThreadBinding(crane, tk, url.searchParams.get("force") === "1", sessionOf(tk));
+          if (r.status === 200) broadcastEvent("worktrees_updated", { threadKey: tk, removed: true });
+          return json(res, r.status, r.body);
         }
       }
 
@@ -1942,7 +1932,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
         const sessionId = key.slice(slash + 1);
         if (m === "GET") return json(res, 200, crane.getThreadRuntime(roleId, sessionId));
         if (m === "POST") {
-          const b = await readBody(req) ?? {};
+          const b = await crane.sessionInput(roleId, sessionId, () => readBody(req));
           const out = await crane.switchThreadRuntime({
             roleId,
             sessionId,
@@ -2075,23 +2065,10 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
           const spec = issueToThreadSpec(b.issue);
           const roleId = typeof b.roleId === "string" && crane.agents.has(b.roleId) ? b.roleId : "coder";
           crane.agent(roleId);
-          const id = crane.newSessionId();
-          const threadKey = `${roleId}/${id}`;
-          let binding = null;
-          if (b.projectId || b.repoPath) {
-            const proj = b.projectId ? crane.projects.get(String(b.projectId)) : undefined;
-            const repoPath = String(b.repoPath || proj?.primaryRepo || "");
-            if (repoPath && await crane.worktrees.isGitRepo(repoPath)) {
-              binding = await crane.worktrees.createWorktree({
-                threadKey,
-                projectId: String(b.projectId || "default"),
-                repoPath,
-                branch: spec.branch,
-                baseBranch: proj?.worktreeBaseBranch,
-              });
-            }
-          }
-          const created = crane.createSession(roleId, id);
+          const { created, threadKey, binding } = await createProjectSession(crane, roleId, {
+            kind: "issue", branch: spec.branch, projectId: b.projectId ? String(b.projectId) : undefined,
+            repoPath: b.repoPath ? String(b.repoPath) : undefined,
+          });
           broadcastEvent("thread_updated", { kind: "dm", roleId, sessionId: created.id });
           return json(res, 201, { roleId, sessionId: created.id, threadKey, spec, binding });
         }
@@ -2604,6 +2581,7 @@ export function startServer(crane: Crane, opts: ServerOptions = {}) {
             const b = await readBody(req) ?? {};
             // R2a: filing (projectId / pinned) without a title leaves the title alone; a title alone renames as before.
             const filing = b.projectId !== undefined || b.pinned !== undefined;
+            if (typeof b.projectId === "string" && b.projectId && !crane.projects.get(b.projectId)) return json(res, 404, { error: "project not found" });
             if (filing) crane.bots.updateSession(bid, sid, { projectId: b.projectId, pinned: b.pinned });
             const session = filing && b.title === undefined ? crane.bots.getSession(bid, sid)!
               : crane.bots.renameSession(bid, sid, typeof b.title === "string" ? b.title : "");

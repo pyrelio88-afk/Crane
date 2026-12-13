@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, KeyRound, LogIn, RefreshCw, ShieldOff, Import, Route } from "./Icons.tsx";
 import { Dialog } from "./ui/Dialog.tsx";
 import { VendorBrandIcon } from "./BrandIcons.tsx";
@@ -7,15 +7,15 @@ import { apiFetch } from "../lib/api.ts";
 import { ADD_BOT_EVENT } from "../lib/nav-slots.ts";
 import { useAppStore } from "../store/app-store.ts";
 import {
-  STATUS_COPY, cancelPlatformLogin, completePlatformLogin, declinePlatformLogin, fetchBotPool, pasteCredential, signInPlatformAccount,
-  type BotAccountItem, type BotPlatformItem, type BotPoolData, type PlatformLoginDriver,
+  STATUS_COPY, cancelPlatformLogin, completePlatformLogin, declinePlatformLogin, pasteCredential, signInPlatformAccount,
+  type BotAccountItem, type BotPlatformItem, type PlatformLoginDriver,
 } from "../lib/bot-pool.ts";
+import { useBotAccounts } from "../store/use-bot-accounts.ts";
 import { shortAgo } from "../lib/time.ts";
 import type { BotComputeCapabilities } from "../lib/types/bot.ts";
 import { Button, IconButton } from "./ui/Button.tsx";
 import { EmptyState } from "./ui/EmptyState.tsx";
 import { Skeleton } from "./ui/Skeleton.tsx";
-import { CraneBotAvatar } from "./CraneBotAvatar.tsx";
 
 interface BotArkImportResult {
   bothubDir?: string | null;
@@ -36,47 +36,46 @@ interface BotArkImportResult {
 export function BotPoolModal({ driver }: { driver?: PlatformLoginDriver } = {}) {
   const open = useAppStore((s) => s.botPoolOpen);
   const setModal = useAppStore((s) => s.setModal);
-  const setSummary = useAppStore((s) => s.setBotPoolSummary);
-  const [data, setData] = useState<BotPoolData | null>(null);
+  const { data, loadError, refreshing, load } = useBotAccounts(open);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [adding, setAdding] = useState(false);
   const [reconnecting, setReconnecting] = useState<string | null>(null);
   const [computeCaps, setComputeCaps] = useState<BotComputeCapabilities | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  const load = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const next = await fetchBotPool();
-      setData(next);
-      setSummary(next.summary);
-      setLoadFailed(false);
-    } catch (err: any) { setError(err?.message || "读取 Bot 算力舱失败"); setLoadFailed(true); }
-    finally { setRefreshing(false); }
-  }, [setSummary]);
-
-  // bot_accounts_updated (a sign-in finished in the inspector, a desktop probe changed a status) bumps the
-  // workspace revision; an open panel re-reads so its counts match /api/bot-accounts and the sidebar.
-  const revision = useAppStore((s) => s.workspaceRevision);
-  const seenRevision = useRef(revision);
-  useEffect(() => {
-    if (seenRevision.current === revision) return;
-    seenRevision.current = revision;
-    if (open) void load();
-  }, [open, revision, load]);
+  const [capsError, setCapsError] = useState(false);
+  const [capsAttempt, retryCaps] = useState(0);
+  const retryTrigger = useRef<HTMLButtonElement>(null);
+  const loginTrigger = useRef<HTMLButtonElement>(null);
+  const refreshTrigger = useRef<HTMLButtonElement>(null);
+  const focusAfterLoad = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    void load();
+    if (refreshing || !focusAfterLoad.current) return;
+    focusAfterLoad.current = false;
+    if (document.activeElement === document.body) {
+      (retryTrigger.current ?? loginTrigger.current ?? refreshTrigger.current)?.focus();
+    }
+  }, [data, loadError, refreshing]);
+
+  useEffect(() => {
+    if (!open) {
+      setAdding(false); setReconnecting(null); setError(""); setNotice("");
+      focusAfterLoad.current = false;
+      return;
+    }
     let active = true;
-    void apiFetch<BotComputeCapabilities>("/api/bot-compute/capabilities")
-      .then((caps) => { if (active && Array.isArray(caps?.clis)) setComputeCaps(caps); })
-      .catch(() => {});
+    setComputeCaps(null);
+    setCapsError(false);
+    void apiFetch<BotComputeCapabilities>("/api/bot-compute/capabilities", { signal: AbortSignal.timeout(15_000) })
+      .then((caps) => {
+        if (!active) return;
+        if (Array.isArray(caps?.clis)) setComputeCaps(caps);
+        else setCapsError(true);
+      })
+      .catch(() => { if (active) setCapsError(true); });
     return () => { active = false; };
-  }, [open, load]);
+  }, [open, capsAttempt]);
 
   const groups = useMemo(() => {
     const map = new Map<string, BotAccountItem[]>();
@@ -110,84 +109,62 @@ export function BotPoolModal({ driver }: { driver?: PlatformLoginDriver } = {}) 
     finally { setBusy(false); }
   }
 
+  const summary = data?.summary;
+  const hasAccounts = groups.length > 0;
+  const retry = <Button ref={retryTrigger} size="sm" loading={refreshing} onClick={() => {
+    focusAfterLoad.current = true;
+    void load();
+  }}>重试</Button>;
+  const actions = <div className="crane-botpool-actions flex flex-wrap items-center gap-2">
+    {data?.platforms.length ? <Button size="sm" ref={loginTrigger} variant={adding ? "secondary" : "primary"}
+      aria-expanded={adding} onClick={() => { setReconnecting(null); setAdding(!adding); }}>
+      {!adding && <LogIn aria-hidden className="hidden sm:block" />}{adding ? "收起登录" : "登录平台账号"}
+    </Button> : <span className="text-xs text-[var(--fg-2)]">暂无可登录的平台</span>}
+    <Button size="sm" loading={busy} onClick={importBotArk}><Import aria-hidden className="hidden sm:block" />导入 BotArk</Button>
+    {!loadError && <IconButton ref={refreshTrigger} aria-label="刷新账号列表" tooltip="刷新"
+      aria-disabled={refreshing || undefined} aria-busy={refreshing || undefined} onClick={() => {
+        if (refreshing) return;
+        focusAfterLoad.current = true;
+        void load();
+      }}><RefreshCw className={refreshing ? "crane-spin" : undefined} aria-hidden /></IconButton>}
+  </div>;
+
   return (
     <Dialog open={open} onClose={() => { setAdding(false); setReconnecting(null); setModal("botPoolOpen", false); }}
       title="Bot 算力舱 (Ctrl+U)" maxWidth="max-w-3xl">
       <div className="crane-botpool" data-testid="bot-pool">
-        <div className="crane-botpool-summary" aria-label="Bot 算力舱概况">
-          {/* R17.7 round 10: no false "0 账号" while the list is loading or failed to load. */}
-          <Stat label="账号" value={data ? data.summary.totalAccounts : null} />
-          <Stat label="已登录" value={data ? data.summary.signedIn : null} />
-          <Stat label="绑定代理" value={data ? data.summary.withProxy : null} />
-          <span className="flex-1" />
-          <IconButton aria-label="刷新账号列表" tooltip="刷新" disabled={refreshing} aria-busy={refreshing || undefined}
-            onClick={() => void load()}><RefreshCw className={refreshing ? "crane-spin" : undefined} aria-hidden /></IconButton>
-          <Button disabled={busy} onClick={importBotArk}>
-            <Import aria-hidden /><span>{busy ? "正在导入…" : "导入本机 BotArk"}</span>
-          </Button>
-          <Button variant="primary" onClick={() => { setReconnecting(null); setAdding((v) => !v); }} aria-expanded={adding}>
-            <LogIn /><span>登录平台账号</span>
-          </Button>
-        </div>
-        {/* When the list failed to load, the error card below carries the detail; no duplicate raw banner. */}
-        <InlineBanner tone="error" message={!data && loadFailed ? "" : error} onDismiss={() => setError("")} dense />
-        <InlineBanner tone="success" message={notice} onDismiss={() => setNotice("")} dense />
-        <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-[var(--fg-2)]" data-testid="bot-compute-guide">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-[var(--fg)]">Crane 角色（Agent 模式）</span>
-            {computeCaps && (
-              <div className="flex flex-wrap items-center gap-2" data-testid="bot-pool-capabilities-strip">
-                {computeCaps.clis.filter((c) => c.installed).map((c) => (
-                  <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--cr-fill)] px-2.5 py-1 text-[11px] text-[var(--fg)]">
-                    <VendorBrandIcon idOrName={c.id} size={14} framed={false} />
-                    <span>{c.label} CLI 已安装</span>
-                  </span>
-                ))}
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--cr-fill)] px-2.5 py-1 text-[11px] text-[var(--fg-2)]">
-                  <VendorBrandIcon idOrName="instabox" size={14} framed={false} />
-                  <span>{computeCaps.instabox?.cliInstalled ? "InstaBox CLI 已安装" : "InstaBox CLI 待安装"}</span>
-                </span>
-              </div>
-            )}
+        {loadError && hasAccounts && <InlineBanner tone="error" dense>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>刷新失败，显示上次结果：{loadError}</span>{retry}
           </div>
-          <Button
-            variant="primary" size="sm"
-            onClick={() => {
-              setModal("botPoolOpen", false);
-              window.dispatchEvent(new CustomEvent(ADD_BOT_EVENT, { detail: { agentMode: true } }));
-            }}
-          >
-            新建 Agent 角色
-          </Button>
-        </div>
+        </InlineBanner>}
+        <InlineBanner tone="error" message={error} onDismiss={() => setError("")} dense />
+        <InlineBanner tone="success" message={notice} onDismiss={() => setNotice("")} dense />
+        {(hasAccounts || adding) && <div className="crane-botpool-summary" aria-label="Bot 算力舱概况">
+          {summary && hasAccounts && (groups.length > 1 || summary.signedIn !== summary.totalAccounts || summary.withProxy > 0) && <>
+            <Stat label="账号" value={summary.totalAccounts} />
+            <Stat label="已登录" value={summary.signedIn} />
+            {summary.withProxy > 0 && <Stat label="绑定代理" value={summary.withProxy} />}
+          </>}
+          <span className="flex-1" />
+          {actions}
+        </div>}
         {adding && data && <AddAccount platforms={data.platforms} driver={driver}
-          onDone={(msg) => { setAdding(false); setNotice(msg); void load(); }} onError={setError} />}
-        {!data && !loadFailed ? (
+          onDone={(msg) => { setAdding(false); setNotice(msg); focusAfterLoad.current = true; void load(); }} onError={setError} />}
+        {!data && !loadError ? (
           <div className="crane-botpool-loading" role="status" aria-live="polite" aria-label="正在读取账号">
             {[0, 1, 2].map((i) => <Skeleton key={i} height={52} />)}
           </div>
-        ) : !data && loadFailed ? (
-          <EmptyState className="crane-botpool-empty-state" titleId="crane-botpool-error-title" title="账号列表没有读出来" actions={
-            <Button disabled={refreshing} onClick={() => { setError(""); void load(); }}>
-              <RefreshCw aria-hidden className={refreshing ? "crane-spin" : undefined} />{refreshing ? "正在重试…" : "重试"}
-            </Button>}>
-            {error && (
-              <details className="crane-botpool-error-detail">
-                <summary>查看错误详情</summary>
-                <code>{error}</code>
-              </details>
-            )}
+        ) : !hasAccounts && loadError ? (
+          <EmptyState className="crane-botpool-empty-state" titleId="crane-botpool-error-title" title="账号列表没有读出来" actions={retry}>
+            <details className="crane-botpool-error-detail">
+              <summary>查看错误详情</summary>
+              <code>{loadError}</code>
+            </details>
           </EmptyState>
-        ) : groups.length === 0 ? (
-          <EmptyState className="crane-botpool-empty-state" titleId="crane-botpool-empty-title" title="还没有平台登录账号"
-            media={<CraneBotAvatar seed="crane" size={56} follow={false} />} actions={<>
-              <Button variant="primary" onClick={() => { setReconnecting(null); setAdding(true); }}>
-                <LogIn aria-hidden />登录平台账号
-              </Button>
-              <Button disabled={busy} onClick={importBotArk}>
-                <Import aria-hidden />{busy ? "正在导入…" : "从 BotArk 导入"}
-              </Button>
-            </>} />
+        ) : !hasAccounts ? (
+          !adding && <EmptyState className="crane-botpool-empty-state" titleId="crane-botpool-empty-title"
+            title="还没有平台登录账号" actions={actions} />
         ) : groups.map(([platformId, accounts]) => (
           <section key={platformId} className="crane-botpool-group" aria-label={platformName(platformId)}>
             <h3><VendorBrandIcon idOrName={platformId} size={15} framed={false} />{platformName(platformId)}<span className="crane-row-meta">{accounts.length}</span></h3>
@@ -215,14 +192,43 @@ export function BotPoolModal({ driver }: { driver?: PlatformLoginDriver } = {}) 
             </ul>
           </section>
         ))}
+        <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs text-[var(--fg-2)]" data-testid="bot-compute-guide">
+          <details className="min-w-0">
+            <summary className="cursor-pointer py-1">Crane 角色（Agent 模式）</summary>
+            {capsError ? <p role="alert">无法读取 CLI 状态。<Button size="sm" onClick={() => retryCaps((n) => n + 1)}>重新检查</Button></p>
+              : !computeCaps ? <p role="status">正在检查 CLI…</p> : (
+              <div className="flex flex-wrap items-center gap-2" data-testid="bot-pool-capabilities-strip">
+                {computeCaps.clis.filter((c) => c.installed).map((c) => (
+                  <span key={c.id} className="inline-flex items-center gap-1.5">
+                    <VendorBrandIcon idOrName={c.id} size={14} framed={false} />
+                    <span>{c.label} CLI 已安装</span>
+                  </span>
+                ))}
+                <span className="inline-flex items-center gap-1.5">
+                  <VendorBrandIcon idOrName="instabox" size={14} framed={false} />
+                  <span>{computeCaps.instabox?.cliInstalled ? "InstaBox CLI 已安装" : "InstaBox CLI 待安装"}</span>
+                </span>
+              </div>
+            )}
+          </details>
+          <Button
+            variant="secondary" size="sm"
+            onClick={() => {
+              setModal("botPoolOpen", false);
+              window.dispatchEvent(new CustomEvent(ADD_BOT_EVENT, { detail: { agentMode: true } }));
+            }}
+          >
+            新建 Agent 角色
+          </Button>
+        </div>
       </div>
     </Dialog>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number | null }) {
-  return <span className="crane-botpool-stat" aria-busy={value === null || undefined}>
-    <b className="tabular-nums" aria-label={value === null ? "未知" : undefined}>{value === null ? "—" : value}</b>{label}
+function Stat({ label, value }: { label: string; value: number }) {
+  return <span className="crane-botpool-stat">
+    <b className="tabular-nums">{value}</b>{label}
   </span>;
 }
 
@@ -234,8 +240,8 @@ function AccountRow({ account: a, reconnecting, onReconnect, onNetwork }: {
   return (
     <li className="crane-botpool-row" data-status={a.status}>
       <span className="crane-botpool-dot" aria-hidden />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium">{a.displayName}{a.handle ? <span className="text-[var(--fg-2)]"> · {a.handle}</span> : null}</span>
+      <span className="crane-botpool-identity min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium" title={a.displayName}>{a.displayName}{a.handle ? <span className="text-[var(--fg-2)]"> · {a.handle}</span> : null}</span>
         <span className="block truncate text-[11px] text-[var(--fg-2)]">
           {a.bots?.length ? `用于 ${a.bots.map((b) => b.name).join("、")}` : "未挂到 Bot"}
           {a.lastCheckedAt ? ` · ${shortAgo(a.lastCheckedAt)} 检查` : ""}
@@ -333,16 +339,31 @@ function AddAccount({ platforms, existing, driver, onDone, onError }: {
       </div> : !paste ? <>
         {!existing && <div className="crane-botpool-platforms" role="radiogroup" aria-label="选择平台">
           {platforms.map((p) => (
-            <button key={p.id} type="button" role="radio" aria-checked={p.id === platformId} className="crane-botpool-platform" onClick={() => setPlatformId(p.id)}>
-              <VendorBrandIcon idOrName={p.id} size={18} framed={false} /><span>{p.name}</span>
+            <button key={p.id} type="button" role="radio" aria-checked={p.id === platformId} tabIndex={p.id === platformId ? 0 : -1}
+              autoFocus={p.id === platformId} disabled={busy} className="crane-botpool-platform" onClick={() => setPlatformId(p.id)}
+              onKeyDown={(event) => {
+                const step = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
+                if (!step) return;
+                event.preventDefault();
+                const radios = event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+                const next = (platforms.indexOf(p) + step + platforms.length) % platforms.length;
+                setPlatformId(platforms[next].id);
+                radios[next].focus();
+              }}>
+              <VendorBrandIcon idOrName={p.id} size={18} framed={false} /><span className="truncate" title={p.name}>{p.name}</span>
             </button>
           ))}
         </div>}
         <div className="flex flex-wrap items-center gap-2">
-          {!existing && <input className="crane-field h-8 min-w-[min(240px,100%)] flex-1 text-xs" aria-label="专用代理（可选）" placeholder="专用代理（可选）socks5://user:pass@ip:port"
-            value={proxyUrl} onChange={(e) => setProxyUrl(e.target.value)} />}
-          <Button variant="primary" disabled={busy || !platform} onClick={start}>
-            <LogIn /><span>{busy ? "等待登录…" : `打开 ${platform?.name ?? ""} 登录窗口`}</span>
+          {!existing && <details className="min-w-[min(240px,100%)] flex-1 text-xs">
+            <summary className="cursor-pointer py-2">{proxyUrl.trim() ? "已填写专用代理" : "专用代理（可选）"}</summary>
+            <input className="crane-field h-8 w-full text-xs" type="password" autoComplete="off" spellCheck={false}
+              aria-label="专用代理（可选）" placeholder="socks5://user:pass@ip:port" disabled={busy}
+              value={proxyUrl} onChange={(e) => setProxyUrl(e.target.value)} />
+            <p className="mt-1 text-[var(--fg-2)]">代理断开时账号离线，不会改用本机 IP。</p>
+          </details>}
+          <Button variant="primary" className="max-w-full" disabled={busy || !platform} onClick={start}>
+            <LogIn /><span className="truncate">{busy ? "等待登录…" : `打开 ${platform?.name ?? ""} 登录窗口`}</span>
           </Button>
         </div>
       </> : (

@@ -6,7 +6,7 @@
 import React, { useRef, useState } from "react";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../lib/api.ts";
 import { middleEllipsisPath } from "../lib/path-ellipsis.ts";
@@ -42,7 +42,7 @@ describe("R17.7 round 10 · terminal status strip cwd", () => {
 describe("R17.7 round 10 · Bot 算力舱 load states", async () => {
   const { BotPoolModal } = await import("../components/BotPoolModal.tsx");
   const { useAppStore } = await import("../store/app-store.ts");
-  it("shows — instead of 0 while loading and after an error, and keeps the raw error in the card's details only", async () => {
+  it("shows no invented counts while loading or after an error, and keeps the raw error in the card's details only", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -54,12 +54,13 @@ describe("R17.7 round 10 · Bot 算力舱 load states", async () => {
     }));
     useAppStore.setState({ mode: "bot", botPoolOpen: true });
     render(<BotPoolModal />);
-    const summary = screen.getByLabelText("Bot 算力舱概况");
-    expect(summary).not.toHaveTextContent("0账号");
-    expect(within(summary).getAllByText("—")).toHaveLength(3);
+    expect(screen.getByRole("status", { name: "正在读取账号" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Bot 算力舱概况")).toBeNull();
+    expect(screen.getByTestId("bot-pool")).not.toHaveTextContent("0账号");
     release();
     expect(await screen.findByText("账号列表没有读出来")).toBeInTheDocument();
-    expect(within(summary).getAllByText("—")).toHaveLength(3);
+    expect(screen.queryByLabelText("Bot 算力舱概况")).toBeNull();
+    expect(screen.getByRole("button", { name: "重试" })).toBeEnabled();
     // exactly one place carries the raw message: the expandable detail inside the error card
     const raw = screen.getAllByText(/boom-raw-detail/);
     expect(raw).toHaveLength(1);

@@ -5,13 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +85,7 @@ fun SectionTitle(text: String) =
 
 /** 列表卡片：标题 + 说明 + 右侧小字，整张可点。 */
 @Composable
-fun ListCard(title: String, detail: String?, modifier: Modifier = Modifier, trailing: String? = null, tag: String? = null, onClick: () -> Unit) {
+fun ListCard(title: String, detail: String?, modifier: Modifier = Modifier, trailing: String? = null, tag: String? = null, disclosure: Boolean = false, actionSpace: Boolean = false, onClick: () -> Unit) {
     val m = modifier.fillMaxWidth().padding(vertical = 4.dp)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
         .clickable(onClick = onClick)
@@ -95,19 +95,25 @@ fun ListCard(title: String, detail: String?, modifier: Modifier = Modifier, trai
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             if (!detail.isNullOrEmpty()) Muted(detail, Modifier.padding(top = 2.dp))
         }
+        if (disclosure) CraneGlyph(Glyph.Next, modifier = Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (actionSpace) Spacer(Modifier.width(48.dp))
         if (trailing != null) Text(trailing, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
     }
 }
 
 @Composable
-fun Chip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun Chip(label: String, selected: Boolean, modifier: Modifier = Modifier, removable: Boolean = false, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Box(
+    Row(
         modifier
             .background(if (selected) c.primary else c.surfaceVariant, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) { Text(label, color = if (selected) c.onPrimary else c.onSurface, fontSize = 13.sp) }
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = if (selected) c.onPrimary else c.onSurface, fontSize = 13.sp)
+        if (removable) CraneGlyph(Glyph.Close, tr("移除附件", "Remove attachment"), Modifier.padding(start = 4.dp), side = 14)
+    }
 }
 
 @Composable

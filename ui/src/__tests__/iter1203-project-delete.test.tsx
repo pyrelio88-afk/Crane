@@ -11,16 +11,16 @@ import { useSidebarSources } from "../features/sidebar/sources.ts";
 import { useAppStore } from "../store/app-store.ts";
 
 const NOW = Date.now();
-let calls: Array<{ url: string; method: string }> = [];
+let calls: Array<{ url: string; method: string; ifMatch: string | null }> = [];
 
 beforeEach(() => {
   localStorage.clear();
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input), method = init?.method ?? "GET";
-    calls.push({ url, method });
-    if (url.endsWith("/api/projects/p1/contents")) return Response.json({ projectId: "p1", count: 3, rooms: [{ id: "r1", title: "周会", members: 2 }], sessions: [{ role: "w", id: "s1", title: "改版" }], botSessions: [{ botId: "g", id: "sub-1", title: "派生" }] });
-    if (url.endsWith("/api/projects/p1") && method === "DELETE") return Response.json({ ok: true, deleted: { rooms: 1, sessions: 1, botSessions: 1 } });
+    calls.push({ url, method, ifMatch: new Headers(init?.headers).get("If-Match") });
+    if (url.endsWith("/api/projects/p1/contents")) return Response.json({ projectId: "p1", projectName: "官网", count: 3, revision: "a".repeat(64), rooms: [{ id: "r1", title: "周会", members: 2 }], sessions: [{ role: "w", id: "s1", title: "改版" }], botSessions: [{ botId: "g", id: "sub-1", title: "派生" }] });
+    if (url.endsWith("/api/projects/p1") && method === "DELETE") return Response.json({ ok: true, trashRevision: "b".repeat(64), deleted: { rooms: 1, sessions: 1, botSessions: 1 } });
     if (url.endsWith("/api/projects/p1/restore") && method === "POST") return Response.json({ ok: true, restored: { rooms: 1, sessions: 1, botSessions: 1 } });
     return Response.json([]);
   }));
@@ -55,6 +55,7 @@ describe("iter-1203 删除项目连同其中的会话", () => {
     expect(toast.actionLabel).toBe("恢复");
     toast.onAction?.();
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/api/projects/p1/restore") && c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.ifMatch).toBe('"' + "b".repeat(64) + '"');
   });
 
   it("取消 deletes nothing", async () => {

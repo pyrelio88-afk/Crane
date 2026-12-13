@@ -336,6 +336,27 @@ describe("Dialog: focus trap, focus return, modal layer", () => {
     </>;
   }
 
+  it("leaves a file picker's cancel alone but still handles the dialog's own cancel", () => {
+    const close = vi.fn();
+    const fileCanceled = vi.fn();
+    render(<Dialog open title="导入主题" onClose={close}>
+      <button type="button">导入</button>
+      <input type="file" aria-label="主题" />
+    </Dialog>);
+    const trigger = screen.getByRole("button", { name: "导入" });
+    trigger.focus();
+    const picker = screen.getByLabelText("主题");
+    picker.addEventListener("cancel", fileCanceled);
+    fireEvent(picker, new Event("cancel", { bubbles: true }));
+    expect(fileCanceled).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(trigger).toHaveFocus();
+    const escape = new Event("cancel", { cancelable: true });
+    fireEvent(screen.getByRole("dialog"), escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("Tab and Shift+Tab wrap inside the dialog", () => {
     render(<DialogHost />);
     fireEvent.click(screen.getByRole("button", { name: "打开对话框" }));

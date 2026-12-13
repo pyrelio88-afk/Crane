@@ -1,9 +1,10 @@
 // Bot 形象编辑弹窗（R1-12 从 components/BotMotionAvatar.tsx 迁入 features/；渲染与交互不变）。
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check } from "../../components/Icons.tsx";
 import { Dialog } from "../../components/ui/Dialog.tsx";
 import { InlineBanner } from "../../components/InlineFeedback.tsx";
 import { CraneBotAvatar } from "../../components/CraneBotAvatar.tsx";
+import { welcome } from "../../avatar/turnPose.ts";
 import { setAppReduceMotion, useAppReduceMotion } from "../../avatar/motionPrefs.ts";
 import { useAppStore } from "../../store/app-store.ts";
 import {
@@ -87,6 +88,7 @@ export function BotAppearanceModal({
   const reduceMotion = useAppReduceMotion();
   const [savingStyle, setSavingStyle] = useState(false);
   const [poke, setPoke] = useState(0);
+  const preview = useMemo(() => welcome(poke), [poke]);
   const [error, setError] = useState<string | null>(null);
 
   const saveSeqRef = useRef(0);
@@ -261,7 +263,7 @@ export function BotAppearanceModal({
           <div className="crane-avatar-editor-preview">
             <button type="button" className="crane-avatar-preview" onClick={() => setPoke((value) => value + 1)}
               aria-label="预览并互动戳一戳 Bot 造型">
-              <CraneBotAvatar seed={seed} shape={shape} color={fillColor} size={112} follow="near" poke={poke}
+              <CraneBotAvatar seed={seed} shape={shape} color={fillColor} size={112} follow={false} gesture={preview}
                 avatarExpression={expression} avatarAccessories={accessories} />
             </button>
             <AvatarColorPicker color={color} isDark={isDark} paletteActive={!uploadedDataUrl && !useCustom}

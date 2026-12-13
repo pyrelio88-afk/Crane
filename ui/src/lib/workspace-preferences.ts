@@ -30,5 +30,15 @@ export function useWorkspaceDraft(key: string) {
     setValue(next);
     writeWorkspacePreference(key, next);
   }, [key]);
-  return [value, setDraft] as const;
+  // A pending insertion must not resurrect a deleted draft or clobber a newer one.
+  // Read at click time: the other tab's storage event may still be queued.
+  const isDraftCurrent = useCallback(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return (saved === null ? "" : JSON.parse(saved)) === current.current;
+    } catch {
+      return false;
+    }
+  }, [key]);
+  return [value, setDraft, isDraftCurrent] as const;
 }

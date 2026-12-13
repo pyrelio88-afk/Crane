@@ -33,10 +33,10 @@ final class CraneMobileSidebarUITests: XCTestCase {
 
         row.swipeLeft()
         app.buttons["置顶"].tap()
-        XCTAssertTrue(wait(row.staticTexts.firstMatch, labelContains: "📌"), "pinned mark shown")
+        XCTAssertTrue(wait(row, labelContains: "已置顶"), "pin state announced")
         row.swipeLeft()
         app.buttons["已处理"].tap()
-        XCTAssertTrue(wait(row.staticTexts.firstMatch, labelContains: "✓"), "handled mark shown")
+        XCTAssertTrue(wait(row, labelContains: "已置顶，已处理"), "both states survive row reuse")
 
         let search = app.searchFields.firstMatch
         search.tap()

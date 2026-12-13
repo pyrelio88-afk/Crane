@@ -5,10 +5,27 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { writeJsonAtomic } from "./fs/atomic.ts";
+import { addTrackedWorktree } from "./worktree-create.ts";
 
 const execFileAsync = promisify(execFile);
 
+type BindingOptions = {
+  repoOnly?: boolean;
+  threadKey: string;
+  projectId: string;
+  repoPath: string;
+  /** Publish a new session synchronously with the binding. Return its rollback for a failed save. */
+  publishSession?: () => () => void;
+};
+type WorktreeOptions = BindingOptions & { branch?: string; baseBranch?: string };
+
+/** The legacy fallback label `default` alone is not evidence that a user filed this thread. */
+export function filedProjectId(binding?: ThreadWorktreeBinding) {
+  if (binding?.projectScope === "project-v1" || (binding?.projectScope === undefined && binding?.projectId !== "default")) return binding?.projectId;
+}
+
 export interface ThreadWorktreeBinding {
+  projectScope?: "project-v1" | "repo-v1";
   threadKey: string;
   projectId: string;
   repoPath: string;
@@ -335,9 +352,23 @@ export class WorktreeManager {
     return b ? structuredClone(b) : undefined;
   }
 
-  listBindings(projectId?: string): ThreadWorktreeBinding[] {
+  assertBindingIdle(threadKey: string) {
+    if (this.changingBindings.has(threadKey)) throw conflict("a worktree operation is already in progress for this session");
+  }
+
+  /** Only after a generation-checked archive review. Legacy default rows start unfiled. */
+  confirmArchivedBinding(key: string, projectId: string, createdAt: number | undefined) {
+    const b = this.bindings.get(key);
+    if (!b || b.projectId !== projectId || b.createdAt !== createdAt || b.projectScope === "repo-v1") throw conflict("binding changed");
+    if (filedProjectId(b) === projectId) return;
+    if (projectId !== "default" || b.projectScope !== undefined || !Number.isSafeInteger(createdAt)) throw conflict("unknown project scope");
+    this.bindings.set(key, { ...b, projectScope: "project-v1" });
+    try { this.save(); } catch (error) { this.bindings.set(key, b); throw error; }
+  }
+
+  listBindings(projectId?: string, byLabel = false): ThreadWorktreeBinding[] {
     return [...this.bindings.values()]
-      .filter((b) => !projectId || b.projectId === projectId)
+      .filter((b) => !projectId || (byLabel ? b.projectId : filedProjectId(b)) === projectId)
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((b) => structuredClone(b));
   }
@@ -347,7 +378,8 @@ export class WorktreeManager {
   }
 
   private async changeBinding<T>(threadKey: string, operation: () => Promise<T>): Promise<T> {
-    if (this.changingBindings.has(threadKey) || this.capturing.has(threadKey)) {
+    this.assertBindingIdle(threadKey);
+    if (this.capturing.has(threadKey)) {
       throw conflict("a worktree operation is already in progress for this session");
     }
     this.changingBindings.add(threadKey);
@@ -358,32 +390,35 @@ export class WorktreeManager {
     }
   }
 
-  private existingBinding(threadKey: string, repoPath: string, projectId: string, mode: ThreadWorktreeBinding["mode"]) {
-    const binding = this.getBinding(threadKey);
-    if (binding && (binding.repoPath !== repoPath || binding.projectId !== projectId || binding.mode !== mode)) {
+  private existingBinding(opts: BindingOptions, repoPath: string, mode: ThreadWorktreeBinding["mode"]) {
+    const binding = this.getBinding(opts.threadKey);
+    if (binding && (binding.repoPath !== repoPath || binding.projectId !== opts.projectId || binding.mode !== mode ||
+        filedProjectId(binding) !== (opts.repoOnly ? undefined : opts.projectId))) {
       throw conflict("the session already has a working directory");
     }
     return binding;
   }
 
-  private saveBinding(binding: ThreadWorktreeBinding) {
+  private saveBinding(binding: ThreadWorktreeBinding, publishSession?: BindingOptions["publishSession"]) {
+    const rollback = publishSession?.();
     this.bindings.set(binding.threadKey, binding);
     try {
       this.save();
     } catch (problem) {
       this.bindings.delete(binding.threadKey);
+      rollback?.();
       throw problem;
     }
     return structuredClone(binding);
   }
 
-  async bindLocal(opts: { threadKey: string; projectId: string; repoPath: string }): Promise<ThreadWorktreeBinding> {
+  async bindLocal(opts: BindingOptions): Promise<ThreadWorktreeBinding> {
     return this.changeBinding(opts.threadKey, () => this.bindNewLocal(opts));
   }
 
-  private async bindNewLocal(opts: { threadKey: string; projectId: string; repoPath: string }): Promise<ThreadWorktreeBinding> {
+  private async bindNewLocal(opts: BindingOptions): Promise<ThreadWorktreeBinding> {
     const repoPath = resolve(opts.repoPath);
-    const existing = this.existingBinding(opts.threadKey, repoPath, opts.projectId, "local");
+    const existing = this.existingBinding(opts, repoPath, "local");
     if (existing) return existing;
     let branch = "local";
     if (await this.isGitRepo(repoPath)) {
@@ -392,7 +427,7 @@ export class WorktreeManager {
     }
     const rec: ThreadWorktreeBinding = {
       threadKey: opts.threadKey,
-      projectId: opts.projectId,
+      projectId: opts.projectId, projectScope: opts.repoOnly ? "repo-v1" : "project-v1",
       repoPath,
       worktreePath: repoPath,
       branch,
@@ -400,28 +435,16 @@ export class WorktreeManager {
       mode: "local",
       createdAt: Date.now(),
     };
-    return this.saveBinding(rec);
+    return this.saveBinding(rec, opts.publishSession);
   }
 
-  async createWorktree(opts: {
-    threadKey: string;
-    projectId: string;
-    repoPath: string;
-    branch?: string;
-    baseBranch?: string;
-  }): Promise<ThreadWorktreeBinding> {
+  async createWorktree(opts: WorktreeOptions): Promise<ThreadWorktreeBinding> {
     return this.changeBinding(opts.threadKey, () => this.createNewWorktree(opts));
   }
 
-  private async createNewWorktree(opts: {
-    threadKey: string;
-    projectId: string;
-    repoPath: string;
-    branch?: string;
-    baseBranch?: string;
-  }): Promise<ThreadWorktreeBinding> {
+  private async createNewWorktree(opts: WorktreeOptions): Promise<ThreadWorktreeBinding> {
     const repoPath = resolve(opts.repoPath);
-    const existing = this.existingBinding(opts.threadKey, repoPath, opts.projectId, "worktree");
+    const existing = this.existingBinding(opts, repoPath, "worktree");
     if (existing) {
       if ((opts.branch?.trim() && opts.branch.trim() !== existing.branch) ||
           (opts.baseBranch?.trim() && opts.baseBranch.trim() !== existing.baseBranch)) {
@@ -437,7 +460,6 @@ export class WorktreeManager {
       || "HEAD";
     const branch = opts.branch?.trim() || `crane/${safeSlug(opts.threadKey)}-${randomUUID().slice(0, 6)}`;
     const wtRoot = join(dirname(repoPath), ".crane-worktrees", worktreeDirectoryName(opts.projectId));
-    mkdirSync(wtRoot, { recursive: true });
     const wtDir = join(wtRoot, worktreeDirectoryName(opts.threadKey));
     // BC-21: a run killed after `worktree add` but before the binding was saved left this directory behind.
     // Adopt it when it is this repository's worktree; refuse any other occupant before a branch is created.
@@ -445,34 +467,20 @@ export class WorktreeManager {
     if (orphan && (!opts.branch?.trim() || opts.branch.trim() === orphan.branch)) {
       return this.saveBinding({
         threadKey: opts.threadKey,
-        projectId: opts.projectId,
+        projectId: opts.projectId, projectScope: opts.repoOnly ? "repo-v1" : "project-v1",
         repoPath,
         worktreePath: wtDir,
         branch: orphan.branch,
         baseBranch,
         mode: "worktree",
         createdAt: Date.now(),
-      });
+      }, opts.publishSession);
     }
     if (orphan || existsSync(wtDir)) throw conflict(`the session's worktree directory is already in use: ${wtDir}`);
 
-    // Check if branch already exists
-    let branchExists = false;
-    try {
-      await runGit(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
-      branchExists = true;
-    } catch {}
-
-    if (branchExists) {
-      await runGit(repoPath, ["worktree", "add", "--", wtDir, branch]);
-    } else {
-      const { stdout: baseSha } = await runGit(repoPath, ["rev-parse", "--verify", "--end-of-options", `${baseBranch}^{commit}`]);
-      await runGit(repoPath, ["worktree", "add", "-b", branch, "--", wtDir, baseSha.trim()]);
-    }
-
     const rec: ThreadWorktreeBinding = {
       threadKey: opts.threadKey,
-      projectId: opts.projectId,
+      projectId: opts.projectId, projectScope: opts.repoOnly ? "repo-v1" : "project-v1",
       repoPath,
       worktreePath: wtDir,
       branch,
@@ -480,18 +488,7 @@ export class WorktreeManager {
       mode: "worktree",
       createdAt: Date.now(),
     };
-    try {
-      return this.saveBinding(rec);
-    } catch (problem) {
-      try {
-        await runGit(repoPath, ["worktree", "remove", "--", wtDir]);
-        // BC-21: the branch this call created with -b goes too; a pre-existing branch stays.
-        if (!branchExists) await runGit(repoPath, ["branch", "-D", "--", branch]);
-      } catch (cleanup) {
-        throw new AggregateError([problem, cleanup], `could not save or clean up the new worktree at ${wtDir}`);
-      }
-      throw problem;
-    }
+    return addTrackedWorktree(this.home, runGit, rec, () => this.saveBinding(rec, opts.publishSession));
   }
 
   /** BC-21: `wtDir` as a registered worktree of `repoPath` on a branch, from `git worktree list --porcelain`. */

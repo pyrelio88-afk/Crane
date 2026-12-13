@@ -39,7 +39,7 @@ import { chatRuntime } from "./runtimes/chat.ts";
 import { externalRuntime } from "./runtimes/external.ts";
 import { agentRuntime, abortError, TurnLimitError } from "./runtimes/agent.ts";
 import { SessionCache } from "./session-cache.ts";
-import { SessionLog, SessionCorruptError, PERSISTED, type AnyEvent, type SessionUpdate, type StoredEvent } from "./session.ts";
+import { SessionLog, PERSISTED, type AnyEvent, type SessionUpdate, type StoredEvent } from "./session.ts";
 import { RECOVERY_INDEX_THRESHOLD, recoveryFileStamp, SessionRecoveryIndex } from "./session-recovery-index.ts";
 import { evaluate, suggestRules, RulesFile, type Scope } from "./permissions.ts";
 import { UsageLedger, BudgetError } from "./usage.ts";
@@ -69,7 +69,7 @@ import { agentDef } from "./runtimes/catalog.ts";
 import { executeDelegationWithRouting } from "./tools/delegate.ts";
 import { migrateRoomsOnStartup } from "./room-migration.ts";
 import { ProjectStore } from "./projects.ts";
-import { WorktreeManager } from "./worktrees.ts";
+import { filedProjectId, WorktreeManager } from "./worktrees.ts";
 import { HandoffCompactor, type ReviewComment } from "./handoff.ts";
 import { ForgeClient } from "./forge.ts";
 import { PersistentPtyHost } from "./pty-host.ts";
@@ -339,7 +339,7 @@ export class Crane {
   roleLoadErrors: { id: string; error: string }[] = [];
   ledger: UsageLedger;
   /** Open session logs (shared by every subscriber). */
-  private logs = new SessionCache((k) => this.turns.has(k) || [...this.approvals.values()].some((a) => this.key(a.roleId, a.sessionId) === k)); // BX-S09: LRU, idle only
+  private logs = new SessionCache(this, (k) => this.turns.has(k) || [...this.approvals.values()].some((a) => this.key(a.roleId, a.sessionId) === k)); // BX-S09: LRU, idle only
   private recoveryIndex?: SessionRecoveryIndex;
   private turns = new Map<string, { ac: AbortController; promise: Promise<string>; workspace?: string }>();
   private restoringWorkspaces = new Set<string>();
@@ -980,6 +980,7 @@ export class Crane {
       ]);
       if (timer) clearTimeout(timer);
     }
+    this.logs.close(); // Revoke suspended writers before another Core can open this home.
     this.chatgpt.close();
     this.quotaAggregator.close();
     this.scheduler.stop();
@@ -1000,27 +1001,17 @@ export class Crane {
 
   private key(roleId: string, sid: string) { return `${roleId}/${sid}`; }
 
-  /**
-   * The session log, or undefined when its file is corrupt. Used by everything that walks many
-   * sessions (startup recovery, lists, search) so one bad file never blocks the rest.
-   */
-  trySession(roleId: string, sid: string, indexSettled = false): SessionLog | undefined {
-    try { return this.session(roleId, sid, indexSettled); }
-    catch (e) { if (e instanceof SessionCorruptError) return undefined; throw e; }
-  }
+  /** Non-claiming lookup for startup, lists and checkpoint inspection. */
+  trySession(roleId: string, sid: string, indexSettled = false) { return this.logs.inspect(roleId, sid, indexSettled); }
 
-  /** The event log of a session (created on first use). Throws SessionCorruptError (409) for a corrupt file. */
-  session(roleId: string, sid: string, indexSettled = false): SessionLog {
-    const k = this.key(roleId, sid);
-    let log = this.logs.get(k);
-    if (!log) {
-      log = new SessionLog(this.agent(roleId).memory.sessionPath(sid), roleId, indexSettled);
-      this.logs.set(k, log);
-    }
-    return log;
-  }
-
-  hasSession(roleId: string, sid: string) { return this.logs.has(this.key(roleId, sid)) || existsSync(this.agent(roleId).memory.sessionPath(sid)); } // resident or on disk (BX-S09)
+  /** First use and live writes share one admission check, including streaming subscribers. */
+  session(roleId: string, sid: string, indexSettled = false): SessionLog { return this.logs.open(roleId, sid, indexSettled); }
+  hasSession(roleId: string, sid: string) { return this.logs.present(roleId, sid); }
+  sessionInput<T>(roleId: string, sid: string, read: () => Promise<T>) { return this.logs.input(roleId, sid, read); }
+  retireDormantBindings(projectId: string) { this.logs.retireDormant(projectId); }
+  assertSessionLive(roleId: string, sid: string) { this.logs.assertLive(roleId, sid); }
+  isRewinding(roleId: string, sid: string) { return this.logs.rewinding(this.key(roleId, sid)); }
+  removalCursor(key: string) { return this.logs.removalCursor(key, this.pendingSwitches.has(key) || !!this.steerQueues.get(key)?.length); }
 
   createSession(roleId: string, id = this.newSessionId(), greet = true) {
     const role = this.agent(roleId).role;
@@ -1098,6 +1089,7 @@ export class Crane {
     const k = this.key(roleId, sid);
     const list = this.steerQueues.get(k);
     if (!list?.length) return false;
+    this.assertSessionLive(roleId, sid);
     const next = list.filter((item) => item.id !== queueId);
     if (next.length === list.length) return false;
     this.persistThreadIntent(this.steerQueues, k, next.length ? next : undefined);
@@ -1112,6 +1104,7 @@ export class Crane {
     const list = this.steerQueues.get(k);
     const idx = list?.findIndex((item) => item.id === queueId) ?? -1;
     if (!list || idx < 0) throw Object.assign(new Error("no such queued item"), { status: 404 });
+    this.assertSessionLive(roleId, sid);
     const item = list[idx];
     if (this.isRunning(roleId, sid)) {
       const updated: QueuedMessage = { ...item, status: "queued" };
@@ -1199,8 +1192,8 @@ export class Crane {
       createdAt: Date.now(),
     };
     const next = [...list, item];
-    this.persistThreadIntent(this.steerQueues, k, next);
     const log = this.session(roleId, sid);
+    this.persistThreadIntent(this.steerQueues, k, next);
     try { log.append({ type: "queued", queueId, text, mode }); } catch { this.reportThreadIntentsFailure("session_log"); }
     this.emitBus("turn_queue_updated", { roleId, sessionId: sid, count: next.length, items: next });
     return { queued: true as const, queueId, position: next.length, mode };
@@ -1230,16 +1223,21 @@ export class Crane {
   }
 
   /** R18-F1 · delete a thread (moved to sessions-trash/, recoverable by hand). Refuses while it runs. */
-  deleteSession(roleId: string, sid: string) {
+  deleteSession(roleId: string, sid: string, generation?: string) {
     const agent = this.agent(roleId);
     agent.memory.sessionPath(sid);
     const key = this.key(roleId, sid);
-    if (this.isRunning(roleId, sid)) throw Object.assign(new Error("会话正在运行，先停止再删除"), { status: 409 });
+    if (this.isRunning(roleId, sid) || this.isRewinding(roleId, sid)) throw Object.assign(new Error("会话正在运行，先停止再删除"), { status: 409 });
     for (const approval of this.approvals.values()) {
       if (approval.roleId === roleId && approval.sessionId === sid) throw Object.assign(new Error("会话有待审批的操作，先处理再删除"), { status: 409 });
     }
-    const ok = agent.memory.trashSession(sid);
+    const ok = agent.memory.trashSession(sid, generation);
     this.logs.delete(key);
+    // Cleanup can be awaiting a deferred handoff. Never auto-dispatch its remaining
+    // follow-ups after Undo; preserve them for explicit retry, as on restart.
+    if (ok) for (const item of this.steerQueues.get(key) ?? []) {
+      if (!item.status || item.status === "queued") item.status = "paused";
+    }
     return { ok };
   }
 
@@ -1290,8 +1288,8 @@ export class Crane {
     if (this.turns.has(k)) throw Object.assign(new Error("this session is already running a turn"), { status: 409 });
     const log = this.session(roleId, sessionId);
     const threadOverride = log.latest("handoff_compacted")?.configuration;
-    const wtBinding = this.worktrees.getBinding(k);
-    const preferred = threadOverride?.execution ?? (wtBinding ? this.projects.get(wtBinding.projectId)?.execution : undefined);
+    const wtBinding = this.worktrees.getBinding(k), projectId = filedProjectId(wtBinding);
+    const preferred = threadOverride?.execution ?? (projectId ? this.projects.get(projectId)?.execution : undefined);
     const execution = opts.execution ?? (!opts.providerInstanceId && !threadOverride?.providerInstanceId && !threadOverride?.runtime
       ? preferred ?? undefined : undefined);
     const requestedInstanceId = opts.providerInstanceId
@@ -1477,7 +1475,7 @@ export class Crane {
       const steered: string[] = [];
       const rest: QueuedMessage[] = [];
       for (const item of list) {
-        if (item.steer && item.status !== "failed") steered.push(item.text);
+        if (item.steer && item.status !== "failed" && item.status !== "paused") steered.push(item.text);
         else rest.push(item);
       }
       if (!steered.length) return [];
@@ -1672,7 +1670,7 @@ export class Crane {
           await applyPendingSwitch();
           const q = this.steerQueues.get(k);
           const idx = q ? q.findIndex((item) => item.status !== "failed" && item.status !== "paused") : -1;
-          if (q && idx >= 0) {
+          if (q && idx >= 0 && !this.closing && this.logs.get(k) === log) {
             const nextQueued = q[idx];
             try {
               const nextTurn = this.startTurn(roleId, sessionId, { text: nextQueued.text, images: nextQueued.images, queueId: nextQueued.id }, {
@@ -1897,14 +1895,15 @@ export class Crane {
 
     return new Promise<GateResult>((resolve) => {
       let settled = false;
-      const cleanup = () => {
-        signal?.removeEventListener("abort", onAbort);
-        this.approvals.delete(requestId);
-      };
+      const notify = () => this.emitBus("approval_updated", {
+        roleId, botId: bot.id, sessionId, pendingApprovals: this.approvals.size,
+      });
       const settle = (answer: ApprovalAnswer) => {
         if (settled) return;
         settled = true;
-        cleanup();
+        signal?.removeEventListener("abort", onAbort);
+        // Decisions and final cleanup remove first and publish separately. Stop owns only its live entry.
+        if (this.approvals.get(requestId)?.resolve === settle && this.approvals.delete(requestId)) notify();
         if (answer.allow && (answer.scope === "session" || answer.scope === "always")) {
           sessionApproved.add(tool.name);
         }
@@ -1928,12 +1927,7 @@ export class Crane {
         resolve: settle,
       });
       botEmit({ type: "status", text: `等待审批: ${tool.name}` });
-      this.emitBus("approval_updated", {
-        roleId,
-        botId: bot.id,
-        sessionId,
-        pendingApprovals: this.approvals.size,
-      });
+      if (!settled) notify(); // The status callback may have stopped the turn synchronously.
     });
   }
 
@@ -2424,13 +2418,13 @@ export class Crane {
   }
 
   async restoreWorktreeCheckpoint(threadKey: string, id: string, cwd: string, expectedTree?: string) {
-    const [roleId, sessionId] = threadKey.split("/");
-    const log = sessionId && this.agents.has(roleId) ? this.session(roleId, sessionId) : undefined;
-    return this.withWorkspaceRestore(cwd, async () => {
+    const [roleId, sessionId, extra] = threadKey.split("/");
+    const log = extra === undefined && sessionId && this.agents.has(roleId) ? this.session(roleId, sessionId) : undefined;
+    return this.logs.pin(log, () => this.withWorkspaceRestore(cwd, async () => {
       const out = await this.worktrees.restoreCheckpoint(threadKey, id, cwd, expectedTree);
       const warning = this.recordRewind(log, { type: "rewind", to: out.restored.id, label: out.restored.label, safety: out.undoCheckpoint.id, files: out.files });
       return { ...out, ...(warning ? { warning } : {}) };
-    });
+    }), "rewind");
   }
 
   async removeThreadWorktree(threadKey: string, force: boolean) {
@@ -2455,11 +2449,11 @@ export class Crane {
     if (this.roleBusy(roleId)) throw Object.assign(new Error("this role is running a turn; cancel it or wait before rewinding"), { status: 409 });
     if (!agent.snapshots.enabled) throw Object.assign(new Error(`snapshots are off: ${agent.snapshots.disabledReason}`), { status: 400 });
     const log = sessionId ? this.session(roleId, sessionId) : undefined;
-    return this.withWorkspaceRestore(agent.snapshots.workspace, async () => {
+    return this.logs.pin(log, () => this.withWorkspaceRestore(agent.snapshots.workspace, async () => {
       const r = await agent.snapshots.restore(id, { sessionId, expectedTree });
       const warning = this.recordRewind(log, { type: "rewind", to: r.restored.id, label: r.restored.label, safety: r.safety.id, files: r.files });
       return { ...r, ...(warning ? { warning } : {}) };
-    });
+    }), "rewind");
   }
 
   /** Session state that survives compaction (plan, todo); extended by later features. */
@@ -2501,7 +2495,7 @@ export class Crane {
 
   /** Current mode of a session (latest `mode` event, else the role's defaultMode, else act). */
   mode(roleId: string, sessionId: string): Mode {
-    return this.session(roleId, sessionId).latest("mode")?.mode ?? this.agent(roleId).role.defaultMode ?? "act";
+    return this.logs.panel(roleId, sessionId).latest("mode")?.mode ?? this.agent(roleId).role.defaultMode ?? "act";
   }
 
   /** Switch a session's mode. Takes effect at the next tool call, even mid-turn. */
@@ -2518,7 +2512,7 @@ export class Crane {
 
   /** Everything a client needs to show a session's side panels. */
   state(roleId: string, sessionId: string) {
-    const log = this.session(roleId, sessionId);
+    const log = this.logs.panel(roleId, sessionId);
     const st = this.sessionState(log);
     const c = log.lastCompaction();
     const queue = this.getQueue(roleId, sessionId);
@@ -2534,7 +2528,7 @@ export class Crane {
   /** Routing decisions of a session (newest `limit` requests), grouped by turn. Already redacted on disk. */
   routingTimeline(roleId: string, sessionId: string, limit = 50) {
     const agent = this.agent(roleId);
-    const log = this.session(roleId, sessionId);
+    const log = this.logs.panel(roleId, sessionId);
     const events = log.all().filter((e) => e.type === "routing").slice(-limit) as Extract<StoredEvent, { type: "routing" }>[];
     const turns: { turn: number; requests: { id: number; ts: number; trace: unknown }[] }[] = [];
     for (const e of events) {
@@ -2553,7 +2547,7 @@ export class Crane {
   /** Rough share of the context window the next request would use (what the 会话 panel shows). */
   contextUsage(roleId: string, sessionId: string) {
     const agent = this.agent(roleId);
-    const log = this.session(roleId, sessionId);
+    const log = this.logs.panel(roleId, sessionId);
     let messages = 0, tools = 0, system = 0, window = 0;
     try { messages = estimateMessages(modelMessages(log, agent.role.workspace!, this.sessionState(log))); } catch {}
     try { tools = estimateTools(agent.tools); } catch {}
@@ -2936,7 +2930,7 @@ export class Crane {
     if (this.isRunning(roleId, sessionId)) throw Object.assign(new Error("this session is running a turn"), { status: 409 });
     const log = this.session(roleId, sessionId);
     const ctx = this.contextFor(agent, sessionId, log, (e) => log.ephemeral(e));
-    const ok = await ctx.compact({ by: "manual", focus });
+    const ok = await this.logs.pin(log, () => ctx.compact({ by: "manual", focus }));
     const c = log.lastCompaction();
     return ok && c ? { compacted: true, tokensBefore: c.tokensBefore, tokensAfter: c.tokensAfter } : { compacted: false };
   }
@@ -2945,6 +2939,7 @@ export class Crane {
   cancel(roleId: string, sessionId: string): boolean {
     const k = this.key(roleId, sessionId);
     const hadQueue = (this.steerQueues.get(k)?.length ?? 0) > 0;
+    if (hadQueue) this.assertSessionLive(roleId, sessionId);
     this.steerQueues.delete(k);
     if (hadQueue) this.saveThreadIntents();
     if (hadQueue) this.emitBus("turn_queue_updated", { roleId, sessionId, count: 0, items: [] });
@@ -2957,11 +2952,11 @@ export class Crane {
   /** Capture current thread runtime/override snapshot. */
   getThreadRuntime(roleId: string, sessionId: string) {
     const k = this.key(roleId, sessionId);
-    const log = this.session(roleId, sessionId);
+    const log = this.logs.panel(roleId, sessionId);
     const o = log.latest("handoff_compacted")?.configuration;
     const a = this.agent(roleId).role;
-    const binding = this.worktrees.getBinding(k);
-    const project = binding ? this.projects.get(binding.projectId) : undefined;
+    const projectId = filedProjectId(this.worktrees.getBinding(k));
+    const project = projectId ? this.projects.get(projectId) : undefined;
     const execution = o?.providerInstanceId || o?.runtime ? undefined : o?.execution ?? project?.execution ?? undefined;
     const instanceId = o?.providerInstanceId ?? (execution?.kind === "cli" ? execution.providerInstanceId : undefined)
       ?? (!o?.runtime && execution?.kind !== "pool" && typeof a.runtime === "object" ? a.runtime.providerInstanceId : undefined);
@@ -3046,8 +3041,9 @@ export class Crane {
     const { roleId, sessionId } = opts;
     const agent = this.agent(roleId);
     const k = this.key(roleId, sessionId);
+    const log = this.session(roleId, sessionId);
     const selected = opts.execution === undefined ? undefined : parseExecutionSelection(opts.execution);
-    const projectId = this.worktrees.getBinding(k)?.projectId;
+    const projectId = filedProjectId(this.worktrees.getBinding(k));
     const nextExecution = selected === null && projectId ? this.projects.get(projectId)?.execution : selected;
     if (nextExecution) this.validateExecution(nextExecution, roleId);
     if (this.turns.has(k)) {
@@ -3080,12 +3076,11 @@ export class Crane {
     let diffStat = "";
     if (cwd) {
       try {
-        const diffRes = await this.worktrees.diff(cwd);
+        const diffRes = await this.logs.pin(log, () => this.worktrees.diff(cwd));
         diffStat = diffRes.files.map((f) => `${f.status} ${f.path} (+${f.added}/-${f.removed})`).join("\n");
       } catch {}
     }
 
-    const log = this.session(roleId, sessionId);
     if (this.turns.has(k)) throw Object.assign(new Error("cannot switch runtime while a turn is running"), { status: 409 });
     const brief = this.handoff.buildBrief({
       roleId,

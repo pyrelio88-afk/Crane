@@ -246,11 +246,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 后台执行一个调用，成功回主线程，失败弹提示。 */
-    fun <T> exec(call: (CoreApi) -> T, done: (T) -> Unit = {}) {
-        val a = api ?: return
+    fun <T> exec(call: (CoreApi) -> T, done: (T) -> Unit = {}) = exec(call, failed = null, done = done)
+
+    /** 对话框可就地显示错误与重试，不再叠加全局提示。 */
+    fun <T> exec(call: (CoreApi) -> T, failed: ((String) -> Unit)?, done: (T) -> Unit) {
+        val a = api ?: run {
+            failed?.invoke(tr("未连接到电脑。", "Not connected to the computer."))
+            return
+        }
         io.execute {
             try { val r = call(a); main.post { done(r) } }
-            catch (e: Exception) { main.post { if (e is ApiError && e.unauthorized) revoked = true; message = errorText(e) } }
+            catch (e: Exception) { main.post {
+                if (e is ApiError && e.unauthorized) revoked = true
+                if (failed != null) failed(errorText(e)) else message = errorText(e)
+            } }
         }
     }
 

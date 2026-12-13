@@ -222,6 +222,22 @@ Crane 将密钥管理与模型调度拆分为两层：**加密保险库（`Provi
 
 ## 接口经纬：CLI 与 HTTP API
 
+### 项目删除与恢复
+
+- `GET /api/projects/:id/contents` 返回 `projectId`、`count`、`rooms`、`sessions`、`botSessions` 和不透明的 `revision`。确认删除时，Web 将本次预览的值作为 `If-Match: "<revision>"`（含双引号）发送给 `DELETE /api/projects/:id`。清单变更（包括同数量换会话）返回 409、`code: project_contents_changed`，不移动任何内容。重新读取后由用户再次确认。没有这个请求头的旧客户端仍按删除时的清单执行，**没有**防过期确认保护。
+- 同一服务内，按项目排队创建会话及绑定工作区；期间删除项目返回 409、`code: project_mutation_in_progress`。会话运行中或待审批仍会阻止删除。删除只移至回收区，保留工作区和绑定。`POST /api/projects/:id/restore` 的 `restored` 为实际恢复数量；如有 `missing`，表示部分内容未恢复。成功返回后恢复清单已用完。
+- 直接绑定或从工单创建会话时，显式项目 ID 指向回收区的项目即返回 404，即使附带仓库路径。仍可只传 `repoPath`，也可与未登记的临时标签一起用。省略 ID 时沿用 `default` 标签；显式的 `default` 按项目 ID 检查。新工作区无法安全回滚时，不强删用户改动；本机 `state/pending-worktrees/` 保留操作记录供人工核对，不会在下次启动自动清理用户文件。
+
+**项目回收区**：`GET /api/project-trash` 返回 `{projects, unreadable}`，包括项目名称、ID、删除时间、恢复状态、会话标题及本次回收记录的 `revision`。新客户端恢复时把该值（或刚才删除响应中的 `trashRevision`）以双引号包住放入 `If-Match`。这不是删除前的清单修订号。记录已变化时返回 409 `project_trash_changed`，重新读取后再确认。未提供修订号的旧客户端仍可恢复新版记录，但不能识别过期的恢复请求。
+
+- 含旧版群聊或 Code 会话的清单缺少删除批次。旧客户端未经核对直接恢复，会收到 409 `project_restore_review_required`，原记录不动。新版用户核对后可以恢复项目及来源可核实的会话；不能验证的会话不会迁回。完整恢复与部分恢复均不能重复提交。
+- `partial` 记录只供核对遗漏项，不重复还原整个项目。早期归档没有逐条结果时只标为无法核实。不要凭同名文件猜测归属。
+- 遗漏的 Code 会话找回原存档后，刷新回收区。只有 `partial` 行上 `state: "bound"`、`canRestoreBound: true` 的 Code 项可另行确认**恢复到原项目**。核对当前项目名 `targetName` 与项目 ID 后，向 `POST /api/projects/:id/restore-bound` 发送该行带双引号的 `If-Match` 和 `{index}`（从 0 起的行内下标）。成功返回 `{ok:true, roleId, sessionId, projectId}`。这只迁回指定会话及其输出，不重建绑定、不改动工作区文件。当前项目须由同一删除批次恢复，原有绑定和完整会话存档均须核对一致；早期记录缺少依据，或项目已重新创建时，不能据此恢复。不要为恢复而解绑。
+- 仅当遗漏项明确返回 `canRestoreDetached: true` 时，用户可另行确认将这条 Code 会话恢复为独立会话，不重建项目绑定或工作区。向 `POST /api/projects/:id/restore-detached` 发送该行带双引号的 `If-Match` 与 `{index}`（从 0 起的行内会话下标）。成功返回 `{ok:true, roleId, sessionId}`。失败时重新核对，不自动重试。
+- 部分恢复后，如遗漏的群聊存档无法核对，请先在原电脑检查备份。找回原存档后刷新回收区，**不会**自动归回项目。仅当该行是 `partial` 且遗漏项是 `kind: "room"`、`state: "separate"`、`canRestoreRoom: true` 时，用户可另行确认恢复为独立群聊。向 `POST /api/projects/:id/restore-room` 发送该行带双引号的 `If-Match` 和 `{index}`（从 0 起的行内下标）。提交时重新核对删除批次和原记录；成功返回 `{ok:true, roomId}`，原清单保留，群聊不归入任何项目。失败时刷新核对，不自动重试。
+
+### 接口一览
+
 除 `GET /api/ping` 与 `POST /api/pair` 外，所有 HTTP 接口均要求 `Authorization: Bearer <设备令牌>`（SSE 端点另支持 60 秒单次 `?ticket=`）并校验同源防跨站请求：
 
 | 领域 | 方法与路径 | 说明 |

@@ -11,6 +11,7 @@
  * Input shapes are structural so this module never imports modes/* (depcruise `ui-sidebar-no-modes`).
  */
 import { sessionAttention, type Attention } from "../../lib/attention.ts";
+import { botApprovalSessionId } from "../../lib/bot-approval.ts";
 import type { AvatarStyle } from "../../lib/bot-appearance.ts";
 import { FILTER_ATTENTION, filterNarrows, type SessionFilter } from "./filter.ts";
 import { plainPreview } from "./preview.ts";
@@ -96,6 +97,7 @@ interface SidebarInput {
   rooms: readonly RoomInput[];
   /** Bot ids with a reply in flight; derived sessions as `<botId>::<sessionId>`. */
   running?: readonly string[];
+  approvals?: readonly { botId?: string; sessionId: string }[];
   roles?: readonly RoleInput[];
   /** Ids hidden while their delete can still be undone. */
   hidden?: readonly string[];
@@ -136,18 +138,24 @@ function codeEntry(thread: CodeThreadInput, brands: ReadonlyMap<string, string>)
   };
 }
 
-function botEntries(bot: BotInput, running: ReadonlySet<string>, unread: ReadonlySet<string>): SidebarEntry[] {
+function botEntries(bot: BotInput, running: ReadonlySet<string>, unread: ReadonlySet<string>, pending?: ReadonlySet<string>): SidebarEntry[] {
+  // Waiting for input changes attention, not the underlying run or unread marker.
+  function attention(sessionId?: string): Attention {
+    if (pending?.has(botApprovalSessionId(bot.id, sessionId))) return "needsYou";
+    if (running.has(sessionId ? `${bot.id}::${sessionId}` : bot.id)) return "running";
+    return !sessionId && unread.has(bot.id) ? "needsYou" : "idle";
+  }
   const lead: EntryLead = { type: "bot", face: bot, presetId: bot.kind === "platform" ? bot.presetId : undefined };
   const main: SidebarEntry = {
     key: `bot:${bot.id}`, kind: "bot", id: bot.id, botId: bot.id, title: bot.name, updated: bot.lastActivityAt ?? bot.updatedAt ?? 0,
     pinned: Boolean(bot.pinned), projectId: bot.projectId, lead, preview: plainPreview(bot.lastActivity) || undefined,
-    attention: running.has(bot.id) ? "running" : unread.has(bot.id) ? "needsYou" : "idle", running: running.has(bot.id),
+    attention: attention(), running: running.has(bot.id),
     unread: unread.has(bot.id) || undefined,
   };
   return [main, ...(bot.derivedSessions ?? []).map((session): SidebarEntry => ({
     key: `bot-session:${bot.id}::${session.id}`, kind: "bot-session", id: session.id, botId: bot.id, title: session.title,
     updated: session.lastActivityAt ?? session.updatedAt, pinned: Boolean(session.pinned), projectId: session.projectId,
-    attention: running.has(`${bot.id}::${session.id}`) ? "running" : "idle", lead,
+    attention: attention(session.id), lead,
   }))];
 }
 
@@ -175,6 +183,13 @@ export function buildSidebar(input: SidebarInput): SidebarModel {
   const hidden = new Set(input.hidden ?? []);
   const running = new Set(input.running ?? []);
   const unread = new Set(input.unread ?? []);
+  const pending = new Map<string, Set<string>>();
+  for (const { botId, sessionId } of input.approvals ?? []) {
+    if (!botId || !sessionId) continue;
+    const sessions = pending.get(botId) ?? new Set<string>();
+    sessions.add(sessionId);
+    pending.set(botId, sessions);
+  }
   const filter = input.filter;
   const envs = new Map(input.threads.map((thread) => [`code:${thread.key}`, thread.worktree?.mode === "worktree" ? "worktree" : "local"]));
   const filtered = (entry: SidebarEntry) => passesFilter(entry, filter, (item) => envs.get(item.key));
@@ -188,7 +203,7 @@ export function buildSidebar(input: SidebarInput): SidebarModel {
   const all = [
     ...input.threads.filter((thread) => !(thread.snoozedUntil && thread.snoozedUntil > input.now) && !hidden.has(thread.key))
       .map((thread) => codeEntry(thread, brands)),
-    ...visibleBots.flatMap((bot) => botEntries(bot, running, unread)),
+    ...visibleBots.flatMap((bot) => botEntries(bot, running, unread, pending.get(bot.id))),
   ].filter((entry) => matchesWords(words, [entry.title, projectName(entry)]) && filtered(entry));
   // Bot rows keep the roster's order: pinned first, otherwise as the user arranged them (no reshuffling by activity).
   const bots = all.filter((entry) => entry.kind === "bot")

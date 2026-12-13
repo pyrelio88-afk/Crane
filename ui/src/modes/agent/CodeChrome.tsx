@@ -9,7 +9,9 @@
  * Everything here reads real Crane endpoints; nothing is simulated.
  */
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, CircleDashed, CircleDot, Cloud, Copy, FileCode2, FileDiff, Files, Folder, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, GripVertical, ListChecks, Maximize2, Minimize2, HardDrive, Monitor, MoreHorizontal, Plug, Plus, RefreshCw, ScrollText, Upload, X, CircleGauge, PanelsTopLeft, SquareTerminal } from "../../components/Icons.tsx";
+import { createPortal } from "react-dom";
+import { Bot, Check, ChevronDown, CircleDashed, CircleDot, Cloud, Copy, FileCode2, FileDiff, Files, Folder, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, GripVertical, ListChecks, Maximize2, Minimize2, Monitor, MoreHorizontal, Plug, Plus, RefreshCw, ScrollText, Upload, X, PanelsTopLeft, SquareTerminal } from "../../components/Icons.tsx";
+import { ProjectMark } from "../../components/ProjectMark.tsx";
 import { apiFetch } from "../../lib/api.ts";
 import { paneIds } from "../../lib/layout.ts";
 import { NEW_SESSION_IN_PROJECT_EVENT, OPEN_TOOL_EVENT } from "../../lib/nav-slots.ts";
@@ -22,6 +24,7 @@ import { Menu, MenuItem, MenuSeparator } from "../../components/ui/Menu.tsx";
 import { Popover } from "../../components/ui/Popover.tsx";
 import type { SheetProps } from "../../components/ui/Sheet.ts";
 import { AgentWorkbench } from "./AgentWorkbench.tsx";
+import { sessionContextCard, type SessionContext } from "./SessionContextCard.tsx";
 import type { SessionEventRecord } from "./AgentThreadView.tsx";
 import type { AgentProject, ReviewCommentItem, ThreadSummaryItem } from "./types.ts";
 
@@ -33,7 +36,7 @@ interface SessionState {
   mode?: string;
   todo?: Array<{ id: string; text: string; status: string }>;
   plan?: { text?: string; plan?: string } | string | null;
-  context?: { used: number; window: number; share: number; messages: number; tools: number; system: number };
+  context?: SessionContext;
   queued?: { count: number };
 }
 
@@ -75,32 +78,31 @@ export function BranchToolbar({ thread, project }: { thread: ThreadSummaryItem; 
   return (
     <div className="crane-branchbar" role="group" aria-label="分支与环境">
       {project && <span className="crane-branchbar-proj" title={project.primaryRepo}>
-        <span className="crane-project-mono" style={{ ["--project-color" as string]: project.color || "var(--fg-3)" }} aria-hidden>{Array.from(project.monogram || project.name)[0]}</span>
-        {project.name}
+        <ProjectMark monogram={project.monogram} /><span className="min-w-0 truncate" title={project.name}>{project.name}</span>
       </span>}
-      <div className="relative">
+      <div className="crane-branch-slot relative">
         <button ref={trigger} type="button" className="crane-branchbar-btn" aria-haspopup="menu" aria-expanded={open} disabled={!status?.git && !branch}
-          title={status?.git ? `当前分支 ${branch}` : "不是 Git 仓库"} onClick={() => setOpen((v) => !v)}>
-          <GitBranch aria-hidden /><span className="truncate">{branch || "无分支"}</span>
+          title={branch ? `当前分支 ${branch}` : status?.git ? "无分支" : "不是 Git 仓库"} onClick={() => setOpen((v) => !v)}>
+          <span className="truncate">{branch || "无分支"}</span>
           {status?.git && (status.ahead > 0 || status.behind > 0) && <span className="crane-branchbar-sync tabular-nums">{status.ahead ? `↑${status.ahead}` : ""}{status.behind ? ` ↓${status.behind}` : ""}</span>}
-          <ChevronDown aria-hidden className="opacity-60" />
+          {(status?.git || branch) && <ChevronDown aria-hidden />}
         </button>
-        <Menu open={open} onClose={() => setOpen(false)} triggerRef={trigger} label="分支" className="crane-pop-menu">
+        <Menu open={open} onClose={() => setOpen(false)} triggerRef={trigger} label="分支" placement={{ align: "start", gap: 6 }} className="crane-pop-menu">
           <p className="crane-pop-label">当前分支</p>
-          <div className="crane-pop-item" role="menuitemradio" aria-checked="true" aria-disabled="true"><Check aria-hidden />{branch || "—"}</div>
+          <div className="crane-pop-item" role="menuitemradio" aria-checked="true" aria-disabled="true"><Check aria-hidden /><span className="min-w-0 truncate" title={branch}>{branch || "—"}</span></div>
           {project && <>
             <p className="crane-pop-label">以其他分支为基准新建 Worktree 会话</p>
             {branches === null ? <p className="crane-pop-note">读取中…</p> : branches.filter((b) => b !== branch).slice(0, 12).map((b) => (
               <MenuItem key={b} className="crane-pop-item" onClick={() => {
                 window.dispatchEvent(new CustomEvent(NEW_SESSION_IN_PROJECT_EVENT, { detail: { projectId: project.id, worktree: true, baseBranch: b } }));
-              }}><GitBranch aria-hidden />{b}</MenuItem>
+              }}><GitBranch aria-hidden /><span className="min-w-0 truncate" title={b}>{b}</span></MenuItem>
             ))}
             {branches?.length === 1 && <p className="crane-pop-note">没有其他分支</p>}
           </>}
         </Menu>
       </div>
       <span className="crane-branchbar-env" data-env={env} title={thread.worktree?.worktreePath}>
-        {env === "worktree" ? <FolderGit2 aria-hidden /> : <HardDrive aria-hidden />}{env === "worktree" ? "Worktree" : "本地"}
+        <span>{env === "worktree" ? "Worktree" : "本地"}</span>
       </span>
     </div>
   );
@@ -124,16 +126,25 @@ export function GitActionsControl({ thread, onOpenTool }: { thread: ThreadSummar
     finally { setBusy(false); }
   }
   if (!status?.git) return null;
+  // Stage-all includes staged and untracked paths, while /diff covers unstaged tracked changes only.
+  // A rename has one destination; removing a path from the index and recreating it gives two status rows.
+  const paths = new Set(status.entries.map((entry) => entry.path));
+  const untracked = new Set(status.entries.filter((entry) => entry.untracked).map((entry) => entry.path));
+  const grouped = status.entries.some((entry) => entry.untracked && entry.path.endsWith("/"));
+  const completeDiff = dirty && paths.size > 0 && files.length === paths.size &&
+    status.entries.every((entry) => entry.x === "." && !entry.untracked);
+  const stats = completeDiff && <span className="crane-diffstat"><span data-kind="add">+{totals.added}</span><span data-kind="del">−{totals.removed}</span></span>;
   return (
     <div className="crane-gitactions relative" role="group" aria-label="Git 操作">
       <button ref={commit} type="button" className="crane-gitactions-main" disabled={!dirty} title={dirty ? "提交改动" : "没有可提交的改动"} onClick={() => setOpen((v) => !v)}>
         <GitCommitHorizontal aria-hidden />提交
-        {dirty && <span className="crane-diffstat"><span data-kind="add">+{totals.added}</span><span data-kind="del">−{totals.removed}</span></span>}
+        {stats}
       </button>
-      <button ref={caret} type="button" className="crane-gitactions-caret" aria-label="更多 Git 操作" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <ChevronDown />
+      <button ref={caret} type="button" className="crane-gitactions-caret" aria-label="提交与更多 Git 操作" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="crane-gitactions-label">提交</span><ChevronDown aria-hidden />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} triggerRef={caret} toggleRefs={[commit]} className="crane-pop-menu crane-pop-right" role="dialog" aria-label="提交与推送">
+      {/* The workspace clips fixed descendants on short screens. Keep the existing trigger and layer behavior. */}
+      {createPortal(<Popover open={open} onClose={() => setOpen(false)} triggerRef={caret} toggleRefs={[commit]} placement={{ align: "end", gap: 6 }} initialFocus="first" className="crane-pop-menu crane-pop-right crane-commit-menu" role="dialog" aria-label="提交与推送">
         <form noValidate className="crane-commit-form" onSubmit={(event) => {
           event.preventDefault();
           if (!message.trim()) { setNote({ tone: "error", text: "请输入提交说明" }); return; }
@@ -145,7 +156,11 @@ export function GitActionsControl({ thread, onOpenTool }: { thread: ThreadSummar
           });
         }}>
           <textarea className="crane-field" rows={2} aria-label="提交说明" placeholder="提交说明" value={message} onChange={(event) => setMessage(event.target.value)} />
-          <p className="crane-pop-note">{files.length} 个文件 · <span className="crane-diffstat"><span data-kind="add">+{totals.added}</span><span data-kind="del">−{totals.removed}</span></span> · 将暂存全部改动</p>
+          <p className="crane-pop-note">
+            {paths.size} {grouped ? "项改动" : "个文件"}
+            {untracked.size > 0 && ` · 未跟踪 ${untracked.size}`}
+            {stats && <> · {stats}</>} · 将暂存全部改动
+          </p>
           <Button type="submit" variant="primary" size="sm" disabled={busy || !dirty}><GitCommitHorizontal aria-hidden />全部暂存并提交</Button>
         </form>
         <div className="crane-pop-sep" role="separator" />
@@ -160,7 +175,7 @@ export function GitActionsControl({ thread, onOpenTool }: { thread: ThreadSummar
           <FileDiff aria-hidden />查看 Diff
         </button>
         {note && <InlineBanner tone={note.tone} message={note.text} onDismiss={() => setNote(null)} dense className="mt-1.5" />}
-      </Popover>
+      </Popover>, document.body)}
       {!open && note && <span className="crane-gitactions-note" data-tone={note.tone} role="status">{note.text}</span>}
     </div>
   );
@@ -447,7 +462,6 @@ function SessionDetails({ thread, project, events, running, onOpenTool }: { thre
       done: results.has(e.call!.id), ok: results.get(e.call!.id)?.ok !== false,
     }));
   }, [events]);
-  const ctx = session?.context;
   const branch = status?.git ? status.branch : thread.worktree?.branch;
 
   // One empty-value mark for every key/value row (was a mix of en and em dashes).
@@ -463,19 +477,7 @@ function SessionDetails({ thread, project, events, running, onOpenTool }: { thre
         {thread.worktree?.mode === "worktree" && <div><dt>基准</dt><dd>{thread.worktree.baseBranch}</dd></div>}
       </dl>,
     },
-    context: {
-      title: "上下文", icon: <CircleGauge />,
-      meta: ctx?.window ? <span className="crane-dcard-muted tabular-nums">{Math.round(ctx.share * 100)}%</span> : undefined,
-      body: ctx?.window ? <div>
-        <div className="crane-ctx-bar" role="progressbar" aria-label="上下文用量" aria-valuemin={0} aria-valuemax={ctx.window} aria-valuenow={ctx.used}>
-          <span data-part="system" style={{ width: `${(ctx.system / ctx.window) * 100}%` }} />
-          <span data-part="tools" style={{ width: `${(ctx.tools / ctx.window) * 100}%` }} />
-          <span data-part="messages" style={{ width: `${(ctx.messages / ctx.window) * 100}%` }} />
-        </div>
-        <p className="crane-dcard-line tabular-nums">{fmtTokens(ctx.used)} / {fmtTokens(ctx.window)} tokens</p>
-        <p className="crane-ctx-legend"><i data-part="system" />系统 {fmtTokens(ctx.system)}<i data-part="tools" />工具 {fmtTokens(ctx.tools)}<i data-part="messages" />对话 {fmtTokens(ctx.messages)}</p>
-      </div> : null,
-    },
+    context: sessionContextCard(session?.context),
     changes: {
       title: "改动", icon: <FileDiff />, onOpen: () => onOpenTool("diff"),
       meta: files.length ? <span className="crane-diffstat"><span data-kind="add">+{totals.added}</span><span data-kind="del">−{totals.removed}</span></span> : undefined,
@@ -545,9 +547,6 @@ function SessionDetails({ thread, project, events, running, onOpenTool }: { thre
 function shortPath(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : path;
-}
-function fmtTokens(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(n);
 }
 
 /* ---- tool bodies that AgentWorkbench does not already provide ---- */

@@ -257,11 +257,14 @@ export function StreamingMessage({
   staticText,
   staticReasoning,
   streaming,
+  showPlaceholder = true,
 }: {
   turnId: string;
   staticText?: string;
   staticReasoning?: string;
   streaming?: boolean;
+  /** A caller with its own delivery state can replace the generic generating cue. */
+  showPlaceholder?: boolean;
 }) {
   const subscribe = useCallback((cb: () => void) => streamStore.subscribe(turnId, cb), [turnId]);
   const getSnapshot = useCallback(() => streamStore.getSnapshot(turnId), [turnId]);
@@ -272,13 +275,10 @@ export function StreamingMessage({
   const effectiveReasoning = isLive ? live.reasoning : (staticReasoning ?? "");
   const isComplete = isLive ? live.isComplete : !streaming;
 
-  // Compute historical static blocks lazily in memo without triggering a 1-frame empty flash or polluting StreamStore
-  const staticBlocks = useMemo(() => {
-    if (isLive || !staticText) return [];
-    return splitMarkdownBlocks(turnId, staticText, !streaming);
-  }, [isLive, turnId, staticText, streaming]);
-
-  const renderBlocks = isLive ? live.blocks : staticBlocks;
+  // Reuse the stream's own blocks; parse static history lazily without adding it to StreamStore.
+  const renderBlocks = useMemo(() => isLive ? live.blocks
+    : staticText ? splitMarkdownBlocks(turnId, staticText, !streaming) : [],
+  [isLive, live.blocks, turnId, staticText, streaming]);
   const frozenBlocks = renderBlocks.filter((b) => b.frozen);
   const activeTail = !isComplete && renderBlocks.length && !renderBlocks[renderBlocks.length - 1].frozen
     ? renderBlocks[renderBlocks.length - 1]
@@ -297,7 +297,7 @@ export function StreamingMessage({
         <FrozenMarkdownBlock key={b.id} block={b} />
       ))}
       {activeTail && <ActiveTailBlock block={activeTail} tailWindow={live.tailSpanWindow} />}
-      {!renderBlocks.length && streaming && !effectiveReasoning && (
+      {showPlaceholder && !renderBlocks.length && streaming && !effectiveReasoning && (
         <span className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-3)]">
           <span className="crane-stream-cursor inline-block h-4 w-2 rounded-sm bg-[var(--accent)]/60" />
           <span className="hidden motion-reduce:inline">正在生成…</span>

@@ -416,18 +416,49 @@ describe("R17.6 Code right pane and top bar", () => {
   });
 
   it("BranchToolbar shows branch and environment; Git actions only appear in a Git repo", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/status") ? ok({ git: true, branch: "feat/x", ahead: 2, behind: 0, clean: false, entries: [] })
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/status") ? ok({ git: true, branch: "feat/x", ahead: 2, behind: 0, clean: false, entries: [{ path: "a", x: ".", y: "M", untracked: false }] })
       : url.includes("/diff") ? ok({ files: [{ path: "a", added: 4, removed: 2, status: "M" }] }) : ok({})));
     const thread = { key: "c/s", roleId: "c", sessionId: "s", title: "T", updated: 1, running: false,
       worktree: { threadKey: "c/s", projectId: "p", repoPath: "/r", worktreePath: "/w", branch: "feat/x", baseBranch: "main", mode: "worktree", createdAt: 1 } } as any;
     render(<><BranchToolbar thread={thread} /><GitActionsControl thread={thread} onOpenTool={() => {}} /></>);
     await waitFor(() => expect(screen.getByRole("button", { name: /feat\/x/ })).toHaveTextContent("↑2"));
     expect(screen.getByText("Worktree")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: /提交/ })).toHaveTextContent("+4−2"));
+    const main = await screen.findByRole("button", { name: /^提交\s*\+/ });
+    expect(main).toHaveTextContent("+4−2");
+    expect(main).toBeEnabled();
+    const more = screen.getByRole("button", { name: "提交与更多 Git 操作" });
+    expect(more).toBeEnabled();
+    expect(more).toHaveAttribute("aria-haspopup", "dialog");
+    fireEvent.click(more);
+    expect(screen.getByRole("dialog", { name: "提交与推送" })).toHaveTextContent("1 个文件 · +4−2");
     cleanup();
     vi.stubGlobal("fetch", vi.fn(async () => ok({ git: false, branch: "", entries: [] })));
     const { container } = render(<GitActionsControl thread={thread} onOpenTool={() => {}} />);
     await new Promise((r) => setTimeout(r, 20));
     expect(container.querySelector(".crane-gitactions")).toBeNull();
+  });
+
+  it.each([
+    { label: "clean", entries: [], count: "0 个文件" },
+    { label: "untracked", entries: [{ path: "new", x: "?", untracked: true }], count: "1 个文件 · 未跟踪 1" },
+    { label: "collapsed folder", entries: [{ path: "dir/", x: "?", untracked: true }], count: "1 项改动 · 未跟踪 1" },
+    { label: "mixed", entries: [
+      { path: "edited", x: "M", y: "M" }, { path: "moved", origPath: "old", x: "R" },
+      { path: "recreated", x: "D" }, { path: "recreated", x: "?", untracked: true },
+    ], count: "3 个文件 · 未跟踪 1" },
+  ])("Git stage-all summary counts each path once without partial line totals: $label", async ({ entries, count, label }) => {
+    const clean = entries.length === 0;
+    const files = label === "mixed" ? [{ path: "edited", added: 1, removed: 2, status: "M" }] : [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/status") ? ok({ git: true, clean, entries }) : ok({ files })));
+    const thread = { key: "c/s", roleId: "c", sessionId: "s", title: "T", updated: 1, running: false };
+    render(<GitActionsControl thread={thread} onOpenTool={() => {}} />);
+    const more = await screen.findByRole("button", { name: "提交与更多 Git 操作" });
+    expect(more).toBeEnabled();
+    expect(screen.getByRole("button", { name: "提交" })).toHaveProperty("disabled", clean);
+    fireEvent.click(more);
+    const dialog = screen.getByRole("dialog", { name: "提交与推送" });
+    expect(dialog).toHaveTextContent(count);
+    expect(dialog).not.toHaveTextContent(/[+−]\d/);
+    expect(within(dialog).getByRole("button", { name: "全部暂存并提交" })).toHaveProperty("disabled", clean);
   });
 });

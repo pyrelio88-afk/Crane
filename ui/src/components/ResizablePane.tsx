@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { observeSidebarRange } from "./sidebar-range.ts";
 import { saveLayout, type LayoutMode } from "../lib/layout.ts";
 
 /**
@@ -28,6 +29,9 @@ export function ResizablePane({
   /** id of the pane this handle resizes (aria-controls). */
   controls?: string;
 }) {
+  const handleRef = useRef<HTMLDivElement>(null);
+  const sidebarLimit = useRef<number | null>(null);
+  const [rangeMax, setRangeMax] = useState(maxWidth);
   const rafRef = useRef<number | null>(null);
   const currentRef = useRef<number>(defaultWidth);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -38,6 +42,14 @@ export function ResizablePane({
     const val = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(cssVar));
     if (Number.isFinite(val)) setValueNow(Math.round(val));
   }, [cssVar]);
+
+  useLayoutEffect(() => {
+    if (cssVar !== "--side-w" || !handleRef.current) return;
+    return observeSidebarRange(handleRef.current, minWidth, maxWidth, (limit) => {
+      sidebarLimit.current = limit;
+      setRangeMax(limit);
+    });
+  }, [cssVar, minWidth, maxWidth]);
 
   const persist = (px: number) => {
     setValueNow(px);
@@ -52,6 +64,7 @@ export function ResizablePane({
   };
 
   const measureMax = (host?: HTMLElement | null) => {
+    if (sidebarLimit.current !== null) return sidebarLimit.current;
     const workspace = host?.closest(".crane-workspace");
     const workspaceWidth = workspace?.getBoundingClientRect().width;
     const siblingVar = cssVar === "--side-w" ? "--bench-w" : "--side-w";
@@ -93,8 +106,9 @@ export function ResizablePane({
       // Window listeners still handle the drag when the host cannot capture the pointer.
     }
     const startX = e.clientX;
-    const startWidth = readCssWidth();
+    const requestedWidth = readCssWidth();
     const effectiveMax = measureMax(target);
+    const startWidth = Math.min(requestedWidth, effectiveMax);
     let latestClientX = startX;
     currentRef.current = startWidth;
     document.documentElement.dataset.resizing = "true";
@@ -126,7 +140,7 @@ export function ResizablePane({
         onCollapse();
         return false;
       }
-      applyWidth(raw, effectiveMax);
+      applyWidth(raw, sidebarLimit.current ?? effectiveMax);
       return true;
     };
 
@@ -151,8 +165,8 @@ export function ResizablePane({
       if (cleanupRef.current !== cleanup) return;
       cleanup();
       currentRef.current = startWidth;
-      setValueNow(startWidth);
-      document.documentElement.style.setProperty(cssVar, `${startWidth}px`);
+      setValueNow(requestedWidth);
+      document.documentElement.style.setProperty(cssVar, `${requestedWidth}px`);
     };
     const onCancel = (ev: Event) => {
       if (ev.type === "pointercancel" && (ev as PointerEvent).pointerId !== pointerId) return;
@@ -186,8 +200,8 @@ export function ResizablePane({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 32 : 12;
-    const cur = readCssWidth();
     const effectiveMax = measureMax(e.currentTarget);
+    const cur = Math.min(readCssWidth(), effectiveMax);
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       applyWidth(cur + (direction === "left" ? -step : step), effectiveMax);
@@ -212,14 +226,15 @@ export function ResizablePane({
 
   return (
     <div
+      ref={handleRef}
       role="separator"
       aria-orientation="vertical"
       aria-label={ariaLabel}
       aria-controls={controls}
       data-dragging={dragging ? "true" : undefined}
-      aria-valuenow={valueNow}
+      aria-valuenow={Math.min(valueNow, rangeMax)}
       aria-valuemin={minWidth}
-      aria-valuemax={maxWidth}
+      aria-valuemax={rangeMax}
       title="拖动调整宽度 · 双击恢复默认"
       tabIndex={0}
       onPointerDown={onPointerDown}

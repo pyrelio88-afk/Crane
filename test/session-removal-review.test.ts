@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { Crane } from "../src/engine.ts";
+import { startServer } from "../src/server.ts";
+import { fakeModel, tempHome } from "./helpers.ts";
+
+test("ordinary Code removal: a fresh decision moves only the reviewed bytes", async t => {
+  const model = await fakeModel([{ text: "synthetic reply" }]);
+  const dirs = tempHome([{ id: "writer", name: "writer", persona: "fixture", runtime: "chat", tools: [],
+    snapshots: { enabled: false }, accounts: [{ id: "local", provider: "openai", baseUrl: model.url, model: "test", apiKey: "fixture" }] }]);
+  const crane = new Crane({ ...dirs, userHome: dirs.home });
+  const { port, server, devices } = await startServer(crane, { port: 0, channels: false, automations: false });
+  t.after(async () => {
+    await crane.close();
+    await model.close();
+    server.closeAllConnections();
+    await new Promise<void>(done => server.close(() => done()));
+  });
+  const owner = devices.create("fixture");
+  const memory = crane.agent("writer").memory;
+  const id = crane.createSession("writer", undefined, false).id;
+  const other = crane.createSession("writer", undefined, false).id;
+  const live = memory.sessionPath(id), trash = join(memory.dir, "sessions-trash");
+  const original = readFileSync(live), sibling = readFileSync(memory.sessionPath(other));
+  const url = `http://127.0.0.1:${port}/api/roles/writer/sessions/${id}/removal`;
+  const headers = { authorization: "Bearer " + owner.token };
+  const read = async () => {
+    const response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const row = await response.json();
+    assert.equal(row.roleId, "writer");
+    assert.equal(row.sessionId, id);
+    assert.match(row.revision, /^[a-f0-9]{64}$/);
+    return row.revision as string;
+  };
+  const move = (revision: string) => fetch(url, { method: "DELETE", headers: { ...headers, "If-Match": `"${revision}"` } });
+  const first = await read();
+  assert.deepEqual(readFileSync(live), original);
+  crane.renameSession("writer", id, "new title");
+  assert.equal((await move(first)).status, 409);
+  const renamed = await read();
+  await crane.send("writer", id, "same title, one more turn");
+  const latest = readFileSync(live);
+  assert.equal((await move(renamed)).status, 409);
+  const expired = await read();
+  t.mock.method(Date, "now", () => new Date().getTime() + 121_000);
+  assert.equal((await move(expired)).status, 409);
+  t.mock.restoreAll();
+  assert.deepEqual(readFileSync(live), latest);
+  assert.equal(memory.sessionTitles()[id], "new title");
+  assert.equal(existsSync(trash), false);
+  const revision = await read();
+  const result = await move(revision);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ok: true, roleId: "writer", sessionId: id, revision });
+  assert.equal(existsSync(live), false);
+  const files = readdirSync(trash);
+  assert.equal(files.length, 1);
+  assert.deepEqual(readFileSync(join(trash, files[0])), latest);
+  assert.deepEqual(readFileSync(memory.sessionPath(other)), sibling);
+  assert.equal(readFileSync(crane.audit.path, "utf8").split("\n").filter(l => l.includes("session_deleted")).length, 1);
+});

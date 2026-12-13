@@ -1,3 +1,10 @@
+import { BotWelcome, BotReply, type ChatEvent } from "./BotChatPresentation.tsx";
+import { labels } from "../../avatar/turnPose.ts";
+import { activeLocalRequest, beginBotRun, captureBotRun } from "./bot-running.ts";
+import { botApprovalSessionId } from "../../lib/bot-approval.ts";
+import { BotTurnSource } from "./bot-turn-source.ts";
+import { isFeltBot } from "./felt-bot.ts";
+import { useBotGesture } from "./useBotGesture.ts";
 import { newId } from "../../lib/ids.ts";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowUp, BookUser, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Code2, Ellipsis, ExternalLink, FolderOpen, Globe, History, MessageSquareText, PanelRight, Pin, PinOff, Plus, RefreshCw, Share, ShieldAlert, Square, X, AppWindow, MessagesSquare, RotateCcw, Server, CheckCheck, Import, LogIn, Mic, Route, Camera, Bell } from "../../components/Icons.tsx";
@@ -10,30 +17,20 @@ import { appendVoiceSegment } from "../../lib/use-voice-caret.ts";
 import { readWorkspacePreference, useWorkspaceDraft, writeWorkspacePreference } from "../../lib/workspace-preferences.ts";
 import { Popover } from "../../components/ui/Popover.tsx";
 import { useMediaQuery } from "../../lib/use-media-query.ts";
-import { BOT_PERMISSIONS_CHANGED_EVENT, BOT_RUNNING_EVENT, EDIT_BOT_EVENT, OPEN_BOT_WEB_EVENT, type BotRunningDetail } from "../../lib/nav-slots.ts";
+import { BOT_PERMISSIONS_CHANGED_EVENT, BOT_RUNNING_EVENT, EDIT_BOT_EVENT, OPEN_BOT_WEB_EVENT } from "../../lib/nav-slots.ts";
 import { useAppStore } from "../../store/app-store.ts";
 import { BotAppearanceModal } from "../../features/bot-appearance/BotAppearanceModal.tsx";
 import { ComposerApprovalDeck } from "../../components/ComposerApprovalDeck.tsx";
+import { ConversationHistoryStatus, type HistoryRead } from "./ConversationHistoryStatus.tsx";
 import { InlineBanner } from "../../components/InlineFeedback.tsx";
 import { CraneBotAvatar } from "../../components/CraneBotAvatar.tsx";
-import { CopyReplyButton, VoiceCaretButton } from "../../components/VoiceCaretButton.tsx";
+import { VoiceCaretButton } from "../../components/VoiceCaretButton.tsx";
 import { getPlatformCapability } from "./platform-capabilities.ts";
 import { RoleCardMenuBody, useRoleCards } from "../../components/RoleCardPicker.tsx";
 import { streamStore } from "../../stream/stream-store.ts";
-import { StreamingMessage, useDeterministicScroll } from "../../stream/StreamingMessage.tsx";
+import { useDeterministicScroll } from "../../stream/StreamingMessage.tsx";
 import type { BotItem, BotSessionItem, CanvasQuoteItem } from "../../lib/types/bot.ts";
 import type { HermesState } from "./BotWorkbench.tsx";
-
-type ChatEvent = {
-  id: string | number;
-  type: "user" | "assistant" | "error";
-  text: string;
-  liveTurnId?: string;
-  stableTurnId?: string;
-  streaming?: boolean;
-  /** RB2 BU-09: the turn was stopped; text is the part streamed before the stop. */
-  status?: "cancelled" | "limit";
-};
 
 type BotView = "webview" | "chat";
 
@@ -50,7 +47,7 @@ type PendingDelivery = {
   createdAt: number;
 };
 
-/** Shared "this bot is generating" signal for the sidebar, inspector and capsule avatars (presentation only). */
+export { announceBotRunning } from "./bot-running.ts";
 
 /** Placeholders cannot ellipsize (they wrap inside a one-row composer): cap very long Bot names.
  *  The caller's placeholder already ends in "…", so the cut adds none of its own. */
@@ -60,14 +57,6 @@ const NARROW_COMPOSER_QUERY = "(max-width: 360px)";
 function shortLabel(name: string, max = 16): string {
   const chars = Array.from(name.trim());
   return chars.length > max ? chars.slice(0, max).join("").trimEnd() : name;
-}
-
-export function announceBotRunning(botId: string, running: boolean, sessionId?: string) {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent<BotRunningDetail>(BOT_RUNNING_EVENT, {
-      detail: { botId, ...(sessionId ? { sessionId } : {}), running },
-    }));
-  }
 }
 
 function platformLabelFor(bot: BotItem): string {
@@ -130,6 +119,7 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
   const hasArchive = bot.presetId === "hermes" && bot.migratedFrom === "botark";
   const archive = !sessionIdOverride && hasArchive && (showArchive || !hermes?.configuration);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const felt = isFeltBot(bot);
   const [headerPoke, setHeaderPoke] = useState(0);
   const [webState, setWebState] = useState<NativePageState | null>(null);
   const [running, setRunning] = useState(false);
@@ -379,13 +369,13 @@ export function BotStage({ bot, hermes, sessionIdOverride, derivedSession, pendi
         aria-label="编辑 Bot 头像"
         data-bot-presence="true"
         onClick={() => {
-          setHeaderPoke((n) => n + 1);
+          if (!felt) setHeaderPoke((n) => n + 1);
           setAppearanceOpen(true);
         }}
       >
         <CraneBotAvatar seed={bot.id} name={bot.name} avatar={bot.avatar} shape={bot.avatarShape} color={bot.avatarColor}
           avatarExpression={bot.avatarExpression} avatarAccessory={bot.avatarAccessory} avatarAccessories={bot.avatarAccessories}
-          size={28} follow="near" thinking={running} poke={headerPoke} greetOnMount />
+          size={28} follow={felt ? false : "near"} still={felt || running || archive || appearanceOpen} poke={headerPoke} greetOnMount={!felt} />
       </button>
         <h1 className="crane-bc-title truncate" title={bot.name}>{bot.name}</h1>
       </div>
@@ -645,18 +635,6 @@ function NativePermissionBar({ prompt, platformLabel, botName, more, onAnswer }:
   </div>;
 }
 
-const BOT_AGENT_STARTERS = [
-  "检查当前工作区环境与可用工具",
-  "帮我整理项目目录结构与关键入口",
-  "执行一次只读健康检查并汇报结果",
-] as const;
-
-const BOT_CHAT_STARTERS = [
-  "用三句话介绍你最擅长的协作方式",
-  "帮我把这段零散想法整理成清晰清单",
-  "给我一个可直接执行的下一步方案",
-] as const;
-
 function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote, onConsumeQuotes, onRestoreQuotes, onClearQuotes, locateEventId, onLocated, onBotUpdated, onOpenLibrary, onOpenConfiguration }: {
   bot: BotItem; sessionId?: string; hermes?: HermesState | null; archive: boolean; pendingQuotes: CanvasQuoteItem[]; onRemoveQuote: (id: string) => void;
   onConsumeQuotes?: (ids: string[]) => void; onRestoreQuotes?: (quotes: CanvasQuoteItem[]) => void; onClearQuotes: () => void; locateEventId?: string | number | null; onLocated?: () => void; onBotUpdated?: () => void; onOpenLibrary?: () => void;
@@ -667,10 +645,9 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
   const modelOptions = useId();
   const draftKey = sessionId ? `crane_bot_draft:${bot.id}:${sessionId}` : `crane_bot_draft:${bot.id}`;
   const pendingKey = `crane_bot_pending:${bot.id}:${sessionId ?? "default"}`;
-  const [text, setText] = useWorkspaceDraft(draftKey);
+  const [text, setText, isDraftCurrent] = useWorkspaceDraft(draftKey);
   const [events, setEvents] = useState<ChatEvent[]>([]);
-  const [historyState, setHistoryState] = useState<"loading" | "ready" | "error">("loading");
-  const [historyError, setHistoryError] = useState("");
+  const [read, setRead] = useState<HistoryRead>({ state: "loading" });
   const [pendingDeliveries, setPendingDeliveries] = useState<PendingDelivery[]>(() =>
     readWorkspacePreference<PendingDelivery[]>(pendingKey, []),
   );
@@ -683,7 +660,10 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
   const [chosenCard, setChosenCard] = useState<string | null | undefined>();
   const [activity, setActivity] = useState("");
   const [approvals, setApprovals] = useState<NonNullable<HermesState["approvals"]>>([]);
-  const [heroPoke, setHeroPoke] = useState(0);
+  const { begin, visual } = useBotGesture();
+  const streamOwner = useId();
+  const attempt = useRef(0);
+  const deciding = useRef(new Set<string>());
   const [reconcilingIds, setReconcilingIds] = useState<Record<string, boolean>>({});
   const [plusPanel, setPlusPanel] = useState<"menu" | "role-cards" | null>(null);
   const mountedRef = useRef(true);
@@ -711,11 +691,6 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
     return () => { mountedRef.current = false; };
   }, []);
 
-  useEffect(() => {
-    announceBotRunning(bot.id, running, sessionId);
-  }, [bot.id, running, sessionId]);
-  useEffect(() => () => announceBotRunning(bot.id, false, sessionId), [bot.id, sessionId]);
-
   const persistPending = useCallback((updater: (prev: PendingDelivery[]) => PendingDelivery[]) => {
     const current = readWorkspacePreference<PendingDelivery[]>(pendingKey, []);
     const next = updater(current);
@@ -727,6 +702,7 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
   const history = useCallback(async (signal?: AbortSignal) => {
     if (!mountedRef.current || ownRequest.current) return;
     const version = ++historyVersion.current;
+    const observeRunning = captureBotRun(bot.id, sessionId);
     const current = () => mountedRef.current && !signal?.aborted && version === historyVersion.current;
     try {
       const timeout = AbortSignal.timeout(15_000);
@@ -737,16 +713,15 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
       if (!Array.isArray(result?.messages)) throw new Error("服务器没有返回对话列表");
       setEvents(result.messages);
       setStoredCard(result?.roleCardId);
+      if (!archive) observeRunning(result.running);
       setRunning(!archive && Boolean(result?.running));
-      setHistoryError("");
-      setHistoryState("ready");
+      setRead({ state: "ready" });
     } catch (problem) {
       if (current()) {
-        setHistoryError(problem instanceof Error ? problem.message : "请稍后重试");
-        setHistoryState("error");
+        setRead({ state: "error", message: problem instanceof Error ? problem.message : "请稍后重试" });
       }
     }
-  }, [archive, messagesUrl]);
+  }, [archive, messagesUrl, bot.id, sessionId]);
 
   const reconcileRecord = useCallback(async (record: PendingDelivery) => {
     if (ownRequest.current || reconcilingRef.current.has(record.requestId)) return;
@@ -817,7 +792,10 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
     const prompt = retryItem
       ? retryItem.prompt
       : [...snapshotQuotes.map((quote) => `[引用 ${quote.sourceLabel}]\n${quote.text}`), snapshotText.trim()].filter(Boolean).join("\n\n");
-    const turnId = `bot:${bot.id}:${requestId}`;
+    // A retry retains its receipt ID but never inherits another subscription's stream state.
+    const turnId = `bot:${bot.id}:${requestId}:${streamOwner}:${++attempt.current}`;
+    const source = new BotTurnSource(bot.id, sessionId, requestId);
+    const turn = begin(source, turnId);
     const deliveryRecord: PendingDelivery = {
       requestId,
       prompt,
@@ -837,6 +815,8 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
     let finalText = "";
     let stopped = false; let truncated = false;
     ownRequest.current = true;
+    const finishRun = beginBotRun(bot.id, requestId, sessionId);
+    let terminalError = false;
     historyVersion.current += 1;
     persistPending((list) => [...list.filter((p) => p.requestId !== requestId), deliveryRecord]);
     if (mountedRef.current) {
@@ -872,20 +852,27 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
     try {
       await streamPostSSE(`${path}/chat`, { text: prompt, requestId, model: snapshotModel, roleCardId: snapshotCard, ...(sessionId ? { sessionId } : {}) }, (frame) => {
         const event = frame.data;
+        if (!source.receive(event)) return;
+        turn.read(event);
         if (event?.type === "accepted") {
           accepted = true;
           persistPending((list) => list.map((p) => (p.requestId === requestId ? { ...p, status: "accepted" } : p)));
-          if (mountedRef.current) setActivity("已投递");
+          if (mountedRef.current) setActivity("");
         }
         if (event?.type === "delta" || event?.type === "thought") {
           accepted = true;
           streamStore.pushDelta(turnId, event.type === "delta" ? "text" : "reasoning", String(event.text ?? ""));
         }
-        if (event?.type === "tool" && mountedRef.current) setActivity(`${event.name ?? "工具"} · ${event.status ?? ""}`);
+        if (mountedRef.current) {
+          if (event.type === "tool") setActivity([event.name || "工具", event.status].filter(Boolean).join(" · "));
+          if (event.type === "tool_call") setActivity(`工具请求 · ${event.call?.name ?? "工具"}`);
+          if (event.type === "tool_result") setActivity(event.ok === false ? "工具未完成，等待回复" : "已收到工具结果");
+        }
         if (event?.type === "approval" && event.approval?.id && mountedRef.current) {
           setApprovals((items) => [...items.filter((item) => item.id !== event.approval.id), event.approval]);
         }
         if (event?.type === "error") {
+          terminalError = true;
           if (event.deliveryStatus === "failed_not_accepted") deliveryStatusFromError = "failed_not_accepted";
           else if (event.deliveryStatus === "uncertain") deliveryStatusFromError = "uncertain";
           streamErrorText = String(event.text ?? "发送失败");
@@ -914,6 +901,7 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
         }
       } else {
         const nextStatus = deliveryStatusFromError === "failed_not_accepted" ? "failed_not_accepted" : "uncertain";
+        turn.fail(nextStatus === "failed_not_accepted");
         persistPending((list) =>
           list.map((p) =>
             p.requestId === requestId
@@ -936,7 +924,9 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
         serverDelivery === "failed_not_accepted"
         || [400, 401, 403, 404, 422, 429, 503].includes(errStatus)
       );
+      if (isRejectedPreSend) terminalError = true;
       const msg = problem instanceof Error ? problem.message : "连接中断";
+      turn.fail(isRejectedPreSend);
       if (isRejectedPreSend) {
         persistPending((list) =>
           list.map((p) => (p.requestId === requestId ? { ...p, status: "failed_not_accepted", error: msg } : p)),
@@ -953,69 +943,66 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
     } finally {
       streamStore.finishTurn(turnId);
       ownRequest.current = false;
+      finishRun(completed || terminalError);
       if (mountedRef.current) {
         setRunning(false);
         setActivity("");
         setApprovals([]);
-        if (completed || historyState === "loading") void history();
+        if (completed || read.state === "loading") void history();
       }
       onBotUpdated?.();
     }
   }
 
+  async function decideApproval(id: string, allow: boolean, button: HTMLButtonElement) {
+    const ordinal = attempt.current;
+    const key = ordinal + ":" + id;
+    if (deciding.current.has(key)) return;
+    deciding.current.add(key);
+    const local = approvals.some((item) => item.id === id);
+    try {
+      const ack = await apiFetch<{ ok: boolean }>(`${path}/hermes/action`, {
+        method: "POST", body: JSON.stringify({ action: "approve", id, allow, ...(sessionId ? { sessionId } : {}) }),
+      });
+      if (!mountedRef.current || ordinal !== attempt.current) return;
+      if (!ack?.ok) throw new Error("审批结果尚未确认");
+      // A refreshed inspector may list approvals from a different run. Only this POST
+      // may advance a pose, and only after the server's successful acknowledgement.
+      if (local) visual?.turn.resolve("hermes", id, allow);
+      setApprovals((items) => items.filter((item) => item.id !== id));
+      onBotUpdated?.();
+      if (document.activeElement === button) inputRef.current?.focus({ preventScroll: true });
+    } catch (problem) {
+      if (mountedRef.current && ordinal === attempt.current) setError(problem instanceof Error ? problem.message : "审批提交失败");
+    } finally {
+      deciding.current.delete(key);
+    }
+  }
+
   const activeApprovals = [...new Map([...(hermes?.approvals ?? []), ...approvals].map((approval) => [approval.id, approval])).values()];
   const visiblePending = archive ? [] : pendingDeliveries.filter((p) => !events.some((e) => e.id === p.requestId));
+  const localRequest = running ? activeLocalRequest(bot.id, sessionId) : undefined;
   const errorInHistory = requiresConfiguration && visiblePending.some((item) => item.requiresConfiguration);
-  const showWelcome = !archive && historyState === "ready" && !events.length && !visiblePending.length;
+  const showWelcome = !archive && read.state === "ready" && !events.length && !visiblePending.length;
   return <>
+    <div role={visual ? "status" : undefined} aria-live="polite" aria-atomic="true" className="sr-only" data-turn-label>
+      {visual && (visual.view.phase === "tool" && activity || labels[visual.view.phase])}
+    </div>
     <div ref={scroll} tabIndex={-1} className="crane-thread-scroll crane-stream-log crane-bot-chat-log min-h-0 flex-1 outline-none" data-welcome={showWelcome || undefined}>
       <div className="crane-bot-chat-content mx-auto min-w-0 space-y-5">
-        {historyState === "loading" && !events.length && !visiblePending.length && <p className="px-1 text-xs text-[var(--fg-2)]" role="status">正在读取对话记录…</p>}
-        {historyState === "error" && <InlineBanner tone="error" dense>
-          <span>对话记录加载失败。</span>{historyError && <span className="ml-1">{historyError}</span>}<button type="button" className="ml-2 underline" onClick={() => {
-            setHistoryState("loading");
-            useAppStore.getState().refreshWorkspace();
-          }}>重新加载</button>
-        </InlineBanner>}
-        {archive && historyState === "ready" && !events.length && <p className="px-1 text-sm text-[var(--fg-2)]">暂无导入记录。可在 Bot 详情中从 BotArk 同步。</p>}
-        {showWelcome && (
-          <div className="crane-bot-chat-welcome">
-            <button
-              type="button"
-              onClick={() => setHeroPoke((n) => n + 1)}
-              title="点击戳一戳互动"
-              aria-label={`与 ${bot.name} 形象互动`}
-              className="crane-bot-hero-btn"
-            >
-              {/* RB2b U2: the avatar alone, no box behind it. */}
-              <span className="crane-bot-hero-inner flex h-full w-full items-center justify-center">
-                <CraneBotAvatar seed={bot.id} name={bot.name} avatar={bot.avatar} shape={bot.avatarShape} color={bot.avatarColor}
-                  avatarExpression={bot.avatarExpression} avatarAccessory={bot.avatarAccessory} avatarAccessories={bot.avatarAccessories}
-                  size={112} follow="near" thinking={running} poke={heroPoke} greetOnMount />
-              </span>
-            </button>
-            <h2 className="crane-empty-title">和 {bot.name} 开始对话</h2>
-            <div className="crane-starter-chips">
-              {(bot.runtimeBinding?.mode === "agent" ? BOT_AGENT_STARTERS : BOT_CHAT_STARTERS).map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className="crane-starter-chip"
-                  onClick={() => {
-                    setText(prompt);
-                    const el = inputRef.current;
-                    if (el) {
-                      el.focus();
-                      try { el.setSelectionRange(prompt.length, prompt.length); } catch {}
-                    }
-                  }}
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        <ConversationHistoryStatus kind="bot" read={read} scroll={scroll}
+          hideLoading={Boolean(visiblePending.length)} disabled={ownRequest.current}
+          onRetry={() => {
+            setRead({ state: "loading" });
+            void history();
+          }} />
+        {archive && read.state === "ready" && !events.length && <p className="px-1 text-sm text-[var(--fg-2)]">暂无导入记录。可在 Bot 详情中从 BotArk 同步。</p>}
+        {showWelcome && <BotWelcome bot={bot} running={running} paused={Boolean(activeApprovals.length || text || pendingQuotes.length)}
+          onStart={(prompt) => {
+            setText(prompt);
+            inputRef.current?.focus();
+            try { inputRef.current?.setSelectionRange(prompt.length, prompt.length); } catch {}
+          }} />}
         {events.map((event, idx) => {
           const perfCls = idx < events.length - 8 ? "crane-msg-row-offscreen" : "";
           const eventIdAttr = String(event.id);
@@ -1026,32 +1013,17 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
               </div>
             );
           }
-          const turnKey = event.liveTurnId || event.stableTurnId || `bot:${bot.id}:${event.id}`;
-          return (
-            <div key={turnKey} data-event-id={eventIdAttr} className={`crane-bot-turn ${perfCls}`} data-streaming={event.streaming ? "true" : undefined}>
-              <CraneBotAvatar seed={bot.id} name={bot.name} shape={bot.avatarShape} color={bot.avatarColor} avatar={bot.avatar} size={28}
-                avatarExpression={bot.avatarExpression} avatarAccessory={bot.avatarAccessory} avatarAccessories={bot.avatarAccessories}
-                thinking={Boolean(event.streaming) && !event.text} streaming={Boolean(event.streaming) && Boolean(event.text)} follow="near" still={idx < events.length - 3} ring="var(--bc-bg)" className="crane-bot-turn-face" />
-              <div className="crane-bot-turn-bubble min-w-0">
-                <StreamingMessage turnId={turnKey} staticText={event.text} streaming={Boolean(event.streaming)} />
-                {event.streaming && <p className="mt-1 text-xs text-[var(--fg-2)]" role="status">{activity || "正在回复"}</p>}
-                {event.status === "cancelled" && !event.streaming && <p className="mt-1 text-xs text-[var(--fg-2)]">{event.text ? "已停止" : "已停止 · 未产生回复"}</p>}
-                {event.status === "limit" && !event.streaming && <p className="mt-1 text-xs text-[var(--fg-2)]" role="status">回复达到模型输出上限，未写完；可以发「继续」接着写</p>}
-                {event.type === "assistant" && !event.streaming && event.text && (
-                  <div className="crane-msg-toolbar">
-                    <CopyReplyButton text={event.text} />
-                  </div>
-                )}
-              </div>
-            </div>
-          );
+          return <BotReply key={`reply:${eventIdAttr}`} bot={bot} event={event} perfCls={perfCls}
+            recent={idx >= events.length - 3} visual={idx === events.length - 1 ? visual : null} activity={activity} />;
         })}
         {visiblePending.map((item) => (
           <div key={`pending-${item.requestId}`} className="flex flex-col items-end gap-1">
             <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[var(--radius-bubble)] border border-[var(--warn)]/45 bg-[var(--surface-2)] px-4 py-2.5 text-[1rem] leading-relaxed text-[var(--fg)]">
               {item.prompt}
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-2)]">
+            {item.status === "accepted" && item.requestId === localRequest
+              ? <p role="status" className="text-xs text-[var(--fg-2)]">已接收，处理中</p>
+              : <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--fg-2)]">
               <span className={item.status === "failed_not_accepted" ? "text-[var(--err)]" : "text-[var(--warn)]"}>
                 {item.status === "failed_not_accepted"
                   ? `发送失败${item.error ? ` · ${item.error}` : ""}`
@@ -1099,7 +1071,7 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
               >
                 移除
               </button>
-            </div>
+            </div>}
           </div>
         ))}
       </div>
@@ -1109,13 +1081,12 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
     </div>
     {archive ? <p className="mx-4 mb-4 text-center text-xs text-[var(--fg-2)]">已导入的本机记录 · 在 Hermes 会话中发送消息</p>
       : <div className="crane-composer-dock crane-bot-chat-dock relative mx-auto w-full min-w-0">
-      <ComposerApprovalDeck scopeFilter={{ botId: bot.id }} />
+      <ComposerApprovalDeck scopeFilter={{ botId: bot.id, sessionId: botApprovalSessionId(bot.id, sessionId) }}
+        onResolved={(id, allow) => visual?.turn.resolve("native", id, allow)} />
       {activeApprovals.map((approval) => <div key={approval.id} className="mb-2 space-y-2 rounded-[var(--radius-lg)] border border-[var(--warn)]/35 bg-[var(--panel)] p-3 text-xs shadow-sm">
         <p className="flex items-center gap-1.5 font-semibold text-[var(--fg)]"><ShieldAlert className="text-[var(--warn)]" />Hermes 请求审批</p>
         <pre className="max-h-20 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--line)] bg-[var(--panel-muted)] p-2 font-mono text-[11px]">{approval.command || approval.description}</pre>
-        <div className="flex gap-2">{[true, false].map((allow) => <button type="button" key={String(allow)} className={allow ? "crane-primary crane-btn-sm" : "crane-secondary crane-btn-sm"} onClick={() => void apiFetch(`${path}/hermes/action`, {
-          method: "POST", body: JSON.stringify({ action: "approve", id: approval.id, allow, ...(sessionId ? { sessionId } : {}) }),
-        }).then(() => { setApprovals((items) => items.filter((item) => item.id !== approval.id)); onBotUpdated?.(); }).catch((problem: Error) => setError(problem.message))}>{allow ? "允许一次" : "拒绝"}</button>)}</div>
+        <div className="flex gap-2">{[true, false].map((allow) => <button type="button" key={String(allow)} className={allow ? "crane-primary crane-btn-sm" : "crane-secondary crane-btn-sm"} onClick={(event) => void decideApproval(approval.id, allow, event.currentTarget)}>{allow ? "允许一次" : "拒绝"}</button>)}</div>
       </div>)}
       <div className="crane-composer-card crane-bot-capsule-composer">
         {(pendingQuotes.length > 0 || activeRoleCardId) && <div className="crane-bot-quotes">
@@ -1179,13 +1150,17 @@ function BotChat({ bot, sessionId, hermes, archive, pendingQuotes, onRemoveQuote
           </label>}
           <VoiceCaretButton
             compact
+            isDraftCurrent={isDraftCurrent}
             onCommitTranscript={(segment) => {
               setText((prev) => appendVoiceSegment(prev, segment));
               inputRef.current?.focus();
             }}
           />
           {running ? <button type="button" className="crane-send-btn" data-variant="stop" title="停止 Bot" aria-label="停止 Bot"
-            onClick={() => void apiFetch(`${path}/cancel`, { method: "POST", body: JSON.stringify(sessionId ? { sessionId } : {}) }).catch((problem: Error) => setError(problem.message))}><Square /></button>
+            onClick={() => {
+              visual?.turn.stop();
+              void apiFetch(`${path}/cancel`, { method: "POST", body: JSON.stringify(sessionId ? { sessionId } : {}) }).catch((problem: Error) => setError(problem.message));
+            }}><Square /></button>
             : <button type="button" aria-label="发送 Bot 消息" disabled={!text.trim() && !pendingQuotes.length}
               className="crane-send-btn" onClick={() => void send()}><ArrowUp /></button>}
         </div>

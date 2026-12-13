@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -48,7 +49,7 @@ import kotlinx.serialization.json.JsonObject
 @Composable
 fun ScreenHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) TextButton(onClick = onBack, modifier = Modifier.testTag("back")) { Text("‹ " + tr("返回", "Back"), fontSize = 14.sp) }
+        if (onBack != null) TextButton(onClick = onBack, modifier = Modifier.testTag("back")) { CraneGlyph(Glyph.Back); Text(tr("返回", "Back"), fontSize = 14.sp) }
         Column(Modifier.weight(1f).padding(start = if (onBack == null) 12.dp else 0.dp)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (!subtitle.isNullOrEmpty()) Muted(subtitle, size = 13)
@@ -142,9 +143,10 @@ fun HomeScreen(model: AppModel, s: Screen.Home) {
             }
         }
         NavigationBar {
+            val icons = listOf(Glyph.Chats, Glyph.Roles, Glyph.Pool, Glyph.Settings)
             val tabs = listOf(tr("会话", "Chats"), tr("角色", "Roles"), tr("号池", "Pool"), tr("设置", "Settings"))
             tabs.forEachIndexed { i, label ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i; model.setHomeTab(i) }, icon = { Text(listOf("◉", "☺", "⚡", "⚙")[i]) }, label = { Text(label) }, modifier = Modifier.testTag("tab_$i"))
+                NavigationBarItem(selected = tab == i, onClick = { tab = i; model.setHomeTab(i) }, icon = { CraneGlyph(icons[i], side = 22) }, label = { Text(label) }, modifier = Modifier.testTag("tab_$i"))
             }
         }
     }
@@ -222,11 +224,14 @@ private fun ThreadsTab(model: AppModel, goTab: (Int) -> Unit) {
                     val pend = t.int("pendingApprovals")
                     if (pend > 0) bits.add(tr("$pend 项待批准", "$pend pending"))
                     androidx.compose.foundation.layout.Box {
-                        ListCard(t.string("title").ifEmpty { t.string("id") }, bits.joinToString(" · "), tag = "thread_" + t.string("key").replace('/', '_')) {
+                        ListCard(t.string("title").ifEmpty { t.string("id") }, bits.joinToString(" · "), actionSpace = true, tag = "thread_" + t.string("key").replace('/', '_')) {
                             if (room) model.push(Screen.Room(t.string("id"), t.string("title")))
                             else model.push(Screen.Chat(t.string("role"), t.string("id"), t.string("title").ifEmpty { t.string("id") }, t.string("role")))
                         }
-                        TextButton(onClick = { menu = t }, modifier = Modifier.align(Alignment.TopEnd)) { Text("⋯") }
+                        IconButton(onClick = { menu = t }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                            val title = t.string("title").ifEmpty { t.string("id") }
+                            CraneGlyph(Glyph.More, tr("$title 的更多操作", "More actions for $title"), side = 20)
+                        }
                     }
                 }
             }
@@ -317,8 +322,10 @@ fun SessionsScreen(model: AppModel, s: Screen.Sessions) {
                 val title = sess.string("title").ifEmpty { sess.string("id") }
                 val detail = (if (sess.bool("running")) tr("执行中 · ", "Running · ") else "") + sess.int("pendingApprovals") + tr(" 项待批准", " pending")
                 androidx.compose.foundation.layout.Box {
-                    ListCard(title, detail, trailing = tr("进入", "Open"), tag = "session_" + sess.string("id")) { model.push(Screen.Chat(rid, sess.string("id"), title, roleName)) }
-                    TextButton(onClick = { rename = sess }, modifier = Modifier.align(Alignment.TopEnd)) { Text("⋯") }
+                    ListCard(title, detail, actionSpace = true, tag = "session_" + sess.string("id")) { model.push(Screen.Chat(rid, sess.string("id"), title, roleName)) }
+                    IconButton(onClick = { rename = sess }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                        CraneGlyph(Glyph.More, tr("$title 的更多操作", "More actions for $title"), side = 20)
+                    }
                 }
             }
         }

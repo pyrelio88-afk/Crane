@@ -249,6 +249,56 @@ function makeAgentBot(crane: Crane, url: string) {
   return bot;
 }
 
+test("Stopping one Bot approval publishes its removal once and keeps the sibling session pending", { timeout: 8000 }, async (t) => {
+  const write = (path: string) => ({ tools: [{ name: "write_file", args: { path, content: "pending" } }] });
+  const { crane, model } = await engine(t, [write("one.txt"), write("two.txt")]);
+  const bot = makeAgentBot(crane, model.url);
+  const updates: unknown[] = [];
+  const off = crane.onEvent((type, data) => {
+    if (type === "approval_updated") updates.push([data.botId, data.roleId, data.sessionId, data.pendingApprovals, crane.pendingApprovals().length]);
+  });
+  t.after(off);
+  const start = async () => {
+    const ac = new AbortController();
+    const { id, scope } = crane.bots.createSession(bot.id);
+    const ready = release();
+    const run = crane.runStandaloneBotTurn(bot.id, "保存便签", undefined, ac.signal, {
+      sessionId: id, scope,
+      emit: () => { if (crane.pendingApprovals().some((p) => p.sessionId === id)) ready.open(); },
+    });
+    t.after(() => ac.abort());
+    await Promise.race([ready.p, run]);
+    assert.ok(crane.pendingApprovals().some((p) => p.sessionId === id));
+    return { id, ac, run };
+  };
+  const a = await start();
+  const b = await start();
+  const sibling = crane.pendingApprovals().filter((p) => p.sessionId === b.id);
+  a.ac.abort();
+  await assert.rejects(a.run, { name: "AbortError", cancelled: true });
+  assert.deepEqual(crane.pendingApprovals(), sibling);
+  b.ac.abort();
+  await assert.rejects(b.run, { name: "AbortError", cancelled: true });
+  assert.deepEqual(crane.pendingApprovals(), []);
+  const event = (session: string, size: number) => [bot.id, `bot-${bot.id}`, session, size, size];
+  assert.deepEqual(updates, [event(a.id, 1), event(b.id, 2), event(a.id, 1), event(b.id, 0)]);
+  assert.equal(model.requests.length, 2);
+});
+
+test("Stop during the Bot wait callback must not announce the removed request twice", async (t) => {
+  const { crane, model } = await engine(t, [{ tools: [{ name: "write_file", args: { path: "one.txt", content: "pending" } }] }]);
+  const bot = makeAgentBot(crane, model.url);
+  const ac = new AbortController();
+  const sizes: unknown[] = [];
+  t.after(crane.onEvent((type, data) => { if (type === "approval_updated") sizes.push(data.pendingApprovals); }));
+  const run = crane.runStandaloneBotTurn(bot.id, "保存便签", undefined, ac.signal, {
+    emit: () => { if (crane.pendingApprovals().length) ac.abort(); },
+  });
+  await assert.rejects(run, { name: "AbortError", cancelled: true });
+  assert.deepEqual(crane.pendingApprovals(), []);
+  assert.deepEqual(sizes, [0]);
+});
+
 test("S-1 engine: an agent-mode turn that already ran a tool and then fails is not marked retryable (no tool replay)", async (t) => {
   const { model, crane } = await engine(t, [{ tools: [{ name: "list_dir", args: { path: "." } }] }, { status: 500 }]);
   const bot = makeAgentBot(crane, model.url);

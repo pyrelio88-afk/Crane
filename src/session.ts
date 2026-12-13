@@ -12,7 +12,6 @@ import type { Mode, TodoItem, TurnStatus } from "./types/session.ts";
 import { redactDeep } from "./security/redact.ts";
 import { isRecoveryTurnStatus, recoveryDigest, recoveryFileStamp, type SettledSessionSummary } from "./session-recovery-index.ts";
 
-
 /** Persisted session updates. */
 export type SessionUpdate =
   | { type: "session_start"; v: 2; roleId: string; skipGreeting?: boolean }
@@ -77,7 +76,10 @@ function isToolCall(value: unknown): value is ToolCall {
     !!call.args && typeof call.args === "object" && !Array.isArray(call.args);
 }
 
-function validEventPayload(event: Record<string, unknown>): boolean {
+export function validStoredEvent(event: Record<string, unknown>, lastId: number, turn: number): boolean {
+  if (!event || Array.isArray(event) || typeof event.type !== "string" || !event.type.length ||
+      typeof event.id !== "number" || !Number.isSafeInteger(event.id) || event.id <= lastId ||
+      typeof event.turn !== "number" || !Number.isSafeInteger(event.turn) || event.turn < turn) return false;
   // Validate the fields consumed dereferencing strings, arrays, or calls during replay.
   // Unknown event types can still be preserved by older Crane clients.
   switch (event.type) {
@@ -110,6 +112,7 @@ export class SessionLog {
   // A failed append may have written some or all bytes. Reopen to reconcile with disk before retrying.
   // SessionLog assumes a single writer; this is not cross-process locking.
   private writeFailed = false;
+  protected readonly checkOwner?: () => void;
   private settledSummary?: SettledSessionSummary;
 
   constructor(path: string, roleId: string, indexSettled = false) {
@@ -162,11 +165,7 @@ export class SessionLog {
     let lastId = 0, turn = 0;
     for (const e of parsed) {
       // Valid JSON with a broken envelope is corruption even at EOF, not a torn write.
-      if (!e || Array.isArray(e) || typeof e.type !== "string" || !e.type.length ||
-          !Number.isSafeInteger(e.id) || e.id <= lastId ||
-          !Number.isSafeInteger(e.turn) || e.turn < turn || !validEventPayload(e)) {
-        throw new SessionCorruptError(this.path);
-      }
+      if (!validStoredEvent(e, lastId, turn)) throw new SessionCorruptError(this.path);
       lastId = e.id;
       turn = e.turn;
     }
@@ -268,6 +267,7 @@ export class SessionLog {
     // Secrets never reach disk (and so never reach the model's derived history either): see security/redact.ts.
     const e = { ...redactDeep(u), id, ts: Date.now(), turn } as StoredEvent;
     const line = JSON.stringify(e) + "\n";
+    this.checkOwner?.(); // Also recheck after an implicit session_start notified subscribers.
     try {
       appendFileSync(this.path, line, { flush: true });
     } catch {

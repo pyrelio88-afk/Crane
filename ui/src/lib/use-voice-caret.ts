@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type VoiceCaretState =
-  | "idle"
-  | "waking"
-  | "listening"
-  | "thinking"
-  | "settling"
-  | "mic-blocked"
-  | "mic-lost"
-  | "nothing-heard"
-  | "unsupported";
+  | "idle" | "checking" | "downloadable" | "downloading" | "installing" | "ready"
+  | "waking" | "listening" | "thinking" | "preview" | "partial"
+  | "unsupported" | "unavailable" | "setup-error" | "service-blocked"
+  | "mic-blocked" | "mic-lost" | "nothing-heard" | "recognition-error";
 
 export interface UseVoiceCaretOptions {
   onCommitTranscript: (segment: string) => void;
@@ -19,68 +14,36 @@ export interface UseVoiceCaretOptions {
   errorResetMs?: number;
 }
 
-export interface UseVoiceCaretResult {
-  state: VoiceCaretState;
-  isActive: boolean;
-  supported: boolean;
-  level: number;
-  interimTranscript: string;
-  sparkActive: boolean;
-  start: () => void;
-  stop: () => void;
-  cancel: () => void;
-  dismiss: () => void;
-}
-
-interface SpeechRecognitionAlternativeLike {
-  transcript?: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal?: boolean;
-  length?: number;
-  [index: number]: SpeechRecognitionAlternativeLike | undefined;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex?: number;
-  results?: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionErrorEventLike {
-  error?: string;
-}
-
-interface SpeechRecognitionLike {
+interface Recognition {
+  processLocally: boolean;
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onstart: (() => void) | null;
-  onaudiostart?: (() => void) | null;
-  onspeechstart?: (() => void) | null;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onaudiostart: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onresult: ((event: { results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
   onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort?: () => void;
+  start(): void;
+  stop(): void;
+  abort(): void;
 }
 
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-type SessionPhase = "idle" | "active" | "stopping" | "errored";
+type Options = { langs: string[]; processLocally: true; quality: "dictation" };
+interface SpeechRecognitionCtor {
+  new (): Recognition;
+  available(options: Options): Promise<string>;
+  install(options: Options): Promise<boolean>;
+}
 
-const DEFAULT_SILENCE_MS = 2400;
-const DEFAULT_NOTHING_HEARD_MS = 3600;
-const DEFAULT_ERROR_RESET_MS = 3200;
-const THINKING_DURATION_MS = 160;
-const SETTLING_DURATION_MS = 240;
-const SPARK_DURATION_MS = 520;
-
+// The presence of an old browser recognizer says nothing about where audio goes.
+// Never use an expando on a legacy instance as evidence of local processing.
 export function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const win = window as unknown as Record<string, unknown>;
+  if (typeof window === "undefined" || window.isSecureContext !== true) return null;
+  const win = window as unknown as Record<string, SpeechRecognitionCtor | undefined>;
   const ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-  return typeof ctor === "function" ? (ctor as SpeechRecognitionCtor) : null;
+  return typeof ctor === "function" && typeof ctor.available === "function" && typeof ctor.install === "function"
+    && ctor.prototype && "processLocally" in ctor.prototype ? ctor : null;
 }
 
 /** Normalize and append a recognized speech segment onto existing draft text. */
@@ -95,477 +58,199 @@ export function appendVoiceSegment(current: string, segment: string): string {
   return `${current}${cleaned}`;
 }
 
-function mapSpeechError(errorCode?: string): "mic-blocked" | "mic-lost" | "nothing-heard" {
-  switch (errorCode) {
-    case "not-allowed":
-    case "service-not-allowed":
-      return "mic-blocked";
-    case "no-speech":
-      return "nothing-heard";
-    case "audio-capture":
-    case "aborted":
-    case "network":
-    default:
-      return "mic-lost";
+export function isVoiceCaretActiveState(state: VoiceCaretState): boolean {
+  return state === "waking" || state === "listening" || state === "thinking";
+}
+
+function messageFor(code?: string): VoiceCaretState {
+  switch (code) {
+    case "not-allowed": case "NotAllowedError": return "mic-blocked";
+    case "service-not-allowed": case "SecurityError": return "service-blocked";
+    case "language-not-supported": return "unavailable";
+    case "audio-capture": case "NotFoundError": return "mic-lost";
+    case "no-speech": return "nothing-heard";
+    default: return "recognition-error";
   }
 }
 
-export function isVoiceCaretActiveState(state: VoiceCaretState): boolean {
-  return state === "waking" || state === "listening" || state === "thinking" || state === "settling";
-}
+const exceptionName = (e: unknown) =>
+  e && typeof e === "object" && "name" in e ? String(e.name) : "";
 
-/**
- * Living Voice Caret state machine powered by Web Speech API + optional Web Audio metering.
- * Degrades smoothly to speech-event pulses when getUserMedia/AudioContext is unavailable.
- */
 export function useVoiceCaret({
-  onCommitTranscript,
-  lang,
-  silenceTimeoutMs = DEFAULT_SILENCE_MS,
-  nothingHeardTimeoutMs = DEFAULT_NOTHING_HEARD_MS,
-  errorResetMs = DEFAULT_ERROR_RESET_MS,
-}: UseVoiceCaretOptions): UseVoiceCaretResult {
-  const [state, setState] = useState<VoiceCaretState>("idle");
+  onCommitTranscript, lang = typeof navigator !== "undefined" && navigator.language || "zh-CN",
+  silenceTimeoutMs = 2400, nothingHeardTimeoutMs = 3600, errorResetMs = 3200,
+}: UseVoiceCaretOptions) {
+  const [state, render] = useState<VoiceCaretState>("idle");
+  const [interimTranscript, setText] = useState("");
   const [level, setLevel] = useState(0);
-  const [interimTranscript, setInterimTranscript] = useState("");
-  const [sparkActive, setSparkActive] = useState(false);
+  const phase = useRef<VoiceCaretState>("idle");
+  const epoch = useRef(0);
+  const current = useRef<Recognition | null>(null);
+  const engine = useRef<SpeechRecognitionCtor | null>(null);
+  const heard = useRef("");
+  const uncertain = useRef(false);
+  const alarm = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const mountedRef = useRef(true);
-  const phaseRef = useRef<SessionPhase>("idle");
-  const sessionIdRef = useRef(0);
-  const heardAnyTextRef = useRef(false);
-  const interimRef = useRef("");
-  const levelRef = useRef(0);
-  const onCommitRef = useRef(onCommitTranscript);
-  onCommitRef.current = onCommitTranscript;
+  function move(next: VoiceCaretState) {
+    phase.current = next;
+    render(next);
+  }
 
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const rafRef = useRef<number | null>(null);
-
-  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const nothingHeardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const errorResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const settlingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sparkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pulseDecayTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const clearTimer = (ref: React.MutableRefObject<ReturnType<typeof setTimeout> | null>) => {
-    if (ref.current !== null) {
-      clearTimeout(ref.current);
-      ref.current = null;
+  const release = useCallback(() => {
+    epoch.current++;
+    clearTimeout(alarm.current);
+    const rec = current.current;
+    current.current = null;
+    engine.current = null;
+    if (rec) {
+      rec.onresult = rec.onerror = rec.onend = rec.onaudiostart = rec.onspeechstart = null;
+      try { rec.abort(); } catch { /* Already ended. */ }
     }
-  };
-
-  const clearAllTimers = useCallback(() => {
-    clearTimer(silenceTimerRef);
-    clearTimer(nothingHeardTimerRef);
-    clearTimer(errorResetTimerRef);
-    clearTimer(thinkingTimerRef);
-    clearTimer(settlingTimerRef);
-    clearTimer(sparkTimerRef);
-    if (pulseDecayTimerRef.current !== null) {
-      clearInterval(pulseDecayTimerRef.current);
-      pulseDecayTimerRef.current = null;
-    }
+    heard.current = "";
+    uncertain.current = false;
   }, []);
-
-  const stopAudioMeter = useCallback(() => {
-    if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(rafRef.current);
-    }
-    rafRef.current = null;
-    analyserRef.current = null;
-    if (mediaStreamRef.current) {
-      for (const track of mediaStreamRef.current.getTracks()) {
-        try {
-          track.stop();
-        } catch {}
-      }
-      mediaStreamRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      const ctx = audioCtxRef.current;
-      audioCtxRef.current = null;
-      try {
-        void Promise.resolve(ctx.close()).catch(() => {});
-      } catch {}
-    }
-    if (pulseDecayTimerRef.current !== null) {
-      clearInterval(pulseDecayTimerRef.current);
-      pulseDecayTimerRef.current = null;
-    }
-    levelRef.current = 0;
-    if (mountedRef.current) setLevel(0);
-  }, []);
-
-  const detachRecognition = useCallback((rec: SpeechRecognitionLike | null, mode: "stop" | "abort" | "none") => {
-    if (!rec) return;
-    rec.onstart = null;
-    rec.onaudiostart = null;
-    rec.onspeechstart = null;
-    rec.onresult = null;
-    rec.onerror = null;
-    rec.onend = null;
-    if (mode === "abort") {
-      try {
-        if (typeof rec.abort === "function") rec.abort();
-        else rec.stop();
-      } catch {}
-    } else if (mode === "stop") {
-      try {
-        rec.stop();
-      } catch {}
-    }
-  }, []);
-
-  const cleanupAll = useCallback((recMode: "stop" | "abort" | "none" = "abort") => {
-    clearAllTimers();
-    stopAudioMeter();
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    detachRecognition(rec, recMode);
-  }, [clearAllTimers, stopAudioMeter, detachRecognition]);
-
-  const triggerSpark = useCallback(() => {
-    if (!mountedRef.current) return;
-    clearTimer(sparkTimerRef);
-    setSparkActive(true);
-    sparkTimerRef.current = setTimeout(() => {
-      sparkTimerRef.current = null;
-      if (mountedRef.current) setSparkActive(false);
-    }, SPARK_DURATION_MS);
-  }, []);
-
-  const pulseFallbackLevel = useCallback((intensity = 0.65) => {
-    if (!mountedRef.current || analyserRef.current) return;
-    const clamped = Math.max(0.25, Math.min(1, intensity));
-    levelRef.current = clamped;
-    setLevel(clamped);
-    if (pulseDecayTimerRef.current === null) {
-      pulseDecayTimerRef.current = setInterval(() => {
-        if (!mountedRef.current || analyserRef.current) {
-          if (pulseDecayTimerRef.current !== null) {
-            clearInterval(pulseDecayTimerRef.current);
-            pulseDecayTimerRef.current = null;
-          }
-          return;
-        }
-        const next = levelRef.current * 0.7;
-        if (next < 0.04) {
-          levelRef.current = 0;
-          setLevel(0);
-          if (pulseDecayTimerRef.current !== null) {
-            clearInterval(pulseDecayTimerRef.current);
-            pulseDecayTimerRef.current = null;
-          }
-        } else {
-          levelRef.current = Number(next.toFixed(3));
-          setLevel(levelRef.current);
-        }
-      }, 90);
-    }
-  }, []);
-
-  const enterErrorState = useCallback((errorState: Extract<VoiceCaretState, "mic-blocked" | "mic-lost" | "nothing-heard" | "unsupported">) => {
-    sessionIdRef.current += 1;
-    phaseRef.current = "errored";
-    cleanupAll("abort");
-    interimRef.current = "";
-    if (!mountedRef.current) return;
-    setInterimTranscript("");
-    setSparkActive(false);
-    setState(errorState);
-    errorResetTimerRef.current = setTimeout(() => {
-      errorResetTimerRef.current = null;
-      if (mountedRef.current && phaseRef.current === "errored") {
-        phaseRef.current = "idle";
-        setState("idle");
-      }
-    }, errorResetMs);
-  }, [cleanupAll, errorResetMs]);
-
-  const commitSegment = useCallback((segment: string) => {
-    const normalized = segment.replace(/\s+/g, " ").trim();
-    if (!normalized) return;
-    onCommitRef.current(normalized);
-    triggerSpark();
-  }, [triggerSpark]);
-
-  const finishSettling = useCallback((sessionId: number) => {
-    const flushRemaining = () => {
-      const leftover = interimRef.current.trim();
-      if (leftover) {
-        interimRef.current = "";
-        if (mountedRef.current) setInterimTranscript("");
-        commitSegment(leftover);
-      }
-    };
-
-    clearTimer(thinkingTimerRef);
-    clearTimer(settlingTimerRef);
-    thinkingTimerRef.current = setTimeout(() => {
-      thinkingTimerRef.current = null;
-      if (!mountedRef.current || sessionIdRef.current !== sessionId || phaseRef.current !== "stopping") return;
-      flushRemaining();
-      const rec = recognitionRef.current;
-      recognitionRef.current = null;
-      detachRecognition(rec, "none");
-      setState("settling");
-      settlingTimerRef.current = setTimeout(() => {
-        settlingTimerRef.current = null;
-        if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
-        phaseRef.current = "idle";
-        setState("idle");
-      }, SETTLING_DURATION_MS);
-    }, THINKING_DURATION_MS);
-  }, [commitSegment, detachRecognition]);
-
-  const stop = useCallback(() => {
-    if (phaseRef.current !== "active") return;
-    const sessionId = sessionIdRef.current;
-    phaseRef.current = "stopping";
-    clearTimer(silenceTimerRef);
-    clearTimer(nothingHeardTimerRef);
-    stopAudioMeter();
-    if (mountedRef.current) setState("thinking");
-    try {
-      recognitionRef.current?.stop();
-    } catch {}
-    finishSettling(sessionId);
-  }, [finishSettling, stopAudioMeter]);
 
   const cancel = useCallback(() => {
-    sessionIdRef.current += 1;
-    phaseRef.current = "idle";
-    cleanupAll("abort");
-    interimRef.current = "";
-    if (!mountedRef.current) return;
-    setInterimTranscript("");
-    setSparkActive(false);
-    setState("idle");
-  }, [cleanupAll]);
-
-  const dismiss = useCallback(() => {
-    if (phaseRef.current !== "errored") return;
-    clearTimer(errorResetTimerRef);
-    phaseRef.current = "idle";
-    if (mountedRef.current) setState("idle");
-  }, []);
-
-  const startAudioMeter = useCallback((sessionId: number) => {
-    if (typeof navigator === "undefined" || typeof navigator.mediaDevices?.getUserMedia !== "function") return;
-    let pendingStream: Promise<MediaStream>;
-    try {
-      pendingStream = Promise.resolve(navigator.mediaDevices.getUserMedia({ audio: true }));
-    } catch {
-      return;
-    }
-    void pendingStream.then((stream) => {
-      if (!stream || typeof stream.getTracks !== "function") return;
-      if (!mountedRef.current || sessionIdRef.current !== sessionId || phaseRef.current !== "active") {
-        for (const track of stream.getTracks()) {
-          try { track.stop(); } catch {}
-        }
-        return;
-      }
-      mediaStreamRef.current = stream;
-      const AudioCtx = typeof window !== "undefined"
-        ? (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
-        : undefined;
-      if (!AudioCtx) return;
-      try {
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        if (ctx.state === "suspended") void ctx.resume().catch(() => {});
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-        analyserRef.current = analyser;
-        const data = new Uint8Array(analyser.frequencyBinCount || 128);
-        const tick = () => {
-          if (!mountedRef.current || sessionIdRef.current !== sessionId || phaseRef.current !== "active" || !analyserRef.current) {
-            return;
-          }
-          analyserRef.current.getByteTimeDomainData(data);
-          let sumSq = 0;
-          for (let i = 0; i < data.length; i += 1) {
-            const norm = (data[i] - 128) / 128;
-            sumSq += norm * norm;
-          }
-          const rms = Math.sqrt(sumSq / (data.length || 1));
-          const normalized = Math.min(1, Math.max(0, rms * 3.4));
-          const smoothed = Number((levelRef.current * 0.55 + normalized * 0.45).toFixed(3));
-          levelRef.current = smoothed;
-          setLevel(smoothed);
-          if (typeof requestAnimationFrame === "function") {
-            rafRef.current = requestAnimationFrame(tick);
-          }
-        };
-        if (typeof requestAnimationFrame === "function") {
-          rafRef.current = requestAnimationFrame(tick);
-        }
-      } catch {
-        // Fallback to speech event pulses if AudioContext setup fails.
-      }
-    }).catch(() => {
-      // Permission or missing mic device in getUserMedia degrades smoothly to speech pulses.
-    });
-  }, []);
-
-  const start = useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      enterErrorState("unsupported");
-      return;
-    }
-
-    cleanupAll("abort");
-    const sessionId = ++sessionIdRef.current;
-    phaseRef.current = "active";
-    heardAnyTextRef.current = false;
-    interimRef.current = "";
-    setInterimTranscript("");
-    setSparkActive(false);
-    setState("waking");
-
-    const scheduleSilenceConvergence = () => {
-      clearTimer(silenceTimerRef);
-      silenceTimerRef.current = setTimeout(() => {
-        silenceTimerRef.current = null;
-        if (mountedRef.current && sessionIdRef.current === sessionId && phaseRef.current === "active") {
-          stop();
-        }
-      }, silenceTimeoutMs);
-    };
-
-    nothingHeardTimerRef.current = setTimeout(() => {
-      nothingHeardTimerRef.current = null;
-      if (mountedRef.current && sessionIdRef.current === sessionId && phaseRef.current === "active" && !heardAnyTextRef.current) {
-        enterErrorState("nothing-heard");
-      }
-    }, nothingHeardTimeoutMs);
-
-    startAudioMeter(sessionId);
-
-    let recognition: SpeechRecognitionLike;
-    try {
-      recognition = new Ctor();
-    } catch {
-      enterErrorState("mic-lost");
-      return;
-    }
-
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = lang ?? (typeof navigator !== "undefined" && navigator.language ? navigator.language : "zh-CN");
-    recognitionRef.current = recognition;
-
-    const ensureListening = () => {
-      if (!mountedRef.current || sessionIdRef.current !== sessionId || phaseRef.current !== "active") return false;
-      setState((prev) => (prev === "waking" ? "listening" : prev));
-      return true;
-    };
-
-    recognition.onstart = () => {
-      ensureListening();
-    };
-    recognition.onaudiostart = () => {
-      ensureListening();
-    };
-    recognition.onspeechstart = () => {
-      if (ensureListening()) pulseFallbackLevel(0.6);
-    };
-
-    recognition.onresult = (event) => {
-      if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
-      if (phaseRef.current !== "active" && phaseRef.current !== "stopping") return;
-      if (phaseRef.current === "active") ensureListening();
-
-      const results = event?.results;
-      if (!results) return;
-      const startIndex = typeof event.resultIndex === "number" && event.resultIndex >= 0 ? event.resultIndex : 0;
-      let committedBatch = "";
-      let interimBatch = "";
-
-      for (let i = startIndex; i < results.length; i += 1) {
-        const res = results[i];
-        const transcript = res?.[0]?.transcript ?? "";
-        if (!transcript) continue;
-        if (res?.isFinal) {
-          committedBatch = appendVoiceSegment(committedBatch, transcript);
-        } else {
-          interimBatch = appendVoiceSegment(interimBatch, transcript);
-        }
-      }
-
-      if (committedBatch || interimBatch) {
-        heardAnyTextRef.current = true;
-        clearTimer(nothingHeardTimerRef);
-        pulseFallbackLevel(0.75);
-      }
-
-      if (committedBatch) {
-        interimRef.current = interimBatch;
-        setInterimTranscript(interimBatch);
-        commitSegment(committedBatch);
-      } else if (interimBatch !== interimRef.current) {
-        interimRef.current = interimBatch;
-        setInterimTranscript(interimBatch);
-      }
-
-      if (phaseRef.current === "active" && heardAnyTextRef.current) {
-        scheduleSilenceConvergence();
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
-      if (phaseRef.current !== "active" && phaseRef.current !== "stopping") return;
-      enterErrorState(mapSpeechError(event?.error));
-    };
-
-    recognition.onend = () => {
-      if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
-      if (phaseRef.current === "active") {
-        if (heardAnyTextRef.current) stop();
-        else enterErrorState("nothing-heard");
-      }
-    };
-
-    try {
-      recognition.start();
-    } catch (err) {
-      const code = err instanceof Error ? err.name : "";
-      enterErrorState(code === "NotAllowedError" ? "mic-blocked" : "mic-lost");
-    }
-  }, [cleanupAll, commitSegment, enterErrorState, lang, nothingHeardTimeoutMs, pulseFallbackLevel, silenceTimeoutMs, startAudioMeter, stop]);
+    release();
+    phase.current = "idle";
+    render("idle");
+    setText("");
+    setLevel(0);
+  }, [release]);
 
   useEffect(() => {
-    mountedRef.current = true;
+    cancel();
+    const hide = () => { if (document.hidden) cancel(); };
+    window.addEventListener("pagehide", cancel);
+    document.addEventListener("visibilitychange", hide);
     return () => {
-      mountedRef.current = false;
-      sessionIdRef.current += 1;
-      phaseRef.current = "idle";
-      cleanupAll("abort");
+      window.removeEventListener("pagehide", cancel);
+      document.removeEventListener("visibilitychange", hide);
+      release();
     };
-  }, [cleanupAll]);
+  }, [cancel, release, lang]);
 
-  const supported = Boolean(getSpeechRecognitionCtor());
-  return {
-    state,
-    isActive: isVoiceCaretActiveState(state),
-    supported,
-    level,
-    interimTranscript,
-    sparkActive,
-    start,
-    stop,
-    cancel,
-    dismiss,
-  };
+  function fail(reason: VoiceCaretState) {
+    cancel();
+    move(reason);
+    if (reason === "unsupported" || reason === "nothing-heard") {
+      alarm.current = setTimeout(cancel, errorResetMs);
+    }
+  }
+
+  // Each CTA is a separate user gesture. In particular, no .then() starts a mic.
+  async function check(install = false) {
+    if (install ? phase.current !== "downloadable" : !["idle", "downloading", "setup-error"].includes(phase.current)) return;
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || (engine.current && engine.current !== Ctor)) return fail("unsupported");
+    engine.current = Ctor;
+    const id = ++epoch.current;
+    const options: Options = { langs: [lang], processLocally: true, quality: "dictation" };
+    move(install ? "installing" : "checking");
+    try {
+      if (install) {
+        const installed = await Ctor.install(options);
+        if (epoch.current !== id) return;
+        if (installed !== true) return fail("setup-error");
+      }
+      const status = await Ctor.available(options);
+      if (epoch.current !== id) return;
+      if (status === "available") move("ready");
+      else if (status === "downloading" || status === "downloadable") move(status);
+      else fail("unavailable");
+    } catch (e) {
+      if (epoch.current === id) fail(["NotAllowedError", "SecurityError"].includes(exceptionName(e)) ? "service-blocked" : "setup-error");
+    }
+  }
+
+  function finish() {
+    if (!heard.current) return fail("nothing-heard");
+    const text = heard.current;
+    const partial = uncertain.current;
+    release();
+    heard.current = text;
+    setLevel(0);
+    move(partial ? "partial" : "preview");
+  }
+
+  function stop() {
+    if (phase.current === "waking") return cancel();
+    if (phase.current !== "listening") return;
+    move("thinking");
+    clearTimeout(alarm.current);
+    alarm.current = setTimeout(finish, 1800);
+    try { current.current?.stop(); } catch { finish(); }
+  }
+
+  function start() {
+    if (phase.current === "idle") return void check();
+    if (phase.current !== "ready") return;
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || Ctor !== engine.current) return fail("unsupported");
+    const id = ++epoch.current;
+    move("waking");
+    try {
+      const rec = new Ctor();
+      current.current = rec;
+      if (typeof rec.processLocally !== "boolean") return fail("unsupported");
+      rec.processLocally = true;
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = lang;
+      if (rec.processLocally !== true) return fail("unsupported");
+
+      function listen() {
+        if (id !== epoch.current || phase.current !== "waking") return;
+        clearTimeout(alarm.current);
+        move("listening");
+        alarm.current = setTimeout(() => fail("nothing-heard"), nothingHeardTimeoutMs);
+      }
+      rec.onaudiostart = listen;
+      rec.onspeechstart = () => {
+        if (id !== epoch.current) return;
+        listen();
+        setLevel(0.6);
+      };
+      rec.onresult = ({ results }) => {
+        if (id !== epoch.current) return;
+        listen();
+        // Web Speech sends a cumulative list, including replacements of interim results.
+        let text = "";
+        let partial = false;
+        for (const result of Array.from(results)) {
+          const phrase = result[0]?.transcript?.trim();
+          if (!phrase) continue;
+          text = appendVoiceSegment(text, phrase);
+          if (!result.isFinal) partial = true;
+        }
+        heard.current = text;
+        uncertain.current = partial;
+        setText(text);
+        setLevel(text ? 0.8 : 0);
+        if (phase.current === "listening") {
+          clearTimeout(alarm.current);
+          alarm.current = setTimeout(stop, silenceTimeoutMs);
+        }
+      };
+      rec.onerror = ({ error }) => { if (id === epoch.current) fail(messageFor(error)); };
+      rec.onend = () => { if (id === epoch.current) finish(); };
+      // Waiting for permission is not silence. Do not open a second stream for the visual meter.
+      alarm.current = setTimeout(() => fail("recognition-error"), 30000);
+      rec.start();
+    } catch (e) {
+      if (id === epoch.current) fail(messageFor(exceptionName(e)));
+    }
+  }
+
+  function insert() {
+    if ((phase.current !== "partial" && phase.current !== "preview") || !heard.current) return;
+    const text = heard.current;
+    cancel();
+    onCommitTranscript(text);
+  }
+
+  return { state, lang, isActive: isVoiceCaretActiveState(state), supported: Boolean(getSpeechRecognitionCtor()),
+    level, interimTranscript, sparkActive: state === "preview", start, stop, cancel, dismiss: cancel, insert,
+    install: () => void check(true), check: () => void check() };
 }
+export type UseVoiceCaretResult = ReturnType<typeof useVoiceCaret>;

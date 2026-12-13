@@ -22,6 +22,41 @@ const loadedSvg = new Map<string, Promise<string>>();
 const BESPOKE_SVGS: Record<string, BrandIconEntry> = {};
 
 const ALIAS_MAP: Record<string, string> = {
+  // Routes identify the provider. An Anthropic wire format does not mean Claude.
+  "deepseek-anthropic": "deepseek-color",
+  "kimi-code-anthropic-cn": "kimi",
+  "kimi-code-anthropic-intl": "kimi",
+  "minimax-m-plan-anthropic": "minimax-color",
+  "mimo-token-plan-anthropic-cn": "xiaomimimo",
+  "mimo-token-plan-anthropic-sgp": "xiaomimimo",
+  "mimo-token-plan-anthropic-ams": "xiaomimimo",
+  "azure-openai": "azure-color",
+  "baidu-qianfan": "baiducloud-color",
+  "bailian-token-plan": "bailian-color",
+  "tencent-tokenhub": "tencentcloud-color",
+  "zai-coding": "zai",
+  "new-api": "newapi-color",
+  "302ai": "ai302-color",
+  nous: "nousresearch",
+  "opencode-zen": "opencode",
+  clinepass: "cline",
+  "factory-droid": "factory",
+  "claude-agent-acp": "claude-color",
+  "codex-acp": "codex-color",
+  "antigravity-acp": "antigravity-color",
+  "mcp-filesystem": "mcp",
+  "crane-persona": "crane-color",
+  "lm-studio": "lmstudio",
+  "aws-bedrock": "bedrock-color",
+  "kilo-gateway": "kilo",
+  "together-ai": "together-color",
+  "moonshot-cn": "kimi",
+  "openai-responses": "openai",
+  "飞书": "lark-color",
+  "企业微信": "wecom-color",
+  "微信": "wechat-color",
+  "钉钉": "dingtalk-color",
+  "基元律动": "tokenrhythm-color",
   claude: "claude-color",
   "claude-code": "claude-color",
   anthropic: "anthropic",
@@ -164,6 +199,24 @@ export function loadBrandSvg(url: string, mono: boolean) {
   return promise;
 }
 
+// Known regional/plan variants and anchored model IDs. Keep free-form account names generic.
+const BRAND_FAMILIES: ReadonlyArray<[RegExp, string]> = [
+  [/^kimi(?:-code)?(?:-cn|-intl)?$/, "kimi"],
+  [/^minimax-(?:m-plan|cn)$/, "minimax"],
+  [/^mimo-token-plan-(?:cn|sgp|ams)$/, "mimo"],
+  [/^(?:glm-cn|zhipu-coding)$/, "zhipu"],
+  [/^qwen-(?:cn|intl|token-plan)$/, "qwen"],
+  [/^siliconflow-(?:cn|intl)$/, "siliconflow"],
+  [/^stepfun-intl$/, "stepfun"],
+  [/^volcengine-coding$/, "volcengine"],
+  [/^ollama-cloud$/, "ollama"],
+  [/^(?:openai\/)?gpt-\d[\w.-]*$/, "openai"],
+  [/^(?:anthropic\/)?claude-(?:\d|opus|sonnet|haiku)[\w.-]*$/, "claude"],
+  [/^(?:google\/)?gemini-\d[\w.-]*$/, "gemini"],
+  [/^deepseek-(?:chat|reasoner|[rv]\d[\w.-]*)$/, "deepseek"],
+  [/^qwen\d[\w.-]*$/, "qwen"],
+];
+
 export function resolveBrandSpec(rawInput?: string | null, embedded?: Record<string, BrandIconEntry>): ResolvedBrandSpec {
   const raw = String(rawInput ?? "").trim().toLowerCase();
   if (!raw) return { key: "unknown", ...FALLBACK_SVG, fallback: true };
@@ -174,75 +227,12 @@ export function resolveBrandSpec(rawInput?: string | null, embedded?: Record<str
     : exactBrand(mapped, embedded) ?? exactBrand(raw, embedded) ?? exactBrand(`${raw}-color`, embedded);
   if (exact) return exact;
 
-  // 2. Bounded matching for plugin packages & canonical model IDs (avoid hijacking arbitrary custom aliases)
-  const rules: Array<[RegExp, string]> = [
-    [/antigravity|\bagy\b/i, "antigravity"],
-    [/claude|anthropic/i, "claude"],
-    [/codex/i, "codex"],
-    [/chatgpt-dot/i, "dot"],
-    [/chatgpt/i, "chatgpt"],
-    [/openai|\bgpt-[345o]/i, "openai"],
-    [/gemini/i, "gemini"],
-    [/copilot/i, "copilot"],
-    [/deepseek/i, "deepseek"],
-    [/\bgrok\b|\bxai\b/i, "grok"],
-    [/kiro/i, "kiro"],
-    [/magpie/i, "magpie"],
-    [/openrouter/i, "openrouter"],
-    [/\bhark\b/i, "hark"],
-    [/\bmuse\b/i, "muse"],
-    [/\bhermes\b/i, "hermes"],
-    [/\bcue\b/i, "cue"],
-    [/qwen|tongyi|dashscope|bailian/i, "qwen"],
-    [/kimi|moonshot/i, "kimi"],
-    [/minimax/i, "minimax"],
-    [/glm|zhipu/i, "zhipu"],
-    [/doubao|volc/i, "volcengine"],
-    [/nvidia|nim/i, "nvidia"],
-    [/tokenrhythm|律动/i, "tokenrhythm"],
-    [/kilo/i, "kilo"],
-    [/groq/i, "groq"],
-    [/mistral/i, "mistral"],
-    [/ollama/i, "ollama"],
-    [/lmstudio/i, "lmstudio"],
-    [/trae/i, "trae"],
-    [/cursor/i, "cursor"],
-    [/zed/i, "zed"],
-    [/qoder/i, "qoder"],
-    [/workbuddy/i, "workbuddy"],
-    [/zcode/i, "zcode"],
-    [/raccoon/i, "raccoon"],
-    [/officeace/i, "officeace"],
-    [/codearts|huawei/i, "codearts"],
-    [/mimo|xiaomi/i, "mimo"],
-    [/factory/i, "factory"],
-    [/silicon/i, "siliconflow"],
-    [/stepfun/i, "stepfun"],
-    [/hunyuan|tencent/i, "hunyuan"],
-    [/github/i, "github"],
-    [/gitlab/i, "gitlab"],
-    [/forgejo/i, "forgejo"],
-    [/gitea/i, "gitea"],
-    [/linear/i, "linear"],
-    [/slack/i, "slack"],
-    [/telegram/i, "telegram"],
-    [/discord/i, "discord"],
-    [/lark|feishu|飞书/i, "lark"],
-    [/wecom|企业微信|wechat-work/i, "wecom"],
-    [/wechat|weixin|微信/i, "wechat"],
-    [/dingtalk|钉钉/i, "dingtalk"],
-    [/whatsapp/i, "whatsapp"],
-    [/instabox/i, "instabox"],
-    [/\bvps\b/i, "vps"],
-    [/^crane([-_\s](role|app|color|persona))?$/i, "crane"],
-    [/mcp|playwright|filesystem|fetch|mask/i, "mcp"],
-  ];
-
-  for (const [re, target] of rules) {
-    if (re.test(raw)) {
-      const sub = exactBrand(ALIAS_MAP[target] ?? target, embedded) ?? exactBrand(target, embedded);
-      if (sub) return sub;
-    }
+  // A substring is not an identity: e.g. "personalized" is not Zed, "animal" is not NIM.
+  const plugin = /^opencode-(kiro|workbuddy|trae|codearts|raccoon|qoder|minimax|cursor|zed|factory|grok|mimo|antigravity)-auth$/.exec(raw);
+  const target = plugin?.[1] ?? BRAND_FAMILIES.find(([pattern]) => pattern.test(raw))?.[1];
+  if (target) {
+    const family = exactBrand(ALIAS_MAP[target] ?? target, embedded);
+    if (family) return family;
   }
 
   return { key: raw, ...FALLBACK_SVG, fallback: true };

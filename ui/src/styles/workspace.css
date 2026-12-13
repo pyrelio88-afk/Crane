@@ -73,6 +73,23 @@ dialog { background: var(--material-solid); border-radius: var(--radius-lg); }
 .crane-botpool-group ul, .crane-botpool-add, .crane-botpool-stat { background: transparent; }
 .crane-botpool-row { padding: 15px 12px; }
 .crane-botpool-cell, .crane-botpool-status { font-size: var(--cr-fs-2); }
+.crane-botpool-stat { padding: 0; border: 0; gap: var(--cr-sp-1); }
+.crane-botpool-group h3, .crane-botpool-error-detail { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.crane-botpool .crane-botpool-row { flex-wrap: wrap; gap: var(--cr-sp-2); }
+.crane-botpool .crane-botpool-identity { flex-basis: min(11rem, 75%); }
+.crane-botpool .crane-botpool-cell { max-width: 100%; }
+.crane-botpool .crane-botpool-net-select { max-width: 100%; }
+@media (max-width: 640px) {
+  .crane-botpool .crane-botpool-row { padding: var(--cr-sp-2) 0; }
+  .crane-botpool .crane-botpool-identity { flex-basis: 55%; }
+  .crane-botpool .crane-botpool-cell { order: 1; }
+  .crane-botpool .crane-empty-actions, .crane-botpool .crane-botpool-summary { gap: var(--cr-sp-1); }
+  .crane-botpool .crane-botpool-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--cr-sp-1); }
+  .crane-botpool .crane-botpool-actions .crane-ui-button { padding-inline: var(--cr-sp-2); }
+  .crane-botpool .crane-botpool-summary .crane-botpool-actions { flex-basis: 100%; justify-content: start; }
+  .crane-botpool .crane-botpool-stat { margin-right: var(--cr-sp-2); }
+  .crane-botpool .crane-botpool-empty-state { padding: var(--cr-sp-3) 0; }
+}
 /* Pane gutters remain draggable; drawer behavior is owned by the existing
    responsive/focus-trap code, not replaced with a fixed desktop-only mockup. */
 @media (max-width: 1100px) {
@@ -132,3 +149,52 @@ dialog { background: var(--material-solid); border-radius: var(--radius-lg); }
   background: var(--surface);
 }
 .crane-jump-rail[data-open="true"] { display: flex; }
+
+/* Short Code windows: the sticky toolbar and the editor used to consume the
+   entire transcript. Scroll the toolbar with the messages instead. Keep a
+   usable line of conversation even if a warning or approval fills the dock. */
+@media (max-height: 420px) {
+  [data-mode-stage="code"] .crane-main:has(> .crane-composer-dock) { overflow-y: auto; }
+  [data-mode-stage="code"] .crane-thread-surface { min-block-size: 36px; }
+  [data-mode-stage="code"] .crane-thread-scroll { position: relative; scroll-padding-top: 4px; padding-bottom: 0; }
+  [data-mode-stage="code"] .crane-thread-toolbar { position: relative; margin-block-end: 8px; }
+  [data-mode-stage="code"] .crane-transcript > [data-event-id] { scroll-margin-top: 0; }
+  [data-mode-stage="code"] .crane-transcript :is(article, .crane-msg-toolbar) { padding-block-end: 0; }
+  [data-mode-stage="code"] .crane-transcript .crane-msg-toolbar { margin-block-start: 0; }
+  :root:not(#\#) [data-mode-stage="code"] .crane-transcript :is(
+    .prose-crane:last-child, .prose-crane:last-child > p:last-child, article > :has(+ .crane-msg-toolbar)
+  ) { margin-block-end: 0; }
+  /* Keep the jump button and the narrow layout's navigation toggle off text. */
+  [data-mode-stage="code"] .crane-transcript { padding-inline-end: 32px; }
+  [data-mode-stage="code"] .crane-thread-surface > .crane-fab {
+    inset-inline-end: 4px; bottom: 2px; padding: 6px; width: 32px; height: 32px;
+  }
+}
+@media (max-height: 420px) and (max-width: 760px) {
+  [data-mode-stage="code"] .crane-transcript { padding-inline-start: 32px; }
+}
+
+/* Share the remaining height between a scrollable row of references, the
+   internally scrolling draft and the full action row. */
+@media (max-height: 360px) {
+  :root:not(#\#) [data-mode-stage="code"] .crane-main > .crane-composer-dock { padding-block: 2px; }
+  :root:not(#\#) [data-mode-stage="code"] .crane-composer-dock .crane-composer-card {
+    padding-block: clamp(1px, 5vh - 9px, 8px) !important;
+  }
+  [data-mode-stage="code"] .crane-composer-card > div:has(+ textarea) {
+    max-height: 28px; margin-block-end: 2px;
+  }
+  [data-mode-stage="code"] .crane-composer-card > textarea {
+    display: block; padding-block: 0; min-height: 0; line-height: 1.25;
+    height: 2lh; overflow-y: auto;
+  }
+}
+
+/* At the shortest heights, let the references share a row with the draft. */
+@media (max-height: 250px) {
+  [data-mode-stage="code"] .crane-composer-card:has(> div + textarea) {
+    display: grid; grid-template-columns: minmax(0, min(36%, 160px)) minmax(0, 1fr);
+    align-items: center; column-gap: 4px;
+  }
+  [data-mode-stage="code"] .crane-composer-card > textarea ~ * { grid-column: 1 / -1; }
+}

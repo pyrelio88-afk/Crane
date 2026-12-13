@@ -1,0 +1,47 @@
+/* The shell reserves its last flex row for receipts, below the workspace, without
+   changing tab order. Empty and drawer-portaled stacks must take no space. */
+@layer components {
+  .crane-toast-stack {
+    /* Budget the gutter too: leave at least two thirds of the shell for its
+       toolbar and composer. Extra receipts scroll within their own row. */
+    box-sizing: border-box;
+    max-height: calc(100% / 3);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .crane-toast-stack:not(:empty) { padding-bottom: var(--cr-sp-4); }
+  .crane-toast { flex-shrink: 0; }
+  .crane-toast > span { flex: 1; }
+
+  /* The drawer already reserves a 36px settings row. Share it instead of layering a
+     status above the projects, and keep timed actions inside the same focus trap. */
+  .crane-toast-dock:empty { flex-basis: 0; }
+  .crane-toast-dock {
+    flex: 0 0 calc(100% - 76px);
+    min-width: 0;
+    max-height: 36px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    scroll-snap-type: y mandatory;
+  }
+  .crane-toast-dock:has([data-action]) { max-height: min(108px, 22dvh); }
+  .crane-toast-dock .crane-toast {
+    height: 36px;
+    scroll-snap-align: start;
+    padding: 0 3px;
+    gap: 4px;
+    animation: none;
+  }
+  .crane-toast-dock [data-action] { order: -1; }
+  .crane-toast-dock button { min-width: 24px; min-height: 24px; }
+  .crane-toast-dock .crane-toast > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 15px;
+  }
+}

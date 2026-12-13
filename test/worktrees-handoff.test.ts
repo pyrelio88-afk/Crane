@@ -147,3 +147,34 @@ test("HandoffCompactor and Forge helpers build structured briefs and issue specs
   assert.equal(spec.branch, "linear/eng-104");
   assert.match(spec.prompt, /ENG-104/);
 });
+
+test("parallel sessions edit the same path independently and compare staged and unstaged changes against HEAD", async (t) => {
+  if (!hasGit()) return t.skip("git unavailable");
+  const root = mkdtempSync(join(tmpdir(), "crane-parallel-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+  git("init");
+  const path = "common file.txt";
+  writeFileSync(join(repo, path), "base\n");
+  git("add", ".");
+  git("-c", "user.email=test@crane.local", "-c", "user.name=Test", "commit", "-m", "base");
+  writeFileSync(join(repo, path), "private draft\n");
+  const manager = new WorktreeManager(join(root, "home"));
+  const bindings = await Promise.all(["alpha", "beta"].map((role) =>
+    manager.createWorktree({ threadKey: role + "/s", projectId: "project", repoPath: repo })));
+  assert.notEqual(bindings[0].branch, bindings[1].branch);
+  for (const [i, { worktreePath }] of bindings.entries()) {
+    assert.equal(readFileSync(join(worktreePath, path), "utf8").trim(), "base");
+    writeFileSync(join(worktreePath, path), "role" + i + "\n");
+    if (i === 0) await manager.stage(worktreePath, path);
+  }
+  for (const [i, { worktreePath }] of bindings.entries()) {
+    assert.deepEqual((await manager.status(worktreePath)).entries.map((entry) => entry.path), [path]);
+    const { rawDiff } = await manager.diff(worktreePath, { path, base: "HEAD" });
+    assert.ok(rawDiff.includes("+role" + i));
+    assert.ok(!rawDiff.includes("+role" + (1 - i)));
+  }
+  assert.equal(readFileSync(join(repo, path), "utf8"), "private draft\n");
+});

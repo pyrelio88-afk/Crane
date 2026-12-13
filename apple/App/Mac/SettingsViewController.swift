@@ -163,14 +163,18 @@ final class SettingsViewController: NSViewController {
 @MainActor
 final class OnboardingViewController: NSViewController {
     let model: ChatModel
+    private let openPool: () -> Void
     private let stepsLabel = NSTextField(wrappingLabelWithString: "")
     private let importList = NSTextField(wrappingLabelWithString: "")
-    private let importButton = NSButton(title: "导入选中的配置", target: nil, action: nil)
-    private let status = NSTextField(labelWithString: "")
-    private var candidates: [LocalImportCandidate] = []
+    private let importButton = NSButton(title: "导入全部可用配置", target: nil, action: nil)
+    private let retry = NSButton(title: "重新查找", target: nil, action: nil)
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private var ids: [String] = []
+    private var busy = false
 
-    init(model: ChatModel) {
+    init(model: ChatModel, openPool: @escaping () -> Void) {
         self.model = model
+        self.openPool = openPool
         super.init(nibName: nil, bundle: nil)
         title = "开始使用"
     }
@@ -182,12 +186,19 @@ final class OnboardingViewController: NSViewController {
         importList.setAccessibilityIdentifier("onboarding-import-list")
         importButton.target = self; importButton.action = #selector(importClicked)
         importButton.setAccessibilityIdentifier("onboarding-import")
-        importButton.isEnabled = false
+        importButton.isHidden = true
+        retry.target = self; retry.action = #selector(retryClicked)
+        retry.setAccessibilityIdentifier("onboarding-retry")
+        retry.isEnabled = false
+        let add = NSButton(title: "新建 API 渠道…", target: self, action: #selector(addClicked))
+        add.setAccessibilityIdentifier("onboarding-add-channel")
         status.setAccessibilityIdentifier("onboarding-status")
         let skip = NSButton(title: "跳过引导", target: self, action: #selector(skipClicked))
         skip.setAccessibilityIdentifier("onboarding-skip")
         let header = NSTextField(labelWithString: "本机配置导入（Claude Code / Codex / CC Switch）")
-        let stack = NSStackView(views: [stepsLabel, NSBox.separator(), header, importList, importButton, status, skip])
+        let actions = NSStackView(views: [add, skip])
+        let scanActions = NSStackView(views: [importButton, retry])
+        let stack = NSStackView(views: [stepsLabel, actions, NSBox.separator(), header, importList, scanActions, status])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -200,6 +211,8 @@ final class OnboardingViewController: NSViewController {
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor),
             stepsLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+            importList.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+            status.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
         ])
         view = root
     }
@@ -209,31 +222,60 @@ final class OnboardingViewController: NSViewController {
         Task { await load() }
     }
 
-    func load() async {
+    @objc private func addClicked() { openPool() }
+    @objc private func retryClicked() { Task { await load() } }
+
+    private func load(result: String = "") async {
+        guard !busy else { return }
+        busy = true
+        ids = []
+        importButton.isHidden = true
+        retry.isEnabled = false
+        status.stringValue = result
+        importList.stringValue = "正在查找本机配置…"
+        defer { busy = false; retry.isEnabled = true }
         do {
             let steps = try await FirstRun.load(model.client)
-            stepsLabel.stringValue = steps.enumerated().map { i, s in "\(s.done ? "✓" : "\(i + 1).") \(s.title)\(s.done ? "（已完成）" : "：\(s.detail)")" }
-                .joined(separator: "\n")
-            candidates = try await model.client.previewLocalImport().candidates
-            let importable = candidates.filter { $0.importable && $0.duplicate != true }
-            importList.stringValue = candidates.isEmpty ? "没有找到可导入的配置"
-                : candidates.map { "\($0.importable && $0.duplicate != true ? "☑︎" : "–") \($0.name)（\($0.source)\($0.keyHint.map { " · \($0)" } ?? "")）\($0.note.map { " \($0)" } ?? "")" }
-                    .joined(separator: "\n")
-            importButton.isEnabled = !importable.isEmpty
+            let linesOfSteps = NSMutableAttributedString(string: "")
+            for (i, step) in steps.enumerated() {
+                if i > 0 { linesOfSteps.append(NSAttributedString(string: "\n")) }
+                linesOfSteps.append(step.done ? Glyph.done.inline() : NSAttributedString(string: "\(i + 1)."))
+                linesOfSteps.append(NSAttributedString(string: " \(step.title)" + (step.done ? "（已完成）" : "：\(step.detail)")))
+            }
+            stepsLabel.attributedStringValue = linesOfSteps
+            let scan = try await model.client.previewLocalImport()
+            ids = scan.importableIDs
+            var lines = scan.candidates.map { c in
+                let state = c.duplicate == true ? "已导入" : (ids.contains(c.id) ? "可导入" : "不可导入")
+                return "\(state) · \(c.name)（\(c.source)\(c.keyHint.map { " · \($0)" } ?? "")）\(c.note.map { " \($0)" } ?? "")"
+            }
+            lines += (scan.problems ?? []).map { "\($0.source)：\($0.message)" }
+            importList.stringValue = lines.isEmpty ? "没有找到可导入的配置" : lines.joined(separator: "\n")
+            importButton.title = "导入全部可用配置（\(ids.count)）"
+            importButton.isHidden = ids.isEmpty
+            importButton.isEnabled = !ids.isEmpty
         } catch {
-            status.stringValue = "读取失败：\(error.localizedDescription)"
+            importList.stringValue = "读取失败：\(error.localizedDescription)"
         }
     }
 
     @objc private func importClicked() {
-        let ids = candidates.filter { $0.importable && $0.duplicate != true }.map(\.id)
-        guard !ids.isEmpty else { return }
+        guard !busy, !ids.isEmpty else { return }
+        busy = true
+        importButton.isEnabled = false
+        retry.isEnabled = false
+        status.stringValue = "正在导入…"
         Task {
             do {
                 let r = try await model.client.runLocalImport(ids: ids)
-                status.stringValue = "已导入 \(r.imported.count) 个，跳过 \(r.skipped.count) 个"
-                await load()
-            } catch { status.stringValue = "导入失败：\(error.localizedDescription)" }
+                busy = false
+                await load(result: "已导入 \(r.imported.count) 个，跳过 \(r.skipped.count) 个")
+            } catch {
+                busy = false
+                importButton.isEnabled = true
+                retry.isEnabled = true
+                status.stringValue = "导入失败：\(error.localizedDescription)"
+            }
         }
     }
 

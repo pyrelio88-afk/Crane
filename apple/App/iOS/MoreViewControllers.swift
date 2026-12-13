@@ -29,11 +29,14 @@ final class PairingViewController: UIViewController {
         linkField.autocorrectionType = .no
         linkField.keyboardType = .URL
         linkField.accessibilityIdentifier = "pair-link"
+        linkField.accessibilityLabel = "配对链接或电脑地址"
         codeField.placeholder = "配对码（链接里已带时可不填）"
         codeField.borderStyle = .roundedRect
         codeField.autocapitalizationType = .allCharacters
         codeField.autocorrectionType = .no
         codeField.accessibilityIdentifier = "pair-code"
+        codeField.accessibilityLabel = "配对码"
+        codeField.accessibilityHint = "链接中已包含配对码时可不填。"
         pairButton.setTitle("配对", for: .normal)
         pairButton.accessibilityIdentifier = "pair-submit"
         pairButton.addTarget(self, action: #selector(pairTapped), for: .touchUpInside)

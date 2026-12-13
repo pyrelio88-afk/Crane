@@ -11,6 +11,8 @@ mod app;
 mod bench;
 mod chunk;
 mod conversation;
+mod glyph;
+mod glyph_paths;
 mod markup;
 mod procstat;
 mod rowwrap;

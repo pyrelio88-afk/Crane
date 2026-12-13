@@ -379,7 +379,8 @@ describe("Bot compute host, preset order, and memory UI", () => {
     expect(await screen.findByTestId("provider-drawer-ds-1")).toHaveTextContent("***abcd");
 
     // Failover group & opencode snippet in gateway tab
-    fireEvent.click(screen.getByRole("tab", { name: /故障转移组 & 本地网关/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /路由与故障转移/ }));
+    fireEvent.click(screen.getByText("外部客户端接入"));
     fireEvent.click(screen.getByRole("button", { name: /opencode 接入片段/ }));
     fireEvent.change(screen.getByLabelText("路由组 ID"), { target: { value: "coding-auto" } });
     fireEvent.change(screen.getByLabelText("候选模型"), { target: { value: "deepseek-chat" } });

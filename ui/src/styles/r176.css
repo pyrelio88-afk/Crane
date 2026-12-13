@@ -306,12 +306,6 @@
 .crane-native-feedback p { margin-top: 4px; color: var(--fg-2); font-size: var(--text-sm); line-height: 1.6; }
 .crane-native-feedback-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .crane-native-feedback-actions:empty { display: none; }
-@container bot-stage (max-width: 380px) {
-  .crane-native-address { display: none; }
-}
-@container bot-stage (max-width: 310px) {
-  .crane-bot-center[data-bot-view="native"] .crane-bc-sub { flex-wrap: wrap; gap: 2px; padding-block: 3px; }
-}
 
 /* ---- Right pane (BotArk InfoPanel + Section) ---- */
 .crane-bi { font-size: var(--cr-fs-3); }
@@ -499,6 +493,12 @@
 .crane-pop-item[aria-checked="true"] svg { color: var(--fg); }
 .crane-pop-kbd { margin-left: auto; font-size: var(--cr-fs-1); color: var(--fg-3); }
 .crane-pop-sep { height: 1px; margin: 6px 4px; background: var(--line); }
+/* Leave the floating panel's 8px viewport margin above and below. */
+.crane-commit-menu {
+  max-block-size: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .crane-commit-form { display: grid; gap: 8px; padding: 6px; }
 .crane-commit-form textarea { min-height: 52px; resize: vertical; font-size: var(--cr-fs-3); }
 [data-mode-stage="code"] .crane-thread-toolbar { align-items: center; gap: 12px; }

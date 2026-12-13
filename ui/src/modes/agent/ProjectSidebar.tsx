@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, CircleAlert, CircleX, Clock3, CraneProjectAdd, CraneQuill, GitBranch, GitPullRequest, ListFilter, MoreHorizontal, PenLine, Pin, Trash2, Play, Search, X } from "../../components/Icons.tsx";
+import { ProjectMark, ProjectMarkPicker } from "../../components/ProjectMark.tsx";
 import { apiFetch } from "../../lib/api.ts";
 import { useAppStore } from "../../store/app-store.ts";
 import { shortAgo } from "../../lib/time.ts";
@@ -15,6 +16,7 @@ import { Menu, MenuItem, MenuSeparator } from "../../components/ui/Menu.tsx";
 import { Popover } from "../../components/ui/Popover.tsx";
 import type { SheetProps } from "../../components/ui/Sheet.ts";
 import { sessionAttention } from "../../lib/attention.ts";
+import { SessionRemoval } from "./SessionRemoval.tsx";
 import { StatusDot } from "../../components/ui/StatusDot.tsx";
 import { Badge } from "../../components/ui/Badge.tsx";
 import type { AgentProject, ProjectScript, ThreadSummaryItem } from "./types.ts";
@@ -60,7 +62,8 @@ interface Props {
   /** R18-F1 · rename a thread (empty title restores the default). */
   onRenameThread?: (key: string, title: string) => Promise<void> | void;
   /** R18-F1 · delete a thread for good (after the confirm dialog). */
-  onDeleteThread?: (key: string) => Promise<void> | void;
+  /** Local list cleanup only, after the reviewed move has been acknowledged. */
+  onDeleteThread?: (key: string) => void;
 }
 
 /** Whether a thread matches the search box: title, branch, project name and the last message preview if any. */
@@ -98,6 +101,7 @@ export function ProjectSidebar({
   const [projectPath, setProjectPath] = useState("");
   const [projectPathError, setProjectPathError] = useState("");
   const [projectName, setProjectName] = useState("");
+  const [projectMark, setProjectMark] = useState("");
   const [creating, setCreating] = useState(false);
   const [roleChoice, setRoleChoice] = useState("");
   const [projectChoice, setProjectChoice] = useState("");
@@ -112,7 +116,7 @@ export function ProjectSidebar({
   const [menuKey, setMenuKey] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
   const [deleting, setDeleting] = useState<ThreadSummaryItem | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
+  const live = deleting && (threads.find(t => t.key === deleting.key) ?? archivedThreads?.find(t => t.key === deleting.key));
   const rowMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeRowMenu = useCallback(() => setMenuKey(null), []);
   // R18-F1b · the menu is fixed-positioned and clamped inside the viewport (the Menu primitive's placement),
@@ -132,17 +136,6 @@ export function ProjectSidebar({
     if (!target || value === (target.title || "").trim()) return;
     try { await onRenameThread?.(current.key, value); } catch (problem) { setError(problem instanceof Error ? problem.message : "重命名失败"); }
   };
-  const confirmDelete = async () => {
-    if (!deleting) return;
-    setDeleteBusy(true);
-    try {
-      await onDeleteThread?.(deleting.key);
-      setDeleting(null);
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : "删除失败");
-      setDeleting(null);
-    } finally { setDeleteBusy(false); }
-  };
   const [collapsed, setCollapsedState] = useState<string[]>(() => readWorkspacePreference<string[]>(COLLAPSED_KEY, []));
   const setCollapsed = (change: (list: string[]) => string[]) => setCollapsedState((list) => {
     const next = change(list);
@@ -150,7 +143,8 @@ export function ProjectSidebar({
     return next;
   });
   const [showSnoozed, setShowSnoozed] = useState(false);
-  useCodeViewRequests(setShowArchived, setShowSnoozed, () => { setError(""); setProjectPathError(""); setCreating(false); setAddingProject(true); });
+  const openAddProject = () => { setError(""); setProjectPathError(""); setCreating(false); setAddingProject(true); };
+  useCodeViewRequests(setShowArchived, setShowSnoozed, openAddProject);
   const searchRef = useRef<HTMLInputElement>(null);
   const requestedBranch = useRef("");
   // R17.6 · BranchToolbar "以其他分支为基准新建 Worktree 会话" lands here.
@@ -172,7 +166,7 @@ export function ProjectSidebar({
     const onDelete = (event: Event) => {
       const key = (event as CustomEvent<{ key?: string }>).detail?.key;
       const target = threads.find((thread) => thread.key === key) ?? archivedThreads?.find((thread) => thread.key === key);
-      if (target && !target.running) setDeleting(target);
+      if (target && !target.running) setDeleting(current => current ?? target);
     };
     window.addEventListener(DELETE_SESSION_EVENT, onDelete);
     return () => window.removeEventListener(DELETE_SESSION_EVENT, onDelete);
@@ -231,9 +225,10 @@ export function ProjectSidebar({
     try {
       const added = await apiFetch<AgentProject>("/api/projects", {
         method: "POST",
-        body: JSON.stringify({ name: projectName.trim() || undefined, primaryRepo: projectPath.trim() }),
+        body: JSON.stringify({ name: projectName.trim() || undefined, primaryRepo: projectPath.trim(), monogram: projectMark || undefined }),
       });
       setProjectName("");
+      setProjectMark("");
       setProjectPath("");
       setAddingProject(false);
       setProjectChoice(added.id);
@@ -440,7 +435,7 @@ export function ProjectSidebar({
   return (
     <Root
       ref={embedded ? undefined : asideRef as React.Ref<HTMLElement>}
-      {...(embedded ? {} : sheet)}
+      {...(embedded ? { role: "group" as const } : sheet)}
       id={embedded ? undefined : paneIds("code").left}
       data-pane="code-left"
       data-embedded={embedded || undefined}
@@ -473,12 +468,7 @@ export function ProjectSidebar({
               <FilterFields filter={filter} onChange={updateFilter} onDone={() => { setFilterOpen(false); filterTriggerRef.current?.focus(); }} />
             </Popover>
           </div>}
-          <IconButton aria-label="添加项目" tooltip="添加项目" onClick={() => {
-            setError("");
-            setProjectPathError("");
-            setCreating(false);
-            setAddingProject(true);
-          }}>
+          <IconButton aria-label="添加项目" tooltip="添加项目" onClick={openAddProject}>
             <CraneProjectAdd />
           </IconButton>
         </div>)}
@@ -492,6 +482,7 @@ export function ProjectSidebar({
                 value={projectPath} onChange={(event) => { setProjectPath(event.target.value); if (projectPathError) setProjectPathError(""); }} />
               <FieldError id={projectPathErrorId} message={projectPathError} />
             </div>
+            <ProjectMarkPicker value={projectMark} onChange={setProjectMark} />
             <Button type="submit" disabled={busy} variant="primary">添加项目</Button>
           </form>
         </Dialog>
@@ -540,15 +531,8 @@ export function ProjectSidebar({
             </div>
           </form>
         </Dialog>
-        <Dialog open={Boolean(deleting)} onClose={() => { if (!deleteBusy) setDeleting(null); }} title="删除会话" maxWidth="max-w-sm" trackOverlay>
-          <div className="grid gap-4" data-testid="thread-delete-confirm">
-            <p className="text-sm text-[var(--fg-2)]">确定删除「{deleting?.title || "新线程"}」吗？</p>
-            <div className="flex justify-end gap-2">
-              <Button data-autofocus disabled={deleteBusy} onClick={() => setDeleting(null)}>取消</Button>
-              <Button variant="danger" disabled={deleteBusy} onClick={() => void confirmDelete()}>{deleteBusy ? "正在删除…" : "删除"}</Button>
-            </div>
-          </div>
-        </Dialog>
+        <SessionRemoval target={deleting} live={live} onClose={() => setDeleting(null)} onRemoved={onDeleteThread}
+          duplicate={!!deleting && [...threads, ...archivedThreads ?? []].some(t => t.key !== deleting.key && t.title === deleting.title)} />
         <InlineBanner tone="error" message={error} onDismiss={() => setError("")} dense />
       </div>
       {!embedded && (runningCount > 0 || attentionCount > 0) && <div className="crane-code-status-strip" role="status">
@@ -577,7 +561,7 @@ export function ProjectSidebar({
                   onClick={() => setCollapsed((list) => list.includes(item.id) ? list.filter((id) => id !== item.id) : [...list, item.id])}
                   className="crane-project-toggle">
                   <ChevronRight aria-hidden className="crane-project-chevron" data-open={open} />
-                  <span className="crane-project-mono" style={{ ["--project-color" as string]: item.color || "var(--fg-3)" }} aria-hidden>{Array.from(item.monogram || item.name)[0]}</span>
+                  <ProjectMark monogram={item.monogram} />
                   <span className="crane-project-name">{item.name}</span>
                   {live > 0 && <StatusDot attention="running" label={`${live} 个运行中`} />}
                   <span className="crane-row-meta tabular-nums crane-sr-count">{items.length}</span>

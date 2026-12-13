@@ -48,7 +48,7 @@
     --code-fn: var(--code-fn-light);
     --code-keyword: var(--code-keyword-light);
 
-    --side-w: 312px;
+    --side-w: 252px;
     --bench-w: 320px;
 
     /* Spacing/type tiers: RB1 block at the end of this file; radius tiers: @theme static at the top. */
@@ -258,6 +258,10 @@
     dialog {
       transform: scale(0.97) translateY(6px);
     }
+    dialog[data-closing],
+    dialog[data-closing]::backdrop {
+      transition-duration: var(--dur-fast);
+    }
   }
 
   dialog::backdrop {
@@ -295,15 +299,10 @@
     }
   }
 
-  dialog[data-closing],
-  dialog[data-closing]::backdrop {
-    transition-duration: var(--dur-fast);
-  }
-
   @media (prefers-reduced-motion: reduce) {
     dialog,
     dialog::backdrop {
-      transition-duration: var(--dur-instant);
+      transition: none;
     }
 
     .fx-token-in,
@@ -1183,17 +1182,15 @@
   }
 
   .crane-toast-stack {
-    position: fixed;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%);
+    order: 1;
+    align-self: center;
+    flex: none;
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column-reverse;
     align-items: center;
     gap: 9px;
-    width: min(520px, calc(100vw - 24px));
-    pointer-events: none;
+    width: min(520px, calc(100% - 24px));
   }
 
   .crane-toast {
@@ -2180,7 +2177,7 @@
 /* ------------------------------------------------------------------ surfaces — light */
 :root {
   --cr-canvas: #FFFFFF;       /* main work canvas */
-  --cr-side: #FFFFFF;         /* sidebars: same white, separated by space */
+  --cr-side: #F0F2F5;         /* navigation recedes from the work canvas */
   --cr-raised: #FFFFFF;       /* inspector, composer */
   --cr-overlay: #FFFFFF;      /* menus, dialogs */
   --cr-hover: #F5F5F7;        /* subtle hover */
@@ -2188,14 +2185,15 @@
   --cr-fill-2: #E0E0E5;       /* pressed */
 
   --cr-ink-1: #1D1D1F;        /* titles, primary text */
-  --cr-ink-2: #6E6E73;        /* secondary text (5.1:1 on white) */
-  --cr-ink-3: #6E6E73;
+  --cr-ink-2: #636368;        /* secondary text: ≥4.5:1 through the pressed fill */
+  --cr-ink-3: #636368;
   --cr-ink-4: #AEAEB2;
 
   --cr-line: rgb(0 0 0 / 0.08);
   --cr-edge: rgb(0 0 0 / 0.12);
 
   --cr-accent: #52657F;
+  --cr-current-task: #AD3D2F;  /* Crane red for the active project label and thread rail. */
   --cr-accent-soft: rgb(82 101 127 / 0.14);
   --cr-primary: #1D1D1F;
   --cr-primary-fg: #FFFFFF;
@@ -2212,8 +2210,8 @@
 /* ------------------------------------------------------------------ surfaces — dark */
 :root[data-theme="dark"] {
   --cr-canvas: #0A0A0B;
-  --cr-side: #141416;
-  --cr-raised: #141416;
+  --cr-side: #14171C;
+  --cr-raised: #1C2027;
   --cr-overlay: #1C1C1E;
   --cr-hover: #1C1C1E;
   --cr-fill: #262629;
@@ -2228,6 +2226,7 @@
   --cr-edge: rgb(255 255 255 / 0.14);
 
   --cr-accent: #9AABC3;
+  --cr-current-task: #FF8F73;  /* Crane red for the active project label and thread rail. */
   --cr-accent-soft: rgb(154 171 195 / 0.20);
   --cr-primary: #F5F5F7;
   --cr-primary-fg: #000000;

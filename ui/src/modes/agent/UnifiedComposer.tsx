@@ -1,10 +1,10 @@
 import { newId } from "../../lib/ids.ts";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, BookUser, ChevronRight, FileText, Folder, Image, ImagePlus, ListPlus, Paperclip, Plus, ShieldCheck, Square, Trash2, X, Inbox } from "../../components/Icons.tsx";
+import { ArrowUp, BookUser, ChevronDown, ChevronLeft, ChevronRight, FileText, Folder, Image, ImagePlus, ListPlus, Paperclip, Plus, ShieldCheck, Square, Trash2, X, Inbox } from "../../components/Icons.tsx";
 import { apiFetch } from "../../lib/api.ts";
 import { tactileAudio } from "../../lib/audio.ts";
 import { Popover } from "../../components/ui/Popover.tsx";
-import { readWorkspacePreference, useWorkspaceDraft, writeWorkspacePreference } from "../../lib/workspace-preferences.ts";
+import { readWorkspacePreference, writeWorkspacePreference } from "../../lib/workspace-preferences.ts";
 import { ComposerApprovalDeck } from "../../components/ComposerApprovalDeck.tsx";
 import { InlineBanner } from "../../components/InlineFeedback.tsx";
 import { RoleCardMenuBody, useRoleCards } from "../../components/RoleCardPicker.tsx";
@@ -20,7 +20,11 @@ import { VoiceCaretButton } from "../../components/VoiceCaretButton.tsx";
 import { Button, IconButton } from "../../components/ui/Button.tsx";
 import { appendVoiceSegment } from "../../lib/use-voice-caret.ts";
 import { useAppStore } from "../../store/app-store.ts";
+import { ComposerModePicker, modeLabels } from "./ComposerModePicker.tsx";
 import { ExecutionPicker } from "./ExecutionPicker.tsx";
+import { usePromptDraft } from "./usePromptDraft.tsx";
+import { useCodeDraftInput } from "./useCodeDraftInput.ts";
+import { reportCodeSendFailure } from "./submit-feedback.ts";
 import type { BotItem, BotSessionItem } from "../../lib/types/bot.ts";
 import type { AgentProject, CodeMessage, ReviewCommentItem, ThreadRuntime, ThreadSummaryItem } from "./types.ts";
 
@@ -49,7 +53,7 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
   onProjectUpdated: () => void;
   onMentionBot?: (payload: { bot: BotItem; prompt: string }) => Promise<{ session: BotSessionItem }>;
 }) {
-  const [text, setText] = useWorkspaceDraft(`crane_code_draft:${thread.key}`);
+  const { text, setText, composition, controls, isDraftCurrent } = usePromptDraft(thread.key);
   const [stash, setStash] = useState<StashedPrompt[]>(() => readWorkspacePreference(STASH_KEY, []));
   const workspaceRevision = useAppStore((s) => s.workspaceRevision);
   // R18-F1 · "/" template menu: ↑↓ move, Enter/Tab insert, Esc closes until the draft changes.
@@ -69,7 +73,7 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
   const mentionMatch = !slashOpen ? atMentionQuery(text, caret) : null;
   const mentionList = mentionMatch ? filterMentionBots(mentionMatch.query, bots) : [];
   const mentionOpen = Boolean(mentionMatch && mentionList.length > 0 && mentionDismissed !== text);
-  const [panel, setPanel] = useState<"files" | "stash" | "add" | "role-cards" | null>(null);
+  const [panel, setPanel] = useState<"files" | "stash" | "add" | "role-cards" | "mode" | "prompt" | null>(null);
   const [filePath, setFilePath] = useState("");
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [fileState, setFileState] = useState<"loading" | "ready" | "error">("loading");
@@ -98,31 +102,27 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const input = useRef<HTMLTextAreaElement>(null);
-  const lastStarterNonce = useRef(0);
-  useEffect(() => {
-    if (!pendingStarter || pendingStarter.nonce === lastStarterNonce.current) return;
-    lastStarterNonce.current = pendingStarter.nonce;
-    setText(pendingStarter.text);
-    const el = input.current;
-    if (el) {
-      el.focus();
-      const len = pendingStarter.text.length;
-      try { el.setSelectionRange(len, len); } catch {}
-    }
-  }, [pendingStarter, setText]);
+  const input = useCodeDraftInput(thread.key, pendingStarter, setText);
   const upload = useRef<HTMLInputElement>(null);
   const attachTriggerRef = useRef<HTMLButtonElement>(null);
+  const modeTriggerRef = useRef<HTMLButtonElement>(null);
   const attachPanelId = useId();
   const closeAttachPopover = useCallback(() => setPanel(null), []);
-  const { cards: roleCards, setCards: setRoleCards } = useRoleCards(panel !== null);
+  const { cards: roleCards, setCards: setRoleCards } = useRoleCards(panel === "add" || panel === "role-cards");
+  const prompt = controls({
+    editor: input, disabled: submitting || uploading, open: () => setPanel("prompt"), close: closeAttachPopover,
+  });
   const rolePath = `/api/roles/${encodeURIComponent(thread.roleId)}`;
   const hasContent = Boolean(text.trim() || reviewComments.length || references.length || images.length);
   const selectedCardId = cardChoice !== undefined ? cardChoice : runtime?.roleCardId;
   const effectiveMode = (modeChoice ?? runtime?.mode ?? "act") as ThreadRuntime["mode"];
   const selectedCard = roleCards.find((card) => card.id === selectedCardId);
-  const modeLabel = effectiveMode === "ask" ? "逐次审批" : effectiveMode === "plan" ? "计划" : "执行";
-  const hasComposerOverrides = effectiveMode !== "act" || Boolean(selectedCardId);
+  const showMode = effectiveMode !== "act" || modeChoice !== null;
+  const attachOpen = Boolean(panel && panel !== "mode");
+  const closePanel = () => {
+    setPanel(null);
+    (panel === "mode" ? modeTriggerRef : attachTriggerRef).current?.focus();
+  };
 
   useEffect(() => {
     if (panel !== "files") return;
@@ -253,7 +253,7 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
       if (!readWorkspacePreference(`crane_code_draft:${thread.key}`, "")) setText(snapText);
       setReferences((values) => [...new Set([...snapRefs, ...values])]);
       setImages((values) => [...new Set([...snapImages, ...values])]);
-      setError(problem instanceof Error ? problem.message : "提交失败");
+      reportCodeSendFailure(problem, setError);
     } finally { setSubmitting(false); }
   }
 
@@ -294,33 +294,38 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
       ? `${mentionListId}-${mentionList[Math.min(mentionIndex, mentionList.length - 1)].id}`
       : undefined;
 
+  const modes = <ComposerModePicker effectiveMode={effectiveMode} focusSelection={panel === "mode"}
+    disabled={running || submitting} onChange={setModeChoice} />;
+
   return (
     <div className="crane-composer-dock mx-auto w-full max-w-[760px] shrink-0 px-3 pb-4 sm:px-5">
       <ComposerApprovalDeck scopeFilter={{ roleId: thread.roleId, sessionId: thread.sessionId }} />
       {slashOpen && <SlashTemplateMenu filter={slash} onSelect={useTemplate} activeIndex={slashIndex} id={slashListId} onHover={setSlashIndex} />}
       {mentionOpen && <BotMentionMenu bots={mentionList} onSelect={pickBotMention} activeIndex={mentionIndex} id={mentionListId} onHover={setMentionIndex} />}
       <div className="crane-composer-card px-3.5 pb-2.5 pt-2.5">
-        {(reviewComments.length > 0 || references.length > 0 || images.length > 0 || effectiveMode !== "act" || selectedCardId) && <div className="mb-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
-          {effectiveMode !== "act" && (
-            <button type="button" title="点击切回「执行」" onClick={() => setModeChoice("act")}
-              className="inline-flex max-w-full items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--line-2)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg)]">
-              <ShieldCheck /><span>{modeLabel}</span><X />
+        {(reviewComments.length > 0 || references.length > 0 || images.length > 0 || showMode || selectedCardId) && <div className="mb-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+          {showMode && (
+            <button type="button" ref={modeTriggerRef} aria-haspopup="dialog" aria-expanded={panel === "mode"}
+              aria-controls={panel === "mode" ? attachPanelId : undefined}
+              title="执行模式" disabled={running || submitting} onClick={() => setPanel(panel === "mode" ? null : "mode")}
+              className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--fg)]">
+              <ShieldCheck aria-hidden /><span>{modeLabels[effectiveMode] ?? modeLabels.act}</span><ChevronDown aria-hidden />
             </button>
           )}
           {selectedCardId && (
-            <button type="button" title="移除附加角色卡" onClick={() => setCardChoice(null)}
+            <button type="button" title="移除附加角色卡" aria-label={`移除角色卡：${selectedCard?.name ?? selectedCardId}`} disabled={submitting} onClick={() => setCardChoice(null)}
               className="inline-flex max-w-full items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--line-2)] bg-[var(--surface-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg)]">
-              <BookUser /><span className="truncate">角色卡：{selectedCard?.name ?? "已移除"}</span><X />
+              <BookUser /><span className="truncate">角色卡：{selectedCard?.name ?? selectedCardId}</span><X />
             </button>
           )}
-          {reviewComments.map((comment) => <button type="button" key={comment.id} title={comment.comment} onClick={() => onRemoveComment(comment.id)}
+          {reviewComments.map((comment) => <button type="button" key={comment.id} title={comment.comment} aria-label={`移除批注 ${comment.file}:${comment.line} ${comment.comment}`} onClick={() => onRemoveComment(comment.id)}
             className="inline-flex max-w-full items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] px-2 py-1 text-[11px]"><FileText /><span className="truncate">{comment.file}:{comment.line}</span><X /></button>)}
-          {references.map((path) => <button type="button" key={path} onClick={() => setReferences((paths) => paths.filter((item) => item !== path))}
+          {references.map((path) => <button type="button" key={path} title={path} aria-label={`移除引用 ${path}`} onClick={() => setReferences((paths) => paths.filter((item) => item !== path))}
             className="inline-flex max-w-full items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] px-2 py-1 text-[11px]"><FileText /><span className="truncate">{path}</span><X /></button>)}
-          {images.map((path) => <button type="button" key={path} onClick={() => setImages((paths) => paths.filter((item) => item !== path))}
+          {images.map((path) => <button type="button" key={path} title={path} aria-label={`移除图片 ${path.split("/").at(-1)}`} onClick={() => setImages((paths) => paths.filter((item) => item !== path))}
             className="inline-flex max-w-full items-center gap-1 rounded-[var(--radius-sm)] bg-[var(--surface-2)] px-2 py-1 text-[11px]"><Image /><span className="truncate">{path.split("/").at(-1)}</span><X /></button>)}
         </div>}
-        <textarea ref={input} rows={2} aria-label="开发指令" value={text}
+        <textarea ref={input} {...composition} rows={2} aria-label="开发指令" value={text}
           onChange={(event) => {
             const nextVal = event.target.value;
             setText(nextVal);
@@ -336,6 +341,7 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
           aria-autocomplete="list" aria-activedescendant={activeDescendantId}
           placeholder={running ? "补充当前任务，或排到下一轮…" : "描述要做的改动…"}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (slashOpen && !event.nativeEvent.isComposing) {
               if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setSlashDismissed(text); return; }
               if (slashList.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -374,67 +380,52 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
         <InlineBanner tone="error" message={error} onDismiss={() => setError("")} dense className="mb-1.5" />
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="relative">
-            <IconButton ref={attachTriggerRef} className="relative" tooltip="附件、执行模式与角色卡" aria-label="附件和文件" aria-haspopup="dialog" data-testid="composer-add" aria-expanded={Boolean(panel)} aria-controls={panel ? attachPanelId : undefined}
-              onClick={() => { setError(""); setPanel((value) => value ? null : "add"); }}>
+            <IconButton ref={attachTriggerRef} className="relative" tooltip="附件、执行模式与角色卡" aria-label="附件和文件" aria-haspopup="dialog" data-testid="composer-add" aria-expanded={attachOpen} aria-controls={attachOpen ? attachPanelId : undefined}
+              onClick={() => setPanel(attachOpen ? null : "add")}>
               <Plus />
-              {hasComposerOverrides && <span aria-hidden className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
             </IconButton>
             <input ref={upload} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple className="hidden"
               onChange={(event) => { const selection = Array.from(event.target.files ?? []); event.target.value = ""; if (selection.length) void attach(selection); }} />
-            <Popover id={attachPanelId} open={Boolean(panel)} onClose={closeAttachPopover} triggerRef={attachTriggerRef} className="crane-composer-popover max-h-[min(440px,68vh)] w-[min(320px,calc(100vw-32px))] overflow-y-auto" role="dialog" aria-label="附件选项">
-              {panel !== "role-cards" && (
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-semibold">{panel === "files" ? "工作区文件" : panel === "stash" ? "暂存草稿" : "添加到对话与运行控制"}</span>
-                  <IconButton aria-label="关闭附件选项" onClick={() => setPanel(null)}><X /></IconButton>
+            <Popover key={panel} id={attachPanelId} open={Boolean(panel)} onClose={closeAttachPopover}
+              triggerRef={panel === "mode" ? modeTriggerRef : attachTriggerRef} initialFocus="first"
+              placement={{ align: "start", gap: 8 }}
+              className="crane-composer-popover max-h-[min(440px,68vh)] w-[min(320px,calc(100vw-32px))] overflow-y-auto" role="dialog"
+              aria-label={panel === "mode" ? "执行模式" : panel === "prompt" ? "整理提示词（本机）" : "附件选项"}>
+              {panel === "prompt" && prompt.page()}
+              {panel !== "role-cards" && panel !== "prompt" && (
+                <div className="mb-1 flex items-center gap-1">
+                  {(panel === "files" || panel === "stash") && <IconButton aria-label="返回附件选项" onClick={() => setPanel("add")}><ChevronLeft /></IconButton>}
+                  <span className="flex-1 text-xs font-semibold">{panel === "files" ? "工作区文件" : panel === "stash" ? "暂存草稿" : panel === "mode" ? "执行模式" : "添加"}</span>
+                  <IconButton aria-label={panel === "mode" ? "关闭执行模式" : "关闭附件选项"} onClick={closePanel}><X /></IconButton>
                 </div>
               )}
-              {panel === "add" && <div className="space-y-1.5">
-                <div className="space-y-2 pb-2">
-                  <div className="flex items-center px-1 text-[11px] text-[var(--fg-2)]">
-                    <span className="inline-flex items-center gap-1 font-medium"><ShieldCheck />执行模式</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="计划与权限">
-                    {([
-                      ["act", "执行"],
-                      ["ask", "逐次审批"],
-                      ["plan", "计划"],
-                    ] as const).map(([modeId, label]) => (
-                      <button
-                        key={modeId}
-                        type="button"
-                        role="radio"
-                        disabled={running}
-                        aria-checked={effectiveMode === modeId}
-                        onClick={() => setModeChoice(modeId)}
-                        className={`rounded-[var(--radius-sm)] border px-2.5 py-1.5 text-xs transition-colors ${
-                          effectiveMode === modeId
-                            ? "border-[var(--line-2)] bg-[var(--surface)] font-semibold text-[var(--fg)]"
-                            : "border-transparent text-[var(--fg-2)] hover:bg-[var(--cr-hover)] hover:text-[var(--fg)]"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+              {panel === "mode" && modes}
+              {panel === "add" && <>
+                <div role="group" aria-label="附件和文件">
+                  <button type="button" data-autofocus="" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
+                    onClick={() => { closePanel(); upload.current?.click(); }}><ImagePlus aria-hidden />附加图片</button>
+                  <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
+                    onClick={() => { setFilePath(""); setPanel("files"); }}><Paperclip aria-hidden />引用工作区文件</button>
                 </div>
-                <button type="button" aria-label="角色卡" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
-                  onClick={() => setPanel("role-cards")}>
-                  <BookUser />
-                  <span className="flex-1 text-left">角色卡</span>
-                  <span className="max-w-28 truncate rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] text-[var(--fg-2)]">
-                    {selectedCard?.name ?? (selectedCardId ? "已移除" : "未附加")}
-                  </span>
-                  <ChevronRight className="text-[var(--fg-3)]" />
-                </button>
-                <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
-                  onClick={() => { setPanel(null); upload.current?.click(); }}><ImagePlus aria-hidden />附加图片</button>
-                <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
-                  onClick={() => { setFilePath(""); setPanel("files"); }}><Paperclip aria-hidden />引用工作区文件</button>
-                {text.trim() && <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
-                  onClick={() => { updateStash([{ id: newId(), text }, ...stash].slice(0, 50)); setText(""); setPanel(null); }}><Inbox aria-hidden />暂存当前草稿</button>}
-                {stash.length > 0 && <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
-                  onClick={() => setPanel("stash")}><Inbox aria-hidden />暂存草稿 ({stash.length})</button>}
-              </div>}
+                {(text.trim() || stash.length > 0) && <div role="group" aria-label="草稿">
+                  {text.trim() && prompt.items}
+                  {text.trim() && <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
+                    onClick={() => { updateStash([{ id: newId(), text }, ...stash].slice(0, 50)); setText(""); setPanel(null); input.current?.focus(); }}><Inbox aria-hidden />暂存当前草稿</button>}
+                  {stash.length > 0 && <button type="button" className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
+                    onClick={() => setPanel("stash")}><Inbox aria-hidden />暂存草稿 ({stash.length})</button>}
+                </div>}
+                <div className="mt-1 space-y-1 border-t border-[var(--line)] pt-2">
+                  <div className="px-2.5 text-xs font-medium text-[var(--fg-2)]">执行模式</div>
+                  {modes}
+                  <button type="button" aria-label="角色卡" disabled={submitting} className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] p-2.5 text-xs hover:bg-[var(--surface-2)]"
+                    onClick={() => setPanel("role-cards")}>
+                    <BookUser aria-hidden />
+                    <span className="flex-1 text-left">角色卡</span>
+                    {selectedCardId && <span className="max-w-28 truncate text-[11px] text-[var(--fg-2)]">{selectedCard?.name ?? selectedCardId}</span>}
+                    <ChevronRight aria-hidden className="text-[var(--fg-3)]" />
+                  </button>
+                </div>
+              </>}
               {panel === "role-cards" && (
                 <RoleCardMenuBody
                   cards={roleCards}
@@ -443,18 +434,18 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
                   onChange={setCardChoice}
                   onBack={() => setPanel("add")}
                   onDone={() => { setPanel(null); input.current?.focus(); }}
-                  onClose={() => setPanel(null)}
+                  onClose={closePanel}
                 />
               )}
               {panel === "files" && <>
-                {filePath && <button type="button" className="inline-flex items-center gap-1 p-1.5 text-xs text-[var(--fg-2)] hover:text-[var(--fg)]" onClick={() => setFilePath(filePath.split("/").slice(0, -1).join("/"))}><ArrowUp aria-hidden /><span>{filePath}</span></button>}
+                {filePath && <button type="button" title={filePath} aria-label={`返回上级目录，当前：${filePath}`} className="inline-flex max-w-full items-center gap-1 p-1.5 text-xs text-[var(--fg-2)] hover:text-[var(--fg)]" onClick={() => setFilePath(filePath.split("/").slice(0, -1).join("/"))}><ArrowUp aria-hidden /><span className="truncate">{filePath}</span></button>}
                 {fileState === "loading" && <p className="p-2 text-xs text-[var(--fg-2)]" role="status">正在读取文件…</p>}
                 {fileState === "ready" && !files.length && <p className="p-2 text-xs text-[var(--fg-2)]">此目录为空</p>}
                 {fileState === "error" && <div className="flex items-center gap-2 p-2 text-xs" role="status">
                   <span>无法读取此目录</span>
                   <Button size="sm" onClick={() => setFileReload((retry) => retry + 1)}>重试</Button>
                 </div>}
-                {files.map((file) => <button type="button" key={file.name} className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-2)]"
+                {files.map((file) => <button type="button" key={file.name} title={file.name} className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2.5 py-2 text-left text-xs hover:bg-[var(--surface-2)]"
                   onClick={() => {
                     const path = [filePath, file.name].filter(Boolean).join("/");
                     if (file.dir) setFilePath(path);
@@ -466,8 +457,12 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
                   setText(text ? `${text}\n${item.text}` : item.text);
                   updateStash(stash.filter((entry) => entry.id !== item.id));
                   setPanel(null);
+                  input.current?.focus();
                 }}>{item.text}</button>
-                <IconButton aria-label="删除暂存草稿" onClick={() => updateStash(stash.filter((entry) => entry.id !== item.id))}><Trash2 /></IconButton>
+                <IconButton aria-label="删除暂存草稿" onClick={() => {
+                  updateStash(stash.filter((entry) => entry.id !== item.id));
+                  if (stash.length === 1) setPanel("add");
+                }}><Trash2 /></IconButton>
               </div>)}
             </Popover>
           </div>
@@ -476,6 +471,7 @@ export function UnifiedComposer({ thread, project, runtime, running, reviewComme
             onRuntimeUpdated={onRuntimeUpdated} onProjectUpdated={onProjectUpdated} />
           <VoiceCaretButton
             disabled={submitting}
+            isDraftCurrent={isDraftCurrent}
             onCommitTranscript={(segment) => {
               setText((prev) => appendVoiceSegment(prev, segment));
               input.current?.focus();

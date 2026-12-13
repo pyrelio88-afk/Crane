@@ -119,6 +119,9 @@ describe("R18-F1 thread rename / delete", () => {
   });
 
   it("right-click opens the menu; Esc closes it; delete asks first with a danger button", async () => {
+    const receipt = { roleId: "c", sessionId: "a", revision: "a".repeat(64) };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.endsWith("/sessions/a/removal")
+      ? ok(init?.method === "DELETE" ? { ...receipt, ok: true } : { ...threads[0], ...receipt }) : ok({ prs: [] })));
     const onDelete = vi.fn(async () => {});
     render(<ProjectSidebar {...base} threads={threads} onRenameThread={vi.fn()} onDeleteThread={onDelete} />);
     fireEvent.contextMenu(document.querySelector('[data-thread-key="c/a"]')!);
@@ -141,6 +144,7 @@ describe("R18-F1 thread rename / delete", () => {
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "删除…" }));
     const danger = within(await screen.findByTestId("thread-delete-confirm")).getByRole("button", { name: "删除" });
     expect(danger.className).toContain("crane-ui-button--danger");
+    await waitFor(() => expect(danger).toBeEnabled());
     fireEvent.click(danger);
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith("c/a"));
   });

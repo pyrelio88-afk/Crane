@@ -1,17 +1,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  BarChart3,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
-  GitBranch,
-  Key,
-  Layers,
   Link2,
   LogIn,
-  Network,
   Plus,
   RefreshCcwDot,
   RefreshCw,
@@ -42,11 +37,11 @@ import { AUTH_STATUS_LABELS, CLI_AGENT_OPTIONS, GROUP_STRATEGIES, PICK_MODES, QU
 
 type QuotaTab = "quotas" | "vault" | "gateway" | "subagent" | "usage";
 const QUOTA_TABS = [
-  { id: "quotas", label: "分段额度 & CLI 多账号", short: "CLI 与额度", icon: Layers },
-  { id: "vault", label: "API 渠道 & 多密钥池", short: "API 渠道", icon: Key },
-  { id: "gateway", label: "故障转移组 & 本地网关", short: "网关与路由", icon: Network },
-  { id: "subagent", label: "子智能体闲置分流", short: "子智能体", icon: Router },
-  { id: "usage", label: "用量账单", short: "用量账单", icon: BarChart3 },
+  { id: "quotas", label: "CLI 与额度（分段额度 & CLI 多账号）", short: "CLI 与额度" },
+  { id: "vault", label: "API 渠道 & 多密钥池", short: "API 渠道" },
+  { id: "gateway", label: "路由与故障转移", short: "路由与故障转移" },
+  { id: "subagent", label: "子智能体闲置分流", short: "子智能体" },
+  { id: "usage", label: "用量账单", short: "用量账单" },
 ] as const;
 type UsageRange = "today" | "7d" | "month" | "all";
 
@@ -551,7 +546,19 @@ export function QuotaConsoleModal({
   const quotas = useAppStore((s) => s.quotas);
   const setQuotas = useAppStore((s) => s.setQuotas);
 
-  const [tab, setTab] = useState<QuotaTab>("quotas");
+  const entry = useAppStore((s) => s.quotaEntry);
+  const [selectedTab, setTab] = useState<QuotaTab>("quotas");
+  const tab = entry ?? selectedTab;
+  useEffect(() => {
+    if (open && entry) {
+      setTab(entry);
+      useAppStore.setState({ quotaEntry: undefined });
+    }
+  }, [open, entry]);
+  const switchPanel = (next: QuotaTab) => {
+    setTab(next);
+    document.getElementById(`${panelId}-tab-${next}`)?.focus();
+  };
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -580,6 +587,8 @@ export function QuotaConsoleModal({
 
   const [poolData, setPoolData] = useState<{ providers: any[]; presets: any[]; lockedCredentialStores?: unknown }>({ providers: [], presets: [] });
   const [gwStatus, setGwStatus] = useState<any>(null);
+  const [gatewayRead, setGatewayRead] = useState(false);
+  const [routingRead, setRoutingRead] = useState(false);
   const [schedTasks, setSchedTasks] = useState<any[]>([]);
   const [usageSummary, setUsageSummary] = useState<UsageSummaryView | null>(null);
   const [usageRange, setUsageRange] = useState<UsageRange>("month");
@@ -588,7 +597,6 @@ export function QuotaConsoleModal({
   const [snippetAgent, setSnippetAgent] = useState<"claude" | "codex" | "gemini" | "opencode">("claude");
   const [snippetText, setSnippetText] = useState("");
   const [rotatedToken, setRotatedToken] = useState<string | null>(null);
-  const [gatewayPortDraft, setGatewayPortDraft] = useState("7790");
 
   // Auto-Pick failover group draft
   const [groupIdDraft, setGroupIdDraft] = useState("");
@@ -623,14 +631,19 @@ export function QuotaConsoleModal({
     const request = new AbortController();
     overviewRequest.current = request;
     setLoadError(null);
+    setGatewayRead(false);
+    setRoutingRead(false);
     const requestData = async <T,>(path: string, update: (value: T) => void) => {
       const value = await apiFetch<T>(path, { signal: request.signal });
-      if (!request.signal.aborted && value) update(value);
+      if (request.signal.aborted) return;
+      if (value == null) throw new Error("未收到配置");
+      update(value);
     };
     const results = await Promise.allSettled([
       requestData<{ instances: ProviderInstanceSummary[] }>("/api/provider-instances", (value) => setInstances(value.instances ?? [])),
       requestData<UnifiedQuotaData>("/api/quotas/unified", setQuotas),
       requestData<any>("/api/subagent-routing", (routeRes) => {
+        if (routeRes?.mode !== "role" && routeRes?.mode !== "idle-first") throw new Error("分流配置格式不正确");
         setRouting({
           mode: routeRes.mode === "role" ? "role" : "idle-first",
           poolTags: Array.isArray(routeRes.poolTags) ? routeRes.poolTags.join(", ") : "",
@@ -641,15 +654,18 @@ export function QuotaConsoleModal({
           leaseTimeoutMs: Number(routeRes.leaseTimeoutMs ?? 300000),
           maxFailoverAttempts: Number(routeRes.maxFailoverAttempts ?? 3),
         });
+        setRoutingRead(true);
       }),
       requestData<{ providers: any[]; presets: any[] }>("/api/pool", (value) => {
-        setPoolData(value);
+        if (!Array.isArray(value?.providers)) throw new Error("无效的渠道列表");
+        setPoolData({ ...value, presets: Array.isArray(value.presets) ? value.presets : [] });
         const gatewayProviders = value.providers.filter((provider) => provider.gatewayEligible !== false);
         setCandProviderDraft((previous) => gatewayProviders.some((provider) => provider.id === previous) ? previous : gatewayProviders[0]?.id ?? "");
       }),
       requestData<any>("/api/gateway/status", (value) => {
+        if (!Array.isArray(value?.autoPickGroups)) throw new Error("路由组配置格式不正确");
         setGwStatus(value);
-        if (value.port !== undefined) setGatewayPortDraft(String(value.port));
+        setGatewayRead(true);
       }),
       requestData<{ tasks: any[] }>("/api/scheduler/tasks", (value) => setSchedTasks(value.tasks ?? [])),
     ]);
@@ -768,6 +784,7 @@ export function QuotaConsoleModal({
 
   const saveSubagentRouting = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!routingRead || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -832,14 +849,15 @@ export function QuotaConsoleModal({
   };
 
   const toggleGateway = async (patch: Record<string, unknown>) => {
+    if (!gatewayRead || busy) return;
     setBusy(true);
     setError(null);
     try {
       const next = await apiFetch("/api/gateway/config", { method: "PATCH", body: JSON.stringify(patch) });
       setGwStatus(next);
-      setNotice("本地统一网关配置已更新");
+      setNotice("路由配置已更新");
     } catch (err: any) {
-      setError(err?.message || "网关更新失败");
+      setError(err?.message || "路由配置更新失败");
     } finally {
       setBusy(false);
     }
@@ -866,12 +884,13 @@ export function QuotaConsoleModal({
 
   const saveAutoPickGroup = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!gatewayRead || busy || !Array.isArray(gwStatus?.autoPickGroups)) return;
     const id = groupIdDraft.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "");
     if (!id) {
       setError("请输入故障转移路由组 ID（如 coding-auto）");
       return;
     }
-    const existing: AutoPickGroup[] = Array.isArray(gwStatus?.autoPickGroups) ? gwStatus.autoPickGroups : [];
+    const existing: AutoPickGroup[] = gwStatus.autoPickGroups;
     const nextGroups = [
       ...existing.filter((g) => g.id !== id),
       { id, name: id, strategy: groupStrategyDraft, candidates: groupCandidatesDraft },
@@ -895,7 +914,8 @@ export function QuotaConsoleModal({
   };
 
   const removeAutoPickGroup = async (id: string) => {
-    const existing: AutoPickGroup[] = Array.isArray(gwStatus?.autoPickGroups) ? gwStatus.autoPickGroups : [];
+    if (!gatewayRead || busy || !Array.isArray(gwStatus?.autoPickGroups)) return;
+    const existing: AutoPickGroup[] = gwStatus.autoPickGroups;
     const nextGroups = existing.filter((g) => g.id !== id);
     await toggleGateway({ autoPickGroups: nextGroups });
   };
@@ -1033,36 +1053,16 @@ export function QuotaConsoleModal({
       title="Code 算力舱与额度 (Ctrl+U)"
       maxWidth="max-w-5xl"
     >
-      <div className="mb-6 grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-4" data-testid="quota-kpi-strip">
-        <div className="min-w-0">
-          <div className="text-[11px] text-[var(--fg-3)]">算力源</div>
-          <div className="mt-1 text-[13px] font-semibold tabular-nums text-[var(--fg)]">
-            {instances.length} CLI · {poolData.providers.length} 渠道
-          </div>
-          <div className="mt-0.5 text-[11px] text-[var(--fg-2)] tabular-nums">{healthyCount === undefined ? "额度尚未读取" : `${healthyCount} 个账号可用`}</div>
-        </div>
-        <div className="min-w-0">
-          <div className="flex items-center justify-between text-[11px] text-[var(--fg-3)]">
-            <span>Crane 网关</span>
-            <span className={`h-1.5 w-1.5 rounded-full ${gwStatus?.running ? "bg-[var(--ok)]" : "bg-[var(--fg-3)]"}`} />
-          </div>
-          <div className="mt-1 truncate font-mono text-[12px] font-semibold text-[var(--fg)]">
-            {!gwStatus ? "尚未读取" : gwStatus.running ? `127.0.0.1:${gwStatus.actualPort}` : "独立网关未启动"}
-          </div>
-          {gwStatus && <div className="mt-0.5 text-[11px] text-[var(--fg-2)]">{gwStatus.maskingEnabled ? "PII/密钥脱敏开启" : "脱敏已关闭"}</div>}
-        </div>
-        <div className="min-w-0">
-          <div className="text-[11px] text-[var(--fg-3)]">用量与缓存命中</div>
-          <div className="mt-1 text-[13px] font-semibold tabular-nums text-[var(--fg)]">
-            {usageSummary ? `${fmtCompactNum(totalTokens)} tok` : "—"}
-          </div>
-          {usageSummary && <div className="mt-0.5 text-[11px] text-[var(--fg-2)] tabular-nums">
-            缓存命中 {cachePct}%{usageSummary?.totals?.cost ? ` · $${usageSummary.totals.cost.toFixed(2)}` : ""}
-          </div>}
-        </div>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11px] text-[var(--fg-3)]">
-            <span>路由与租约</span>
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums empty:hidden text-[var(--fg-2)]" data-testid="quota-kpi-strip">
+        {(instances.length > 0 || poolData.providers.length > 0 || Boolean(healthyCount)) && <>
+          <span>{instances.length} CLI · {poolData.providers.length} 渠道</span>
+          <span>{healthyCount === undefined ? "额度尚未读取" : `${healthyCount} 个账号可用`}</span>
+        </>}
+        {gwStatus?.maskingEnabled === false && <span className="text-[var(--warn)]">脱敏已关闭</span>}
+        {gwStatus?.running && <span>独立端口运行中 · {gwStatus.actualPort}</span>}
+        {totalTokens > 0 && <span>{fmtCompactNum(totalTokens)} tok · 缓存命中 {cachePct}%{usageSummary?.totals?.cost ? ` · $${usageSummary.totals.cost.toFixed(2)}` : ""}</span>}
+        {(autoGroups.length > 0 || activeLeases > 0) && <span>{autoGroups.length} 路由组 · 租约 {activeLeases}</span>}
+        {poolData.providers.length > 0 && (
             <ConfirmActionButton
               disabled={busy}
               ariaLabel="清除全部渠道冷却"
@@ -1083,16 +1083,11 @@ export function QuotaConsoleModal({
             >
               清除冷却
             </ConfirmActionButton>
-          </div>
-          <div className="mt-1 text-[13px] font-semibold tabular-nums text-[var(--fg)]">
-            {autoGroups.length} 路由组 · 租约 {activeLeases}
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Single-row underline tablist + Refresh */}
       <div className="mb-5 flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap" role="tablist" aria-label="额度与路由视图"
+        <div className="grid min-w-0 flex-1 grid-cols-3 items-center gap-1 sm:flex sm:flex-wrap" role="tablist" aria-label="额度与路由视图"
           onKeyDown={(event) => {
             const current = QUOTA_TABS.findIndex((item) => item.id === tab);
             const last = QUOTA_TABS.length - 1;
@@ -1105,7 +1100,6 @@ export function QuotaConsoleModal({
             event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
           }}>
           {QUOTA_TABS.map((t) => {
-            const Icon = t.icon;
             const active = tab === t.id;
             return (
               <button
@@ -1118,25 +1112,25 @@ export function QuotaConsoleModal({
                 tabIndex={active ? 0 : -1}
                 aria-selected={active}
                 onClick={() => setTab(t.id)}
-                className={`relative inline-flex shrink-0 items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium transition-colors ${
+                className={`relative inline-flex min-w-0 items-center justify-center px-1 py-2.5 text-center text-xs font-medium sm:shrink-0 sm:px-3.5 ${
                   active
                     ? "text-[var(--fg)] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-[var(--accent)]"
                     : "text-[var(--fg-2)] hover:text-[var(--fg)]"
                 }`}
               >
-                <Icon className="shrink-0" aria-hidden />
-                <span>{t.short}</span>
+                {t.id === "gateway" ? <><span className="sm:hidden">路由</span><span className="hidden sm:inline">{t.short}</span></> : <span>{t.short}</span>}
               </button>
             );
           })}
         </div>
         <Button
           disabled={busy}
+          aria-label="探测并刷新全部" title="探测并刷新全部"
           onClick={refreshQuotas}
           size="sm" className="shrink-0"
         >
           <RefreshCw className={busy ? "crane-refreshing-icon" : undefined} />
-          <span>探测并刷新全部</span>
+          <span className="hidden md:inline">探测并刷新全部</span>
         </Button>
       </div>
 
@@ -1168,8 +1162,7 @@ export function QuotaConsoleModal({
               )} />
             ) : (
               <div className="py-3 text-xs">
-                <div className="font-semibold text-[var(--fg)]">快速接入本机额度与算力</div>
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button disabled={busy} onClick={refreshQuotas} variant="primary" size="sm">
                     <RefreshCw />
                     <span>探测本机 CLI 额度</span>
@@ -1200,6 +1193,7 @@ export function QuotaConsoleModal({
               </select>
               <input
                 type="text"
+                aria-label="实例备注名"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="实例备注名 (如 Claude 副号)"
@@ -1207,16 +1201,17 @@ export function QuotaConsoleModal({
               />
               <input
                 type="text"
+                aria-label="标签"
                 value={newTags}
                 onChange={(e) => setNewTags(e.target.value)}
                 placeholder="标签 (main, subagent-idle)"
                 className="crane-field min-w-0"
               />
-              <Button type="submit" disabled={busy} variant="primary" className="shrink-0 whitespace-nowrap">
+              <PurposePicker className="sm:col-span-2 lg:col-span-4" value={newPurpose} error={newPurposeError} onChange={(p) => { setNewPurpose(p); setNewPurposeError(""); }} />
+              <Button type="submit" disabled={busy} variant="primary" className="shrink-0 whitespace-nowrap sm:col-span-2 lg:col-span-1 lg:col-start-4 lg:row-start-1">
                 <Plus />
                 <span>新建隔离账号</span>
               </Button>
-              <PurposePicker className="sm:col-span-2 lg:col-span-4" value={newPurpose} error={newPurposeError} onChange={(p) => { setNewPurpose(p); setNewPurposeError(""); }} />
             </form>
 
             <VirtualList items={instances} itemKey={instanceKey} label="CLI 账号" estimate={72} renderItem={(inst) => (
@@ -1304,47 +1299,20 @@ export function QuotaConsoleModal({
       {tab === "vault" && (
         <div className="space-y-4">
           <div className="crane-section-card space-y-3.5" data-testid="compute-api-channels">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Key className="text-[var(--fg-2)]" />
-                <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">API 渠道与多密钥池</h3>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {QUICK_VAULT_BRANDS.map((b) => {
-                const active = vaultPreset === b.id;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setVaultPreset(b.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] ${
-                      active
-                        ? "bg-[var(--cr-fill-2)] font-medium text-[var(--fg)]"
-                        : "bg-[var(--cr-fill)] text-[var(--fg-2)] hover:text-[var(--fg)]"
-                    }`}
-                  >
-                    <VendorBrandIcon idOrName={b.id} size={14} framed={false} />
-                    <span>{b.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <form noValidate onSubmit={addVaultProvider} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(160px,1.1fr)_1fr_1fr_auto]">
+            <form noValidate onSubmit={addVaultProvider} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(150px,1.1fr)_minmax(0,1fr)_minmax(0,1fr)]">
               <select
                 aria-label="选择 API 渠道预设"
                 value={vaultPreset}
                 onChange={(e) => setVaultPreset(e.target.value)}
                 className="crane-select"
               >
-                {(poolData.presets.length ? poolData.presets : [{ id: "openai", name: "OpenAI" }, { id: "anthropic", name: "Anthropic" }, { id: "gemini", name: "Gemini" }, { id: "deepseek", name: "DeepSeek" }, { id: "custom", name: "Custom OpenAI-Compat" }]).map((p: any) => (
-                  <option key={p.id} value={p.id}>{p.name || p.id}</option>
+                {(poolData.presets.length ? poolData.presets : [...QUICK_VAULT_BRANDS.map(({ id, label }) => ({ id, name: label })), { id: "custom", name: "Custom OpenAI-Compat" }]).map((p: any) => (
+                  <option key={p.id} value={p.id}>{p.name || QUICK_VAULT_BRANDS.find((brand) => brand.id === p.id)?.label || p.id}</option>
                 ))}
               </select>
               <input
                 type="text"
+                aria-label="渠道别名"
                 value={vaultName}
                 onChange={(e) => setVaultName(e.target.value)}
                 placeholder="渠道别名 (可选)"
@@ -1352,18 +1320,14 @@ export function QuotaConsoleModal({
               />
               <input
                 type="password"
+                aria-label="API Key"
                 value={vaultKey}
                 onChange={(e) => setVaultKey(e.target.value)}
                 placeholder="API Key (sk-...)"
                 className="crane-field"
               />
-              <Button type="submit" disabled={busy} variant="primary">
-                <Plus />
-                <span>添加 API 渠道</span>
-              </Button>
-              <PurposePicker className="sm:col-span-4" value={vaultPurpose} error={vaultPurposeError} onChange={(p) => { setVaultPurpose(p); setVaultPurposeError(""); }} />
               {(showCustomUrl || vaultPreset === "custom" || vaultPreset === "ollama" || vaultBaseUrl.trim().length > 0) ? (
-                <div className="crane-pop-in space-y-1 sm:col-span-4">
+                <div className="crane-pop-in space-y-1 sm:col-span-3">
                   <div className="flex items-center gap-2">
                     <input
                       ref={vaultUrlRef}
@@ -1395,7 +1359,7 @@ export function QuotaConsoleModal({
                   <FieldError id={vaultUrlErrId} message={vaultUrlError} />
                 </div>
               ) : (
-                <div className="sm:col-span-4">
+                <div className="sm:col-span-3">
                   <button
                     type="button"
                     onClick={() => setShowCustomUrl(true)}
@@ -1405,6 +1369,10 @@ export function QuotaConsoleModal({
                   </button>
                 </div>
               )}
+              <div className="flex flex-col gap-3 sm:col-span-3 sm:flex-row sm:items-center sm:justify-between">
+                <PurposePicker value={vaultPurpose} error={vaultPurposeError} onChange={(p) => { setVaultPurpose(p); setVaultPurposeError(""); }} />
+                <Button type="submit" disabled={busy} variant="primary" className="shrink-0">添加 API 渠道</Button>
+              </div>
             </form>
 
             <LockedCredentialsReset stores={poolData.lockedCredentialStores} onReset={loadAll} />
@@ -1412,62 +1380,153 @@ export function QuotaConsoleModal({
           </div>
 
           {/* iter-1203：登录账号（订阅 / OAuth 登录）与 API Key 渠道分开显示 */}
-          <LoginAccountsSection count={loginProviders.length} onOpenCli={() => setTab("quotas")}><VirtualList items={loginProviders} itemKey={providerKey} renderItem={providerCard} estimate={104} label="登录账号" /></LoginAccountsSection>
+          <LoginAccountsSection count={loginProviders.length} onOpenCli={() => switchPanel("quotas")}><VirtualList items={loginProviders} itemKey={providerKey} renderItem={providerCard} estimate={104} label="登录账号" /></LoginAccountsSection>
         </div>
       )}
 
       {tab === "gateway" && (
         <div className="space-y-4">
-          {/* Local Unified Gateway */}
+          {/* Auto-Pick Failover Groups */}
+          <div className="crane-section-card space-y-4" data-testid="autopick-groups-card">
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">故障转移组</h3>
+            </div>
+
+            {autoGroups.length > 0 && (
+              <div className="space-y-2">
+                {autoGroups.map((grp) => (
+                  <div
+                    key={grp.id}
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-sm)] bg-[var(--cr-fill)] px-4 py-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="rounded-full bg-[var(--surface-2)] px-2.5 py-0.5 font-mono font-semibold text-[var(--fg)]">
+                          auto:{grp.id}
+                        </code>
+                        <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] text-[var(--fg-2)]">
+                          {GROUP_STRATEGIES.find((s) => s.value === grp.strategy)?.label ?? grp.strategy}
+                        </span>
+                      </div>
+                      <div className="truncate font-mono text-[11px] text-[var(--fg-3)]">
+                        {grp.candidates.length
+                          ? grp.candidates.map((c) => `${c.providerId}/${c.model}${c.credentialId ? `#${c.credentialId}` : ""}`).join("  →  ")
+                          : "自动覆盖所有已启用默认模型"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(`auto:${grp.id}`);
+                          setNotice(`已复制路由模型名 auto:${grp.id}`);
+                        }}
+                        size="sm"
+                      >
+                        复制模型名
+                      </Button>
+                      <ConfirmActionButton
+                        ariaLabel={`删除路由组 ${grp.id}`} disabled={!gatewayRead || busy}
+                        confirmLabel="确认删除"
+                        onConfirm={() => removeAutoPickGroup(grp.id)}
+                      >
+                        <Trash2 />
+                      </ConfirmActionButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!gatewayProviders.length && !autoGroups.length && !groupCandidatesDraft.length ? (
+              <Button size="sm" onClick={() => switchPanel("vault")}>添加 API 渠道</Button>
+            ) : (
+            <form noValidate onSubmit={saveAutoPickGroup} className="space-y-3 pt-2 text-xs">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(140px,1fr)_minmax(160px,1fr)]">
+                <input
+                  type="text"
+                  aria-label="路由组 ID"
+                  placeholder="路由组 ID（如 coding-auto）"
+                  value={groupIdDraft}
+                  onChange={(e) => setGroupIdDraft(e.target.value)}
+                  className="crane-field"
+                />
+                <select
+                  aria-label="路由组调度策略"
+                  value={groupStrategyDraft}
+                  onChange={(e) => setGroupStrategyDraft(e.target.value as AutoPickGroup["strategy"])}
+                  className="crane-select"
+                >
+                  {GROUP_STRATEGIES.map((s) => (
+                    <option key={s.value} value={s.value}>{s.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="候选渠道"
+                  value={candProviderDraft}
+                  onChange={(e) => setCandProviderDraft(e.target.value)}
+                  className="crane-select h-7 w-auto text-xs"
+                >
+                  {gatewayProviders.length === 0 && <option value="">请先添加共享 API 渠道</option>}
+                  {gatewayProviders.map((p: any) => (
+                    <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  aria-label="候选模型"
+                  placeholder="模型名（如 deepseek-chat）"
+                  value={candModelDraft}
+                  onChange={(e) => setCandModelDraft(e.target.value)}
+                  className="crane-field h-7 min-w-[min(160px,100%)] flex-1 text-xs"
+                />
+                <Button
+                  disabled={!candProviderDraft || !candModelDraft.trim()}
+                  onClick={() => {
+                    setGroupCandidatesDraft((prev) => [
+                      ...prev,
+                      { providerId: candProviderDraft, model: candModelDraft.trim(), priority: prev.length + 1 },
+                    ]);
+                    setCandModelDraft("");
+                  }}
+                  size="sm"
+                >
+                  加入转移链
+                </Button>
+              </div>
+
+              {groupCandidatesDraft.length > 0 && (
+                <AutoPickMemberList members={groupCandidatesDraft} providers={gatewayProviders} onChange={setGroupCandidatesDraft} />
+              )}
+              <Button type="submit" disabled={!gatewayRead || busy || !groupIdDraft.trim()} variant="primary" size="sm">
+                保存路由组
+              </Button>
+            </form>
+            )}
+          </div>
+
           <div className="crane-section-card space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <Network className="text-[var(--fg-2)]" />
-                <div className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">Crane 本地网关</div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
                 <label className="inline-flex items-center gap-1.5 text-xs text-[var(--fg)]">
                   <input
                     type="checkbox"
-                    checked={Boolean(gwStatus?.maskingEnabled)}
+                    disabled={!gatewayRead || busy} checked={Boolean(gwStatus?.maskingEnabled)}
                     onChange={(e) => void toggleGateway({ maskingEnabled: e.target.checked })}
                   />
                   <Shield className="text-[var(--ok)]" />
                   <span>流式隐私脱敏</span>
                 </label>
-                <div className="inline-flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    aria-label="独立网关端口"
-                    value={gatewayPortDraft}
-                    onChange={(e) => setGatewayPortDraft(e.target.value)}
-                    className="crane-field h-7 w-20 text-xs tabular-nums"
-                  />
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      const p = Number(gatewayPortDraft);
-                      if (Number.isInteger(p) && p > 0 && p <= 65535) void toggleGateway({ port: p });
-                    }}
-                    size="sm"
-                  >
-                    设端口
-                  </Button>
-                </div>
-                <Button
-                  disabled={busy}
-                  onClick={() => void toggleGateway({ enabled: !gwStatus?.enabled })}
-                  variant={gwStatus?.enabled ? "secondary" : "primary"}
-                  size="sm"
-                  className={gwStatus?.enabled ? "font-medium text-[var(--fg)]" : undefined}
-                >
-                  {gwStatus?.running ? `运行中 :${gwStatus.actualPort}` : gwStatus?.enabled ? "已启用" : "启用本地网关"}
-                </Button>
-              </div>
+              {(gwStatus?.enabled || gwStatus?.running) && <ConfirmActionButton
+                disabled={!gatewayRead || busy} ariaLabel="关闭独立端口" confirmLabel="确认关闭独立端口"
+                onConfirm={() => toggleGateway({ enabled: false })}>
+                关闭独立端口 {gwStatus.actualPort ?? gwStatus.port}
+              </ConfirmActionButton>}
             </div>
 
+            <details className="space-y-3 text-xs">
+              <summary className="cursor-pointer py-2">外部客户端接入</summary>
             {gwStatus && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] bg-[var(--cr-fill)] px-4 py-3 text-xs">
                 <div className="font-mono text-[11px] text-[var(--fg-2)]">
@@ -1554,10 +1613,12 @@ export function QuotaConsoleModal({
               </div>
             )}
 
+            </details>
+
             {schedTasks.length > 0 && (
               <div className="space-y-2.5 pt-2">
                 <div className="text-xs font-semibold text-[var(--fg)]">
-                  后台节拍器任务（Quota 探测 · 每日签到保活 · 缓存预热）
+                  后台任务
                 </div>
                 <div className="space-y-2">
                   {schedTasks.map((tk: any) => (
@@ -1618,124 +1679,6 @@ export function QuotaConsoleModal({
             )}
           </div>
 
-          {/* Auto-Pick Failover Groups */}
-          <div className="crane-section-card space-y-4" data-testid="autopick-groups-card">
-            <div className="flex items-center gap-2.5">
-              <GitBranch className="text-[var(--fg-2)]" />
-              <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg)]">跨渠道故障转移组（Auto-Pick Groups）</h3>
-            </div>
-
-            {autoGroups.length > 0 && (
-              <div className="space-y-2">
-                {autoGroups.map((grp) => (
-                  <div
-                    key={grp.id}
-                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-sm)] bg-[var(--cr-fill)] px-4 py-3 text-xs"
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <code className="rounded-full bg-[var(--surface-2)] px-2.5 py-0.5 font-mono font-semibold text-[var(--fg)]">
-                          auto:{grp.id}
-                        </code>
-                        <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11px] text-[var(--fg-2)]">
-                          {GROUP_STRATEGIES.find((s) => s.value === grp.strategy)?.label ?? grp.strategy}
-                        </span>
-                      </div>
-                      <div className="truncate font-mono text-[11px] text-[var(--fg-3)]">
-                        {grp.candidates.length
-                          ? grp.candidates.map((c) => `${c.providerId}/${c.model}${c.credentialId ? `#${c.credentialId}` : ""}`).join("  →  ")
-                          : "自动覆盖所有已启用默认模型"}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(`auto:${grp.id}`);
-                          setNotice(`已复制路由模型名 auto:${grp.id}`);
-                        }}
-                        size="sm"
-                      >
-                        复制模型名
-                      </Button>
-                      <ConfirmActionButton
-                        ariaLabel={`删除路由组 ${grp.id}`}
-                        confirmLabel="确认删除"
-                        onConfirm={() => removeAutoPickGroup(grp.id)}
-                      >
-                        <Trash2 />
-                      </ConfirmActionButton>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <form noValidate onSubmit={saveAutoPickGroup} className="space-y-3 pt-2 text-xs">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(140px,1fr)_minmax(160px,1fr)_auto]">
-                <input
-                  type="text"
-                  aria-label="路由组 ID"
-                  placeholder="路由组 ID（如 coding-auto）"
-                  value={groupIdDraft}
-                  onChange={(e) => setGroupIdDraft(e.target.value)}
-                  className="crane-field"
-                />
-                <select
-                  aria-label="路由组调度策略"
-                  value={groupStrategyDraft}
-                  onChange={(e) => setGroupStrategyDraft(e.target.value as AutoPickGroup["strategy"])}
-                  className="crane-select"
-                >
-                  {GROUP_STRATEGIES.map((s) => (
-                    <option key={s.value} value={s.value}>{s.label}</option>
-                  ))}
-                </select>
-                <Button type="submit" disabled={busy || !groupIdDraft.trim()} variant="primary" size="sm">
-                  <Plus />
-                  <span>保存路由组</span>
-                </Button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  aria-label="候选渠道"
-                  value={candProviderDraft}
-                  onChange={(e) => setCandProviderDraft(e.target.value)}
-                  className="crane-select h-7 w-auto text-xs"
-                >
-                  {gatewayProviders.length === 0 && <option value="">请先添加共享 API 渠道</option>}
-                  {gatewayProviders.map((p: any) => (
-                    <option key={p.id} value={p.id}>{p.name} ({p.id})</option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  aria-label="候选模型"
-                  placeholder="模型名（如 deepseek-chat）"
-                  value={candModelDraft}
-                  onChange={(e) => setCandModelDraft(e.target.value)}
-                  className="crane-field h-7 min-w-[min(160px,100%)] flex-1 text-xs"
-                />
-                <Button
-                  disabled={!candProviderDraft || !candModelDraft.trim()}
-                  onClick={() => {
-                    setGroupCandidatesDraft((prev) => [
-                      ...prev,
-                      { providerId: candProviderDraft, model: candModelDraft.trim(), priority: prev.length + 1 },
-                    ]);
-                    setCandModelDraft("");
-                  }}
-                  size="sm"
-                >
-                  加入转移链
-                </Button>
-              </div>
-
-              {groupCandidatesDraft.length > 0 && (
-                <AutoPickMemberList members={groupCandidatesDraft} providers={gatewayProviders} onChange={setGroupCandidatesDraft} />
-              )}
-            </form>
-          </div>
         </div>
       )}
 
@@ -1811,7 +1754,7 @@ export function QuotaConsoleModal({
             </label>
           </div>
 
-          <Button type="submit" disabled={busy} variant="primary">
+          <Button type="submit" disabled={!routingRead || busy} variant="primary">
             保存子智能体分流策略
           </Button>
         </form>

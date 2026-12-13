@@ -48,31 +48,37 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); rmSync(home, { recursive: true, force: true }); });
 
-const stat = (label: string) => screen.getByLabelText("Bot 算力舱概况").querySelectorAll(".crane-botpool-stat")[["账号", "已登录", "绑定代理"].indexOf(label)]?.querySelector("b")?.textContent;
+const emptyPool = async () => {
+  await screen.findByRole("heading", { name: "还没有平台登录账号" });
+  expect(useAppStore.getState().botPoolSummary).toMatchObject({ totalAccounts: 0, signedIn: 0 });
+  expect(within(screen.getByTestId("bot-pool")).queryAllByRole("listitem")).toHaveLength(0);
+};
+const poolRows = () => within(screen.getByTestId("bot-pool")).getAllByRole("listitem");
 const cookieHint: PlatformLoginDriver = { kind: "mock", open: async () => ({ signedIn: true, windowClosed: true }) };
 
 describe("R2 · Bot 算力舱 account count follows the real state chain", () => {
   it("cookie hint alone never counts: pending until confirmed, then UI = store = 1", async () => {
     useAppStore.setState({ botPoolOpen: true });
     render(<BotPoolModal driver={cookieHint} />);
-    await waitFor(() => expect(stat("账号")).toBe("0"));
-    fireEvent.click(screen.getAllByRole("button", { name: "登录平台账号" })[0]);
+    await emptyPool();
+    fireEvent.click(screen.getByRole("button", { name: "登录平台账号" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /登录窗口/ })); });
     expect(await screen.findByRole("button", { name: "确认已登录" })).toBeInTheDocument();
     expect(store.list().map((a) => a.status)).toEqual(["pending"]);
     expect(store.summary().totalAccounts).toBe(0);
     expect(calls.some((c) => c.includes("/complete"))).toBe(false);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "确认已登录" })); });
-    await waitFor(() => expect(stat("已登录")).toBe("1"));
-    expect(stat("账号")).toBe(String(store.summary().totalAccounts));
+    await waitFor(() => expect(poolRows().filter((row) => row.textContent?.includes("已登录"))).toHaveLength(1));
+    expect(poolRows()).toHaveLength(store.summary().totalAccounts);
+    expect(screen.getByTestId("bot-pool").querySelector(".crane-botpool-stat")).toBeNull();
     expect(useAppStore.getState().botPoolSummary).toMatchObject({ totalAccounts: 1, signedIn: 1 });
   });
 
   it("「没有登录」 and closing without cookies both drop the reservation; nothing is counted", async () => {
     useAppStore.setState({ botPoolOpen: true });
     const { unmount } = render(<BotPoolModal driver={cookieHint} />);
-    await waitFor(() => expect(stat("账号")).toBe("0"));
-    fireEvent.click(screen.getAllByRole("button", { name: "登录平台账号" })[0]);
+    await emptyPool();
+    fireEvent.click(screen.getByRole("button", { name: "登录平台账号" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /登录窗口/ })); });
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "没有登录" })); });
     await waitFor(() => expect(store.list()).toHaveLength(0));
@@ -86,8 +92,8 @@ describe("R2 · Bot 算力舱 account count follows the real state chain", () =>
   it("leaving the panel while the confirmation is open discards the pending account", async () => {
     useAppStore.setState({ botPoolOpen: true });
     const { unmount } = render(<BotPoolModal driver={cookieHint} />);
-    await waitFor(() => expect(stat("账号")).toBe("0"));
-    fireEvent.click(screen.getAllByRole("button", { name: "登录平台账号" })[0]);
+    await emptyPool();
+    fireEvent.click(screen.getByRole("button", { name: "登录平台账号" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /登录窗口/ })); });
     await screen.findByRole("button", { name: "确认已登录" });
     unmount();
@@ -98,7 +104,7 @@ describe("R2 · Bot 算力舱 account count follows the real state chain", () =>
     const bot = { id: "g1", kind: "platform", presetId: "grok", name: "Grok Bot", transport: "webview" } as any;
     useAppStore.setState({ botPoolOpen: true });
     render(<><BotAccountsSection bot={bot} driver={cookieHint} /><BotPoolModal /></>);
-    await waitFor(() => expect(stat("账号")).toBe("0"));
+    await emptyPool();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "登录账号" })); });
     const group = await screen.findByRole("group", { name: "确认登录" });
     expect(screen.queryByText("登录窗口已关闭，没有检测到登录")).toBeNull();
@@ -106,7 +112,7 @@ describe("R2 · Bot 算力舱 account count follows the real state chain", () =>
     expect(store.summary()).toMatchObject({ totalAccounts: 1, signedIn: 1 });
     // what App does on the server's bot_accounts_updated event
     act(() => { useAppStore.getState().requestWorkspaceRefresh(); });
-    await waitFor(() => expect(stat("已登录")).toBe("1"));
+    await waitFor(() => expect(poolRows().filter((row) => row.textContent?.includes("已登录"))).toHaveLength(1));
     expect(screen.getByText("1 个已登录")).toBeInTheDocument();
   });
 });

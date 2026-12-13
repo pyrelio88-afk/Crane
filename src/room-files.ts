@@ -6,9 +6,11 @@
  *  - BX-R03 / BX-S07：成员会话索引同时覆盖 rooms/ 与回收区 rooms-trash/，删除的群聊的成员会话不会以单聊形式冒出来；
  *  - BX-R11：两个文件成对搬移，任一步失败就把已搬的搬回去；EPERM/EBUSY/EACCES 短退避重试（与 writeJsonAtomic 一致）。
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, renameSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { appendJsonlText } from "./fs/append-line.ts";
+import { writeJsonAtomic } from "./fs/atomic.ts";
 
 export const ROOM_ID = /^[\w-]+$/;
 const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -87,6 +89,68 @@ export function appendTranscript(path: string, entry: unknown) {
   appendJsonlText(path, JSON.stringify(entry) + "\n");
 }
 
+const historyUnavailable = () => Object.assign(new Error("无法核对群聊记录，请检查原存档后重试。"), { status: 409 });
+const EMPTY_LOG = createHash("sha256").digest("hex");
+
+/** A new room has no file (null). A zero-byte file has its own digest. Never treat an I/O error
+ * as either. Validate records when establishing a witness; later checks only stream the bytes. */
+function transcriptDigest(path: string, validate: boolean, lastId?: number): string | null {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat && lastId === undefined) return null;
+  if (!stat?.isFile()) throw historyUnavailable();
+  const fd = openSync(path, "r");
+  try {
+    const hash = createHash("sha256"), buffer = Buffer.allocUnsafe(65536);
+    const decoder = validate ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }) : undefined;
+    let tail = "", bytes = 0, last: number | undefined;
+    const check = (line: string) => {
+      if (!line) return;
+      const entry = JSON.parse(line);
+      if (!Number.isSafeInteger(entry?.id) || entry.id < 1 || typeof entry.text !== "string" || typeof entry.from !== "string") throw historyUnavailable();
+      last = entry.id;
+    };
+    for (let n; (n = readSync(fd, buffer)) > 0;) {
+      const chunk = buffer.subarray(0, n);
+      hash.update(chunk);
+      bytes += n;
+      if (decoder) {
+        const lines = decoder.decode(chunk, { stream: true }).split("\n");
+        lines[0] = tail + lines[0];
+        tail = lines.pop()!;
+        lines.forEach(check);
+      }
+    }
+    if (decoder) check(tail + decoder.decode());
+    if (bytes !== stat.size || (validate && bytes && !last) || (lastId !== undefined && last !== lastId)) throw historyUnavailable();
+    return hash.digest("hex");
+  } finally { closeSync(fd); }
+}
+
+/** Called before the project receipt or any moves. A cached last entry must still be on disk. */
+export function captureRoomTranscript(dir: string, id: string, lastId?: number) {
+  try { return transcriptDigest(join(dir, id + ".jsonl"), true, lastId); }
+  catch { throw historyUnavailable(); }
+}
+
+export type RoomRestore = {
+  projectId: string; generation: string; transcriptSha256?: string | null; reviewedSha256?: string;
+  /** Verify the same deletion as bulk recovery, but consume it without filing the Room. */
+  unfiled?: { title: string };
+};
+export type ArchivedRoom = { title?: string; projectId?: string; unfiledFrom?: { projectId: string; generation?: string; transcriptSha256?: string | null } };
+
+/** The same check drives the recovery list and the final move, including individual restore.
+ * Early v2 receipts didn't record a witness: require a readable, nonempty transcript and
+ * bind its observed bytes to the review. Absence alone cannot prove the room was empty. */
+export function checkRoomTranscript(dir: string, trash: string, id: string, expected?: string | null) {
+  try {
+    if (lstatSync(join(dir, id + ".jsonl"), { throwIfNoEntry: false })) throw historyUnavailable();
+    const digest = transcriptDigest(join(trash, id + ".jsonl"), expected === undefined);
+    if (expected !== undefined ? digest !== expected : !digest || digest === EMPTY_LOG) throw historyUnavailable();
+    return digest;
+  } catch { throw historyUnavailable(); }
+}
+
 function renameRetry(from: string, to: string) {
   for (let attempt = 0; ; attempt++) {
     try { renameSync(from, to); return; } catch (e: any) {
@@ -96,12 +160,12 @@ function renameRetry(from: string, to: string) {
   }
 }
 
-/** Move files in order (missing sources are skipped); on a failure the ones already moved go back, then it throws. */
-export function moveTogether(moves: Array<[from: string, to: string]>) {
+/** Move files in order. A verified restore requires every selected source; failed moves roll back. */
+export function moveTogether(moves: Array<[from: string, to: string]>, required = false) {
   const done: Array<[string, string]> = [];
   try {
     for (const [from, to] of moves) {
-      if (!existsSync(from)) continue;
+      if (!required && !existsSync(from)) continue;
       if (existsSync(to)) throw Object.assign(new Error(`${to} already exists`), { status: 409 });
       renameRetry(from, to);
       done.push([from, to]);
@@ -109,6 +173,43 @@ export function moveTogether(moves: Array<[from: string, to: string]>) {
   } catch (problem) {
     for (const [from, to] of done.reverse()) try { renameRetry(to, from); } catch { /* left where it is; the error below names the step */ }
     throw problem;
+  }
+}
+
+/** A room may be restored on its own and then deleted again. Consume the project receipt on
+ * EVERY restore, so a former parent can never take the next trash entry (even unchanged). */
+export function restoreRoomFiles(dir: string, trash: string, id: string, expected?: RoomRestore) {
+  const metaPath = join(dir, `${id}.json`), trashPath = join(trash, `${id}.json`);
+  if (!existsSync(trashPath)) throw Object.assign(new Error(`no deleted room ${id}`), { status: 404 });
+  if (existsSync(metaPath)) throw Object.assign(new Error(`room ${id} already exists`), { status: 409 });
+  if (expected?.unfiled && (!lstatSync(trashPath).isFile() || lstatSync(metaPath, { throwIfNoEntry: false }))) throw historyUnavailable();
+  const meta = readRoomMeta<ArchivedRoom>(trashPath, id);
+  if (expected?.unfiled && (expected.transcriptSha256 === undefined || meta.title !== expected.unfiled.title || meta.projectId !== undefined)) {
+    throw historyUnavailable();
+  }
+  const receipt = meta.unfiledFrom;
+  if (expected && (meta.projectId || !receipt || receipt.projectId !== expected.projectId || receipt.generation !== expected.generation
+    || receipt.transcriptSha256 !== expected.transcriptSha256)) {
+    throw Object.assign(new Error("这不是原项目删除时的会话"), { status: 409 });
+  }
+  const log = join(trash, id + ".jsonl"), destination = join(dir, id + ".jsonl");
+  const digest = receipt?.generation
+    ? checkRoomTranscript(dir, trash, id, expected?.reviewedSha256 ?? receipt.transcriptSha256)
+    : undefined;
+  mkdirSync(dir, { recursive: true });
+  const present: Array<[string, string]> = [[trashPath, metaPath]];
+  if (digest === undefined ? existsSync(log) : digest !== null) present.unshift([log, destination]);
+  moveTogether(present, true); // BX-R11: transcript first
+  if (receipt?.generation) {
+    delete receipt.generation;
+    delete receipt.transcriptSha256;
+    if (expected && !expected.unfiled) meta.projectId = expected.projectId;
+    try {
+      // Do not consume the receipt for a file that changed during a move or retry.
+      if (transcriptDigest(destination, false) !== digest) throw historyUnavailable();
+      writeJsonAtomic(metaPath, meta);
+    }
+    catch (problem) { moveTogether(present.reverse().map(([from, to]) => [to, from])); throw problem; }
   }
 }
 

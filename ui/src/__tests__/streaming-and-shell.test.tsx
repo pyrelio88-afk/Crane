@@ -484,7 +484,7 @@ describe("Global Store, Dual-Mode TopBar & Overlay Tracking", () => {
       />,
     );
 
-    const searchInput = await screen.findByPlaceholderText(/输入关键字检索全部对话/);
+    const searchInput = await screen.findByRole("combobox", { name: "搜索对话或命令" });
     fireEvent.change(searchInput, { target: { value: "Hermes Search" } });
 
     const hitRow = await screen.findByText("Hermes Search Match");

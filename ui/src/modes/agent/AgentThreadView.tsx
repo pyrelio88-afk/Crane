@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDown, BookmarkPlus, Check, ChevronRight, Code2, FileCheck, FoldVertical, GitBranch, Image, ListChecks, Undo2, X, GitCommitVertical } from "../../components/Icons.tsx";
+import { ArrowDown, BookmarkPlus, Check, ChevronRight, GitPullRequest, Network, FileCheck, FoldVertical, GitBranch, Image, ListChecks, Undo2, X, GitCommitVertical } from "../../components/Icons.tsx";
 import { apiFetch, getStoredToken } from "../../lib/api.ts";
 import { InlineBanner } from "../../components/InlineFeedback.tsx";
 import { CopyReplyButton } from "../../components/VoiceCaretButton.tsx";
@@ -43,10 +43,10 @@ interface Preview { id: string; label: string; patch: string; currentTreeSha?: s
 interface CheckpointList { checkpoints: Checkpoint[]; previousTurn?: Checkpoint }
 
 const CODE_STARTER_PROMPTS = [
-  "审阅当前改动并指出潜在隐患",
-  "排查并修复失败的单元测试",
-  "梳理核心模块结构与关键入口",
-  "列出发布前验收清单",
+  { prompt: "审阅当前改动并指出潜在隐患", Icon: GitPullRequest },
+  { prompt: "排查并修复失败的单元测试", Icon: FileCheck },
+  { prompt: "梳理核心模块结构与关键入口", Icon: Network },
+  { prompt: "列出发布前验收清单", Icon: ListChecks },
 ] as const;
 
 export function AgentThreadView({ thread, events, projectName, actionButtons, branchBar, gitActions, running, onCheckpointCaptured, locateEventId, onLocated, onPickStarter }: {
@@ -99,6 +99,8 @@ export function AgentThreadView({ thread, events, projectName, actionButtons, br
     if (event.type === "assistant") return Boolean(event.liveTurnId || event.text?.trim() || event.reasoning?.trim());
     return ["user", "handoff_compacted", "tool_call", "error", "plan", "todo"].includes(event.type);
   });
+  const starting = !visible.length;
+  const title = thread.title || "新线程";
   const { showToBottom, scrollToBottom } = useDeterministicScroll(
     scrollRef,
     `${thread.key}:${visible.at(-1)?.id}:${visible.length}`,
@@ -136,10 +138,10 @@ export function AgentThreadView({ thread, events, projectName, actionButtons, br
 
   return (
     <div className="crane-thread-surface relative flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} tabIndex={-1} className="crane-thread-scroll crane-stream-log flex-1 outline-none">
+      <div ref={scrollRef} tabIndex={-1} className="crane-thread-scroll crane-stream-log flex-1 outline-none" data-starting={starting}>
       <header className="crane-thread-toolbar" aria-label="线程工具栏">
         <div className="crane-thread-heading min-w-0 flex-1">
-          <h1 className="crane-thread-title truncate" title={thread.title}>{thread.title || "新线程"}</h1>
+          {!starting && <h1 className="crane-thread-title truncate" title={thread.title}>{title}</h1>}
           {branchBar ?? ((projectName || thread.worktree) && <div className="flex items-center gap-2 truncate text-[12px] text-[var(--fg-2)]" title={thread.worktree?.worktreePath}>
             {projectName}
             {thread.worktree && <span className="inline-flex items-center gap-1 truncate">
@@ -237,18 +239,17 @@ export function AgentThreadView({ thread, events, projectName, actionButtons, br
         </div>}
       </section>}
         <div className="crane-transcript mx-auto max-w-[760px] space-y-6">
-          {!visible.length && <div className="crane-empty-hero mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
-            <Code2 className="text-[var(--fg-2)]" />
-            <h2 className="crane-empty-title text-[16px] font-semibold tracking-[-0.02em]">想做什么改动？</h2>
-            <div className="crane-starter-chips mt-2 flex flex-wrap justify-center gap-2.5">
-              {CODE_STARTER_PROMPTS.map((prompt) => (
+          {starting && <div className="crane-empty-hero">
+            <h1 className="crane-empty-title" title={title}>{title === "新线程" ? "想做什么改动？" : title}</h1>
+            <div className="crane-starter-chips" role="group" aria-label="填入开发指令">
+              {CODE_STARTER_PROMPTS.map(({ prompt, Icon }) => (
                 <button
                   key={prompt}
                   type="button"
                   className="crane-starter-chip"
                   onClick={() => onPickStarter?.(prompt)}
                 >
-                  {prompt}
+                  <Icon aria-hidden />{prompt}
                 </button>
               ))}
             </div>

@@ -5,9 +5,10 @@
 import type React from "react";
 import { useAppStore, type UIMode } from "../store/app-store.ts";
 import { paletteKeys } from "../lib/shortcut-catalog.ts";
+import { openProjectTrash } from "../features/sidebar/project-recovery.ts";
 import { openCreateFlow } from "./UnifiedShell.tsx";
 import { openLocalImport } from "../features/onboarding/first-run.ts";
-import { CircleUserRound, Columns3, CraneBot, CraneQuill, Gauge, Import, Keyboard, PanelLeftClose, PanelRight, Puzzle, Settings } from "./Icons.tsx";
+import { ArchiveRestore, CircleUserRound, Columns3, CraneBot, CraneQuill, Gauge, Import, Keyboard, PanelLeftClose, PanelRight, Puzzle, Settings } from "./Icons.tsx";
 
 interface PaletteAction {
   id: string;
@@ -35,7 +36,8 @@ export function paletteActions(mode: UIMode): PaletteAction[] {
       : { id: "act-bot-pool", title: "打开 Bot 算力舱", keywords: "quota usage account pool compute 账号 号池", keys: paletteKeys("Ctrl+U"), icon: CircleUserRound, run: () => store().setModal("botPoolOpen", true) },
     { id: "act-import-configs", title: "导入 Claude Code / Codex / CC Switch 配置", keywords: "import claude code codex cc switch ccswitch config key 导入 迁移 配置", icon: Import, run: openLocalImport },
     { id: "act-plugins", title: "打开按需插件与适配器商店", keywords: "plugin store adapter install cli 安装", icon: Puzzle, run: () => store().setModal("pluginsOpen", true) },
-    { id: "act-eval", title: "打开多模型并行评测器", keywords: "eval compare models benchmark 对比", icon: Columns3, run: () => store().setModal("evalOpen", true) },
+    { id: "act-eval", title: "打开多模型并行评测器", keywords: "eval compare models benchmark 对比 并行工作台 worktree 分工 parallel", icon: Columns3, run: () => store().setModal("evalOpen", true) },
+    { id: "act-trash", title: "项目回收区", keywords: "恢复项目 已删除项目 找回 回收站 还原 project trash restore recover deleted", icon: ArchiveRestore, run: openProjectTrash },
     { id: "act-sidebar", title: "显示或隐藏侧栏", keywords: "sidebar toggle left panel", keys: paletteKeys("Ctrl+B"), icon: PanelLeftClose, run: () => store().toggleSidebar() },
     { id: "act-wb", title: "切换右侧工作台抽屉", keywords: "workbench drawer right panel toggle", keys: paletteKeys("Ctrl+I"), icon: PanelRight, run: () => store().toggleWorkbench() },
     { id: "act-settings", title: "打开系统设置", keywords: "settings preferences options config 配置", keys: paletteKeys("Ctrl+,"), icon: Settings, run: () => store().setModal("settingsOpen", true) },

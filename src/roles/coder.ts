@@ -44,6 +44,9 @@ export function classifyCheck(command: string): CheckRun["slot"] | null {
   if (/\b(tsc|pyright|mypy|vue-tsc|go vet)\b|npm run (typecheck|types)\b/.test(c)) return "types";
   if (/\b(eslint|ruff|flake8|pylint|golangci-lint|biome|stylelint)\b|npm run lint\b|cargo clippy/.test(c)) return "lint";
   if (/\b(pytest|jest|vitest|mocha|go test|cargo test)\b|node (--[\w-]+ )*--test\b|npm (run )?test\b|pnpm test\b|yarn test\b/.test(c)) return "tests";
+  // Node preloads often use --flag=value. Keep this case a whole, direct invocation:
+  // no command wrappers or shell suffixes whose exit code could hide a failed test.
+  if (/^node(?: --(?:import|require|conditions)=[\w@./:-]+)+ --test(?: (?!-)[\w@./-]+)*$/.test(c)) return "tests";
   // LV-C01: a test file run directly (`node calc.test.js`, `bun calc.test.ts`, `npx tsx a.spec.ts`) and bun / deno runners — only at the
   // start of a command segment, so `echo node a.test.js` or `cat a.test.js` is not a run.
   if (DIRECT_TEST_RUN.test(c)) return "tests";

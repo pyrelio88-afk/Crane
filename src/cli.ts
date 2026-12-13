@@ -14,6 +14,7 @@ import "./qr.js"; // classic script: defines globalThis.CraneQR for CLI pairing 
 import { PRESETS } from "./providers/presets.ts";
 import { parseSince } from "./usage.ts";
 import { installCrashGuard } from "./crash-guard.ts";
+import { inspectArchive } from "./archive-inspect.ts";
 import { roomsCommand } from "./rooms-cli.ts";
 import { creationPurpose } from "./pool-purpose.ts";
 
@@ -54,6 +55,7 @@ async function main() {
   crane audit [verify|tail [n]]       check the tamper-evident audit log (approvals, modes, permissions, MCP)
   crane rooms rollback-migration      undo the 群聊 → 项目 migration (stop Crane first); later starts no longer migrate
   crane rooms migrate                 file the rooms under projects again (lifts the rollback's off mark)
+  crane inspect-archive <reference>   review one local legacy archive excerpt offline (macOS/Linux owner terminal)
   crane rooms migration-status        what was migrated and whether the startup migration is off
   crane presets                       built-in provider presets ("preset": "deepseek" in an account)
   crane init                          create ~/.crane with example roles
@@ -63,6 +65,7 @@ Home: ${home}   (override with CRANE_HOME)`);
   }
 
   // Before Crane is constructed: its startup would migrate again. The lease refuses while a server or chat is running.
+  if (cmd === "inspect-archive") return inspectArchive(home, args.slice(1));
   if (cmd === "rooms") return roomsCommand(home, args[1]);
 
   if (cmd === "serve" || cmd === "chat") process.once("exit", acquireHomeLease(home));

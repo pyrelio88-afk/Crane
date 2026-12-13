@@ -3,7 +3,7 @@
 import React from "react";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSidebar, type BotInput, type CodeThreadInput, type RoomInput } from "../features/sidebar/model.ts";
 import { useSidebarSources, type SourceActions } from "../features/sidebar/sources.ts";
@@ -224,7 +224,9 @@ describe("S-1 行菜单：「延后」与「删除…」沿用旧 Code 列表的
 
   it("「删除…」 reaches the old list's own confirm dialog through DELETE_SESSION_EVENT (running sessions never)", async () => {
     const onDelete = vi.fn(async () => {});
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ prs: [] })));
+    const receipt = { roleId: "c", sessionId: "x", revision: "b".repeat(64) };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => Response.json(url.endsWith("/sessions/x/removal")
+      ? init?.method === "DELETE" ? { ...receipt, ok: true } : { ...receipt, title: "可删的会话", updated: NOW } : { prs: [] })));
     render(<ProjectSidebar projects={[]} roles={[{ id: "c", name: "码匠" }]} activeThreadKey={null} hasClosedThreads={false}
       onSelectThread={() => {}} onCloseThread={() => {}} onRestoreClosedThread={() => {}} onTogglePin={() => {}} onSnoozeThread={() => {}}
       onCreateThread={async () => {}} onProjectCreated={() => {}} onRunScript={() => {}} onDeleteThread={onDelete}
@@ -236,6 +238,7 @@ describe("S-1 行菜单：「延后」与「删除…」沿用旧 Code 列表的
     expect(screen.queryByTestId("thread-delete-confirm")).toBeNull();
     act(() => { window.dispatchEvent(new CustomEvent(navSlots.DELETE_SESSION_EVENT, { detail: { key: "c/x" } })); });
     expect(screen.getByTestId("thread-delete-confirm")).toHaveTextContent("确定删除「可删的会话」吗？");
+    await waitFor(() => expect(screen.getByRole("button", { name: "删除" })).toBeEnabled());
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "删除" })); });
     expect(onDelete).toHaveBeenCalledWith("c/x");
     vi.unstubAllGlobals();

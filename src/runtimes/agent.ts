@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import type { ToolCall } from "../types.ts";
 import { driftScore } from "../roles/drift.ts";
 import { writerGate } from "../roles/research.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { stopGate, classifyCheck, exitOf, shouldRetryFix, testOnlyChange, segmentExits, gateRetryText, type CheckRun } from "../roles/coder.ts";
 import { spillOutput, compactOutput, estimateMessages, estimateTokens, estimateTools } from "../context.ts";
 import { VideoStudio } from "../video.ts";
 
 const videoStudio = new VideoStudio();
-import type { Runtime } from "./index.ts";
+import type { RunInput, Runtime } from "./index.ts";
 import { extractToolReason, injectToolReason, systemPrompt, toolContext } from "./index.ts";
 
 /**
@@ -29,6 +29,7 @@ export const agentRuntime: Runtime = async (input) => {
   // shell checks seen this turn (lint / types / tests) and the finish-gate attempts, for roles with gate: "coder"
   const checkRuns: CheckRun[] = [], gateErrors: string[] = [], changedFiles = new Set<string>();
   let testOnlyWarned = false;
+  let readmeInputs: string | undefined;
   const failedIds = new Set<string>(); let claimsFailed = false;   // writer gate inputs
   let previousFingerprint: string | undefined;
   let streak = 0;
@@ -116,7 +117,9 @@ export const agentRuntime: Runtime = async (input) => {
       }
       if (role.gate === "coder") {
         const problems = stopGate(checkRuns);
-        pruneInapplicableCoderSlots(problems, role.workspace, changedFiles);
+        const readmeChecked = Boolean(readmeInputs && readmeInputs === readmeStamp(role.workspace) &&
+          !system.includes("## Project instructions (") && onlyReadmeTest(input, checkRuns));
+        pruneInapplicableCoderSlots(problems, role.workspace, changedFiles, readmeChecked);
         const needCoderGate = changedFiles.size > 0 || checkRuns.some((r) => r.exitCode !== 0);
         const next = shouldRetryFix([...gateErrors, problems.join("；")]);
         if (needCoderGate && problems.length && next.retry) {
@@ -210,6 +213,8 @@ export const agentRuntime: Runtime = async (input) => {
       await input.beforeTool?.(call, effectiveTool);
       if (signal?.aborted) throw abortError();
       if (isUntrustedExternalTool(call.name, tool)) externalInputTainted = true;
+      if (role.gate === "coder" && !tool.mcp && call.name === "bash" && call.args.command === "npm test" &&
+          changedFiles.size === 1 && changedFiles.has("README.md")) readmeInputs = readmeStamp(role.workspace);
       const out = await tool.run(call.args, toolContext(role, memory, signal, input.outDir, {
         callId: call.id, session: input.hooks, skills: input.skills, ego: input.ego, delegate: input.delegateTask, askRole: input.askRole,
         ...(input.memoryOrigin ? { memoryOrigin: input.memoryOrigin } : {}),
@@ -240,7 +245,38 @@ function canonicalJson(value: unknown): string {
     : v);
 }
 
-function pruneInapplicableCoderSlots(problems: string[], workspace: string | undefined, changedFiles: Set<string>): void {
+// Only for a README edit followed by npm test. Reject aliases if the document or
+// package changed while checking it. No workspace scan, cross-turn cache or file contents.
+function readmeStamp(workspace?: string): string | undefined {
+  if (!workspace) return;
+  try {
+    const files = ["README.md", "package.json"].map(name => lstatSync(join(workspace, name), { bigint: true }));
+    if (files.some(f => !f.isFile() || f.nlink !== 1n || (f.mode & 0o111n))) return;
+    return files.map(f => [f.dev, f.ino, f.size, f.mtimeNs, f.ctimeNs].join(":")).join("/");
+  } catch { return; }
+}
+
+// Never infer a low-impact task from the filename alone. Unknown actions, explicit
+// check requests and interrupted turns keep the original gate.
+function onlyReadmeTest(input: RunInput, runs: CheckRun[]): boolean {
+  if (input.pendingCalls?.length || runs.length !== 1 || runs[0].slot !== "tests" ||
+      runs[0].exitCode !== 0 || runs[0].command !== "npm test") return false;
+  const turn = input.context.d?.log?.currentTurn?.();
+  if (!turn?.length) return false;
+  const requests = turn.filter(e => e.type === "user");
+  if (requests.length !== 1 || !/README/i.test(requests[0].text) ||
+      /lint|types?|tsc|check|review|\bci\b|build|release|deploy|\ball\b|检查|类型|全量|全部|审查|构建|发布|部署|验收|门禁/i.test(requests[0].text)) return false;
+  let commands = 0;
+  for (const e of turn) {
+    if (e.type === "tool_result" && !e.ok) return false;
+    if (e.type !== "tool_call") continue;
+    if (e.call.name === "bash" && e.call.args.command === "npm test") commands++;
+    else if (!["edit_file", "read_file", "list_dir", "grep"].includes(e.call.name)) return false;
+  }
+  return commands === 1;
+}
+
+function pruneInapplicableCoderSlots(problems: string[], workspace: string | undefined, changedFiles: Set<string>, readmeChecked: boolean): void {
   if (!workspace || !problems.length) return;
   let scripts: Record<string, string> = {};
   const pkgPath = join(workspace, "package.json");
@@ -250,8 +286,14 @@ function pruneInapplicableCoderSlots(problems: string[], workspace: string | und
       if (pj?.scripts && typeof pj.scripts === "object") scripts = pj.scripts;
     } catch {}
   }
+  const aggregate = ["check", "review", "ci"].filter((name) => scripts[name]);
+  const hasAggregateSetup = aggregate.length > 0 && (
+    aggregate.some((name) => scripts[name] !== "npm test" || scripts["pre" + name] || scripts["post" + name]) ||
+    !readmeChecked || typeof scripts.test !== "string" || !/^node --test(?: (?!-)[\w@./-]+)*$/.test(scripts.test) ||
+    scripts.pretest || scripts.posttest
+  );
   const hasLintSetup =
-    Boolean(scripts.lint || scripts.check || scripts.review || scripts.ci) ||
+    Boolean(scripts.lint || hasAggregateSetup) ||
     [
       "eslint.config.js",
       "eslint.config.mjs",
@@ -269,7 +311,7 @@ function pruneInapplicableCoderSlots(problems: string[], workspace: string | und
 
   const touchedTsOrTyped = [...changedFiles].some((f) => /\.(tsx?|py|go|rs)$/i.test(f));
   const hasTypesSetup =
-    Boolean(scripts.typecheck || scripts.types || scripts.check || scripts.review || scripts.ci) ||
+    Boolean(scripts.typecheck || scripts.types || hasAggregateSetup) ||
     touchedTsOrTyped ||
     ["tsconfig.json", "pyrightconfig.json", "mypy.ini", "go.mod", "Cargo.toml"].some((f) => existsSync(join(workspace, f)));
 

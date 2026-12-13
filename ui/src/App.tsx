@@ -12,6 +12,7 @@ import { normalizeSearchHit } from "./lib/navigation.ts";
 import { selectedKindOf } from "./lib/nav-slots.ts";
 import { paneShortcutFor } from "./lib/pane-shortcuts.ts";
 import { isShortcutSheetKey } from "./lib/shortcut-catalog.ts";
+import { receiveBotRun, resetBotRuns } from "./modes/bot/bot-running.ts";
 import { publishRoomActivity } from "./modes/bot/room-activity.ts";
 import { FirstRunGuide } from "./features/onboarding/FirstRunGuide.tsx";
 
@@ -36,6 +37,7 @@ const EvaluationRunnerModal = lazy(() =>
 const CommandPaletteModal = lazy(() =>
   import("./components/FlowDownKit.tsx").then((m) => ({ default: m.CommandPaletteModal })),
 );
+const ProjectTrashDialog = lazy(() => import("./features/sidebar/ProjectTrashDialog.tsx"));
 const SettingsModal = lazy(() =>
   import("./components/FlowDownKit.tsx").then((m) => ({ default: m.SettingsModal })),
 );
@@ -78,6 +80,8 @@ declare global {
 }
 
 export function App() {
+  const [drawerFeedback, setDrawerFeedback] = useState<HTMLDivElement | null>(null);
+  const [startArea, setStartArea] = useState<HTMLDivElement | null>(null);
   const paired = useAppStore((s) => s.paired);
   const setPaired = useAppStore((s) => s.setPaired);
   // RB2: there is no mode switch. `mode` is derived from the selected object (openConversation sets it)
@@ -234,6 +238,7 @@ export function App() {
         if (["ready", "turn_state", "turn_queue_updated", "turn_runtime_updated", "thread_updated", "projects_updated", "worktrees_updated", "handoff.compacted", "bots_updated"].includes(ev.type)) {
           useAppStore.getState().requestWorkspaceRefresh();
         }
+        if (ev.type === "bots_updated" || ev.type === "ready") receiveBotRun(ev);
         if (ev.type === "room_activity") publishRoomActivity(ev);
         if (ev.type === "ready") {
           if (seenReady) readAll();
@@ -254,6 +259,7 @@ export function App() {
     );
     return () => {
       disconnect();
+      resetBotRuns();
       for (const request of requests.values()) request.abort();
     };
   }, [paired, applySettings, setApprovals, setInstances, setQuotas, setSseStatus]);
@@ -319,7 +325,7 @@ export function App() {
 
   if (checkingAuth) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg)] text-xs text-[var(--fg-2)]">
+      <div className="flex h-full w-full items-center justify-center bg-[var(--bg)] text-xs text-[var(--fg-2)]">
         正在初始化工作台…
       </div>
     );
@@ -330,9 +336,11 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
-      <TopBar sseStatus={sseStatus} />
-      <ToastStack />
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--fg)]">
+      <TopBar sseStatus={sseStatus}>
+        <FirstRunGuide host={mode === "code" ? startArea : null} />
+      </TopBar>
+      <ToastStack drawerHost={drawerFeedback} />
       <Suspense
         fallback={
           <div className="flex flex-1 items-center justify-center text-xs text-[var(--fg-3)]">
@@ -340,16 +348,16 @@ export function App() {
           </div>
         }
       >
-        <UnifiedShell>
+        <UnifiedShell drawerFeedback={setDrawerFeedback}>
           {/* Both object kinds stay mounted: their lists live in the shell column. The selected object's
               stage draws the main area and right panel; the Code stage is kept (inert) so a thread's
               scroll, draft, stream and terminal survive selecting a Bot and coming back. */}
           <div data-mode-stage="code" data-selected-kind="thread" inert={mode !== "code"}
-            className={`${mode === "code" ? "crane-stage-enter flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden`}>
-            <AgentModeWorkspace />
+            className={`${mode === "code" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden`}>
+            <AgentModeWorkspace startAreaRef={setStartArea} />
           </div>
           <div data-mode-stage="bot" data-selected-kind={selectedKindOf(botTarget) === "room" ? "room" : "bot"} inert={mode !== "bot"}
-            className={`${mode === "bot" ? "crane-stage-enter flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden`}>
+            className={`${mode === "bot" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 overflow-hidden`}>
             <BotModeWorkspace active={mode === "bot"} />
           </div>
         </UnifiedShell>
@@ -365,8 +373,8 @@ export function App() {
           if (target) useAppStore.getState().openConversation(target);
         }} />
       </DeferredModal>
+      <DeferredModal modal="projectTrashOpen"><ProjectTrashDialog /></DeferredModal>
       <DeferredModal modal="settingsOpen"><SettingsModal /></DeferredModal>
-      <FirstRunGuide />
     </div>
   );
 }

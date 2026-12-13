@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/Button.tsx";
-import { Archive, Clock3 } from "../../components/Icons.tsx";
+import { Archive, ArchiveRestore, Clock3 } from "../../components/Icons.tsx";
 import { DEFAULT_FILTER, ENV_LABEL, STATUS_LABEL, type SessionFilter } from "./filter.ts";
+import { openProjectTrash } from "./project-recovery.ts";
 import { showCodeView } from "./code-view.ts";
 
 /*
@@ -40,6 +41,9 @@ export function FilterFields({ filter, onChange, onDone, views }: {
       options={[["all", "全部"], ["local", ENV_LABEL.local], ["worktree", ENV_LABEL.worktree], ["cloud", "云端", "Crane 目前没有云端环境"]]} />
     {views && <div className="crane-sb-filter-views">
       <button type="button" className="crane-sr-fopt" onClick={() => open("archived")}><Archive aria-hidden />已归档</button>
+      <button type="button" className="crane-sr-fopt" aria-haspopup="dialog" onClick={() => { onDone(); openProjectTrash(); }}>
+        <ArchiveRestore aria-hidden />项目回收区
+      </button>
       {views.snoozed && <button type="button" className="crane-sr-fopt" onClick={() => open("snoozed")}><Clock3 aria-hidden />延后</button>}
     </div>}
     <div className="crane-sr-popover-foot">

@@ -11,6 +11,7 @@ use gtk::{gio, glib, pango};
 
 use crate::chunk::chunks;
 use crate::markup;
+use crate::glyph::{self, Glyph};
 
 /// One row of the list: a whole message, or one chunk of a long one.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +19,7 @@ pub struct Row {
     pub class: &'static str,
     /// Header line; only the first chunk of a message has one.
     pub head: Option<String>,
+    pub mark: Option<Glyph>,
     pub text: String,
     pub markup: bool,
     /// What AT-SPI reads for this row.
@@ -26,6 +28,11 @@ pub struct Row {
 
 /// The display rows of one timeline item.
 pub fn rows_of(it: &Item) -> Vec<Row> {
+    let (result, status) = match it.ok {
+        Some(true) => (Glyph::Success, "成功"),
+        Some(false) => (Glyph::Failure, "失败"),
+        None => (Glyph::Waiting, "等待结果"),
+    };
     let (class, who) = match it.kind {
         Kind::User => ("crane-user", "你".to_string()),
         Kind::Assistant => ("crane-assistant", match (&it.meta, it.streaming) {
@@ -33,11 +40,13 @@ pub fn rows_of(it: &Item) -> Vec<Row> {
             (Some(m), _) => format!("Crane · {m}"),
             _ => "Crane".to_string(),
         }),
-        Kind::Tool => ("crane-tool", format!("工具 · {}{}", it.text, match it.ok { Some(true) => " ✓", Some(false) => " ✗", None => " …" })),
+        Kind::Tool => ("crane-tool", format!("工具 · {}", it.text)),
         Kind::Approval => ("crane-approval", "审批".to_string()),
         Kind::Error => ("crane-error", "错误".to_string()),
         Kind::Notice => ("crane-notice", "提示".to_string()),
     };
+    let mark = matches!(it.kind, Kind::Tool).then_some(result);
+    let spoken = if mark.is_some() { format!("{who}，{status}") } else { who.clone() };
     let text = match it.kind {
         Kind::Tool => [it.meta.as_deref(), it.detail.as_deref()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
         Kind::Approval => [Some(it.text.as_str()), it.detail.as_deref()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
@@ -51,7 +60,8 @@ pub fn rows_of(it: &Item) -> Vec<Row> {
         rows.push(Row {
             class,
             head: (k == 0).then(|| who.clone()),
-            label: if k == 0 { format!("{who}：{preview}") } else { preview },
+            mark: mark.filter(|_| k == 0),
+            label: if k == 0 { format!("{spoken}：{preview}") } else { preview },
             markup,
             text: t,
         });
@@ -135,8 +145,14 @@ pub fn factory() -> gtk::SignalListItemFactory {
         body.set_selectable(true);
         body.set_hexpand(true);
         body.add_css_class("crane-body");
-        root.append(&head);
-        root.append(&body);
+        // RowLayout overlays direct children. Give it one column so tool and body cannot overlap.
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.append(&glyph::canvas(16));
+        line.append(&head);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        column.append(&line);
+        column.append(&body);
+        root.append(&column);
         root.set_layout_manager(Some(glib::Object::new::<crate::rowwrap::RowLayout>()));
         item.set_child(Some(&root));
     });
@@ -144,8 +160,11 @@ pub fn factory() -> gtk::SignalListItemFactory {
         let Some(item) = obj.downcast_ref::<gtk::ListItem>() else { return };
         let (Some(root), Some(data)) = (item.child().and_downcast::<gtk::Box>(), item.item().and_downcast::<glib::BoxedAnyObject>()) else { return };
         let r = data.borrow::<Row>();
-        let head = root.first_child().and_downcast::<gtk::Label>().unwrap();
-        let body = head.next_sibling().and_downcast::<gtk::Label>().unwrap();
+        let column = root.first_child().and_downcast::<gtk::Box>().unwrap();
+        let line = column.first_child().and_downcast::<gtk::Box>().unwrap();
+        let mark = line.first_child().and_downcast::<gtk::DrawingArea>().unwrap();
+        let head = mark.next_sibling().and_downcast::<gtk::Label>().unwrap();
+        let body = line.next_sibling().and_downcast::<gtk::Label>().unwrap();
         for c in ["crane-user", "crane-assistant", "crane-tool", "crane-error", "crane-notice", "crane-approval"] {
             root.remove_css_class(c);
         }
@@ -153,7 +172,9 @@ pub fn factory() -> gtk::SignalListItemFactory {
         // a continuation chunk sits right under the previous one
         root.set_margin_top(if r.head.is_some() { 6 } else { 0 });
         root.set_margin_bottom(6);
-        head.set_visible(r.head.is_some());
+        line.set_visible(r.head.is_some());
+        mark.set_visible(r.mark.is_some());
+        if r.mark.is_some() { glyph::bind(&mark, r.mark); }
         head.set_text(r.head.as_deref().unwrap_or(""));
         if r.markup {
             body.set_markup(&markup::to_markup(&r.text));

@@ -95,7 +95,7 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchWithSession(path: string, init: RequestInit): Promise<Response> {
+async function fetchWithSession(path: string, init: RequestInit, once = false): Promise<Response> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
   const explicitAuth = headers.has("authorization");
@@ -105,7 +105,7 @@ async function fetchWithSession(path: string, init: RequestInit): Promise<Respon
   }
   const url = path.startsWith("/api/") ? path : `/api${path.startsWith("/") ? "" : "/"}${path}`;
   const res = await fetch(url, { ...init, headers });
-  if (res.status !== 401 || explicitAuth || !isLocalLoopbackHost() || init.signal?.aborted
+  if (once || res.status !== 401 || explicitAuth || !isLocalLoopbackHost() || init.signal?.aborted
       || (init.body != null && typeof init.body !== "string")) return res;
 
   // Core rejects this request before routing it, so replaying the same JSON cannot repeat a mutation.
@@ -120,8 +120,9 @@ async function fetchWithSession(path: string, init: RequestInit): Promise<Respon
   return fetch(url, { ...init, headers: retryHeaders });
 }
 
-export async function apiFetch<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetchWithSession(path, init);
+export async function apiFetch<T = any>(path: string, init: RequestInit = {}, policy?: "once-200"): Promise<T> {
+  const once = policy === "once-200";
+  const res = await fetchWithSession(path, once ? { ...init, cache: "no-store", redirect: "error" } : init, once);
   const text = await res.text();
   let data: any = null;
   try {
@@ -129,7 +130,7 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   } catch {
     data = text;
   }
-  if (!res.ok) {
+  if (!res.ok || (once && res.status !== 200)) {
     throw new ApiError(res.status, data?.error || `HTTP ${res.status}`, data);
   }
   return data as T;
