@@ -91,11 +91,14 @@
 
 /* Filter entry beside the search box: the popover spans the column head instead of hanging off the small button. */
 .crane-shell-head { position: relative; }
-/* Keep search and its clear action operable even at the saved 160px minimum. */
+/* Reserve 96px for search, 52px for padding and 80px for both actions and gaps. */
 .crane-shell-nav { container: crane-sidebar / inline-size; }
-@container crane-sidebar (max-width: 245px) {
+@container crane-sidebar (width < 228px) {
   .crane-shell-head { flex-wrap: wrap; justify-content: flex-end; }
-  .crane-shell-search { flex: 1 0 100%; padding-inline: var(--cr-sp-1); gap: var(--cr-sp-1); }
+  .crane-shell-search { flex: 1 0 100%; }
+}
+@container crane-sidebar (max-width: 245px) {
+  .crane-shell-search { padding-inline: var(--cr-sp-1); gap: var(--cr-sp-1); }
   .crane-shell-search > svg { display: none; }
   .crane-shell-search .crane-row-action { min-width: 24px; min-height: 24px; }
 }
@@ -136,6 +139,13 @@
 .crane-shell-section[hidden] { display: none; }
 /* No divider lines anywhere in the column: the bottom entry is set off by space only. */
 .crane-shell .crane-shell-foot { border-top: 0; margin-top: 0; }
+
+/* Short drawers: reclaim blank space above the fixed feedback dock, not hit area. */
+@media (max-height: 640px) {
+  .crane-shell-nav[aria-modal="true"] .crane-shell-section-head { margin-top: 0; }
+  .crane-shell-nav[aria-modal="true"] .crane-sb-body:empty { padding-block: 0; }
+  .crane-shell-nav[aria-modal="true"] .crane-sb-project + .crane-sb-project { margin-block-start: var(--cr-sp-1); }
+}
 
 /* iter-1203: the one 「云栖台」（算力舱 + Bot 库） entry under 群聊 — a row like any other (same box, lead slot and title column), its
    button opens the two pools; the Bot list's library actions (import, archived Bots) sit at its right end, always shown. */

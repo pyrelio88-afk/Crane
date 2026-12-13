@@ -266,7 +266,12 @@ describe("R17.6 Bot left pane", () => {
     expect(within(group).queryByText("正在回复…")).toBeNull();
     expect(within(group).getByText("设计稿已更新")).toBeInTheDocument();
     expect(group.querySelector('.crane-bl-dot[data-attention="running"]')).not.toBeNull();
-    expect(group.querySelector('.crane-avatar[data-thinking="true"]')).not.toBeNull();
+    // The turn owns the animation. The roster names the busy Bot and keeps its small avatar still.
+    const busy = within(group).getByRole("button", { name: /Muse.*进行中/ });
+    expect(within(busy).getByRole("img", { name: "进行中" })).toHaveAttribute("data-attention", "running");
+    const face = busy.querySelector(".crane-avatar");
+    expect(face).toHaveAttribute("data-motion", "none");
+    expect(face).toHaveAttribute("data-thinking", "false");
     expect(screen.queryByRole("region", { name: "群聊" })).toBeNull();
     expect(screen.queryByText(/首屏方案定了/)).toBeNull();
     expect(screen.queryByRole("searchbox", { name: "搜索 Bot" })).toBeNull();

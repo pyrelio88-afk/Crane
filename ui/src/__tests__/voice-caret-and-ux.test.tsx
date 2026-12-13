@@ -10,10 +10,14 @@ import type { BotItem, RoomItem } from "../lib/types/bot.ts";
 
 class MockSpeechRecognition {
   static instances: MockSpeechRecognition[] = [];
+  static available = vi.fn(async () => "available");
+  static install = vi.fn(async () => true);
+  private local = false;
+  get processLocally() { return this.local; }
+  set processLocally(value: boolean) { this.local = value; }
   continuous = false;
   interimResults = false;
   lang = "";
-  onstart: (() => void) | null = null;
   onaudiostart: (() => void) | null = null;
   onspeechstart: (() => void) | null = null;
   onresult: ((event: any) => void) | null = null;
@@ -39,8 +43,8 @@ class MockSpeechRecognition {
     this.aborted = true;
   }
 
-  emitStart() {
-    this.onstart?.();
+  emitAudioStart() {
+    this.onaudiostart?.();
   }
 
   emitResult(results: Array<{ transcript: string; isFinal: boolean }>, resultIndex = 0) {
@@ -65,10 +69,51 @@ function VoiceHarness({ onCommit }: { onCommit: (s: string) => void }) {
       <span data-testid="spark">{String(voice.sparkActive)}</span>
       <button type="button" onClick={voice.start}>start</button>
       <button type="button" onClick={voice.stop}>stop</button>
+      <button type="button" onClick={voice.insert}>insert</button>
       <button type="button" onClick={voice.cancel}>cancel</button>
       <button type="button" onClick={voice.dismiss}>dismiss</button>
     </div>
   );
+}
+
+// Checking on-device support and opening the mic require separate gestures.
+async function startHarness() {
+  const count = MockSpeechRecognition.instances.length;
+  const start = screen.getByText("start");
+  await act(async () => { fireEvent.click(start); });
+  expect(screen.getByTestId("state")).toHaveTextContent("ready");
+  expect(MockSpeechRecognition.instances).toHaveLength(count);
+  fireEvent.click(start);
+  const rec = MockSpeechRecognition.instances[count];
+  expect(rec.processLocally).toBe(true);
+  expect(rec.started).toBe(true);
+  return rec;
+}
+
+async function startDictation() {
+  const count = MockSpeechRecognition.instances.length;
+  fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
+  const start = await screen.findByRole("button", { name: "开始听写" });
+  expect(MockSpeechRecognition.instances).toHaveLength(count);
+  fireEvent.click(start);
+  const rec = MockSpeechRecognition.instances[count];
+  expect(rec.processLocally).toBe(true);
+  expect(rec.started).toBe(true);
+  act(() => rec.emitAudioStart());
+  return rec;
+}
+
+function confirmDictation(rec: MockSpeechRecognition, input: HTMLTextAreaElement, transcript: string) {
+  const before = input.value;
+  act(() => rec.emitResult([{ transcript, isFinal: true }]));
+  expect(input.value).toBe(before);
+  fireEvent.click(screen.getByRole("button", { name: "停止听写" }));
+  expect(rec.stopped).toBe(true);
+  act(() => rec.onend?.());
+  expect(screen.getByText(transcript)).toBeInTheDocument();
+  expect(input.value).toBe(before);
+  fireEvent.click(screen.getByRole("button", { name: "插入草稿" }));
+  expect(screen.queryByRole("dialog", { name: "本机听写" })).toBeNull();
 }
 
 function stubBaseFetch() {
@@ -88,6 +133,9 @@ function stubBaseFetch() {
 
 beforeEach(() => {
   MockSpeechRecognition.instances = [];
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("SpeechRecognition", undefined);
+  vi.stubGlobal("webkitSpeechRecognition", undefined);
 });
 
 afterEach(() => {
@@ -96,8 +144,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  delete (window as any).SpeechRecognition;
-  delete (window as any).webkitSpeechRecognition;
 });
 
 describe("useVoiceCaret state machine", () => {
@@ -115,21 +161,19 @@ describe("useVoiceCaret state machine", () => {
     expect(screen.getByTestId("state").textContent).toBe("idle");
   });
 
-  it("drives waking -> listening -> interim/final commit + spark -> thinking -> settling -> idle", () => {
+  it("waits for confirmation after the final result and inserts the preview only once", async () => {
     vi.useFakeTimers();
-    (window as any).SpeechRecognition = MockSpeechRecognition;
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
     const onCommit = vi.fn();
     render(<VoiceHarness onCommit={onCommit} />);
     expect(screen.getByTestId("supported").textContent).toBe("true");
 
-    fireEvent.click(screen.getByText("start"));
+    const rec = await startHarness();
     expect(screen.getByTestId("state").textContent).toBe("waking");
-    const rec = MockSpeechRecognition.instances[0];
-    expect(rec.started).toBe(true);
     expect(rec.continuous).toBe(true);
     expect(rec.interimResults).toBe(true);
 
-    act(() => rec.emitStart());
+    act(() => rec.emitAudioStart());
     expect(screen.getByTestId("state").textContent).toBe("listening");
 
     act(() => rec.emitResult([{ transcript: "正在", isFinal: false }]));
@@ -137,138 +181,127 @@ describe("useVoiceCaret state machine", () => {
     expect(Number(screen.getByTestId("level").textContent)).toBeGreaterThan(0);
 
     act(() => rec.emitResult([{ transcript: "正在整理代码", isFinal: true }]));
-    expect(onCommit).toHaveBeenCalledWith("正在整理代码");
-    expect(screen.getByTestId("interim").textContent).toBe("");
-    expect(screen.getByTestId("spark").textContent).toBe("true");
-
-    act(() => { vi.advanceTimersByTime(520); });
+    expect(screen.getByTestId("interim").textContent).toBe("正在整理代码");
     expect(screen.getByTestId("spark").textContent).toBe("false");
+    fireEvent.click(screen.getByText("insert"));
+    expect(onCommit).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("stop"));
     expect(screen.getByTestId("state").textContent).toBe("thinking");
     expect(rec.stopped).toBe(true);
-
-    act(() => { vi.advanceTimersByTime(160); });
-    expect(screen.getByTestId("state").textContent).toBe("settling");
-
-    act(() => { vi.advanceTimersByTime(240); });
+    act(() => rec.onend?.());
+    expect(screen.getByTestId("state").textContent).toBe("preview");
+    expect(screen.getByTestId("spark").textContent).toBe("true");
+    act(() => { vi.advanceTimersByTime(3200); });
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("insert"));
+    fireEvent.click(screen.getByText("insert"));
+    expect(onCommit.mock.calls).toEqual([["正在整理代码"]]);
+    expect(screen.getByTestId("interim").textContent).toBe("");
+    expect(screen.getByTestId("spark").textContent).toBe("false");
     expect(screen.getByTestId("state").textContent).toBe("idle");
   });
 
-  it("auto-converges on 2400ms silence after speech and commits remaining interim", () => {
+  it("stops after 2400ms silence and previews an unfinished segment if onend never arrives", async () => {
     vi.useFakeTimers();
-    (window as any).webkitSpeechRecognition = MockSpeechRecognition;
+    vi.stubGlobal("webkitSpeechRecognition", MockSpeechRecognition);
     const onCommit = vi.fn();
     render(<VoiceHarness onCommit={onCommit} />);
 
-    fireEvent.click(screen.getByText("start"));
-    const rec = MockSpeechRecognition.instances[0];
-    act(() => rec.emitStart());
+    const rec = await startHarness();
+    act(() => rec.emitAudioStart());
     act(() => rec.emitResult([{ transcript: "自动收口片段", isFinal: false }]));
 
-    act(() => { vi.advanceTimersByTime(2400); });
+    act(() => { vi.advanceTimersByTime(2399); });
+    expect(rec.stopped).toBe(false);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(rec.stopped).toBe(true);
     expect(screen.getByTestId("state").textContent).toBe("thinking");
 
-    act(() => { vi.advanceTimersByTime(160); });
-    expect(onCommit).toHaveBeenCalledWith("自动收口片段");
-    expect(screen.getByTestId("state").textContent).toBe("settling");
-
-    act(() => { vi.advanceTimersByTime(240); });
+    act(() => { vi.advanceTimersByTime(1800); });
+    expect(screen.getByTestId("state").textContent).toBe("partial");
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("insert"));
+    expect(onCommit.mock.calls).toEqual([["自动收口片段"]]);
     expect(screen.getByTestId("state").textContent).toBe("idle");
   });
 
-  it("transitions to nothing-heard after 3600ms with no speech and resets after 3200ms", () => {
+  it("measures 3600ms of silence from audio start, not the request for permission, then resets after 3200ms", async () => {
     vi.useFakeTimers();
-    (window as any).SpeechRecognition = MockSpeechRecognition;
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
     render(<VoiceHarness onCommit={vi.fn()} />);
 
-    fireEvent.click(screen.getByText("start"));
+    const rec = await startHarness();
+    act(() => { vi.advanceTimersByTime(3600); });
+    expect(screen.getByTestId("state").textContent).toBe("waking");
+    act(() => rec.emitAudioStart());
     act(() => { vi.advanceTimersByTime(3600); });
     expect(screen.getByTestId("state").textContent).toBe("nothing-heard");
+    expect(rec.aborted).toBe(true);
 
     act(() => { vi.advanceTimersByTime(3200); });
     expect(screen.getByTestId("state").textContent).toBe("idle");
   });
 
-  it("maps SpeechRecognition errors accurately and supports dismiss", () => {
+  it("distinguishes microphone permission, service policy and recognition errors and supports dismiss", async () => {
     vi.useFakeTimers();
-    (window as any).SpeechRecognition = MockSpeechRecognition;
-    render(<VoiceHarness onCommit={vi.fn()} />);
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
+    const onCommit = vi.fn();
+    render(<VoiceHarness onCommit={onCommit} />);
 
-    const triggerAndCheck = (code: string, expected: string) => {
-      fireEvent.click(screen.getByText("start"));
-      const rec = MockSpeechRecognition.instances.at(-1)!;
+    const triggerAndCheck = async (code: string, expected: string) => {
+      const rec = await startHarness();
       act(() => rec.emitError(code));
       expect(screen.getByTestId("state").textContent).toBe(expected);
+      expect(rec.aborted).toBe(true);
       fireEvent.click(screen.getByText("dismiss"));
       expect(screen.getByTestId("state").textContent).toBe("idle");
     };
 
-    triggerAndCheck("not-allowed", "mic-blocked");
-    triggerAndCheck("service-not-allowed", "mic-blocked");
-    triggerAndCheck("audio-capture", "mic-lost");
-    triggerAndCheck("aborted", "mic-lost");
-    triggerAndCheck("network", "mic-lost");
-    triggerAndCheck("no-speech", "nothing-heard");
+    await triggerAndCheck("not-allowed", "mic-blocked");
+    await triggerAndCheck("service-not-allowed", "service-blocked");
+    await triggerAndCheck("audio-capture", "mic-lost");
+    await triggerAndCheck("aborted", "recognition-error");
+    await triggerAndCheck("network", "recognition-error");
+    await triggerAndCheck("language-not-supported", "unavailable");
+    await triggerAndCheck("no-speech", "nothing-heard");
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("discards interim on cancel and cleans up recognition, MediaStream, AudioContext and RAF on unmount", async () => {
-    (window as any).SpeechRecognition = MockSpeechRecognition;
-    const trackStop = vi.fn();
-    const ctxClose = vi.fn().mockResolvedValue(undefined);
-    const getByteTimeDomainData = vi.fn((arr: Uint8Array) => {
-      arr.fill(190);
-    });
-    const rafCancel = vi.fn();
-    let rafCalled = false;
-    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
-      if (!rafCalled) {
-        rafCalled = true;
-        queueMicrotask(() => cb(16));
-      }
-      return 42;
-    }));
-    vi.stubGlobal("cancelAnimationFrame", rafCancel);
-    vi.stubGlobal("AudioContext", class {
-      state = "running";
-      createMediaStreamSource = () => ({ connect: vi.fn() });
-      createAnalyser = () => ({ fftSize: 256, frequencyBinCount: 16, getByteTimeDomainData });
-      close = ctxClose;
-      resume = vi.fn().mockResolvedValue(undefined);
-    });
-    const prevMediaDevices = navigator.mediaDevices;
-    Object.defineProperty(navigator, "mediaDevices", {
-      configurable: true,
-      value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: trackStop }] }) },
-    });
-
+  it("discards interim on cancel and releases the recognizer on unmount without opening a second audio stream", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
+    const getUserMedia = vi.fn();
+    const audioContext = vi.fn();
+    vi.stubGlobal("navigator", { language: "zh-CN", mediaDevices: { getUserMedia } });
+    vi.stubGlobal("AudioContext", audioContext);
     const onCommit = vi.fn();
     const { unmount } = render(<VoiceHarness onCommit={onCommit} />);
 
-    try {
-      fireEvent.click(screen.getByText("start"));
-      await waitFor(() => expect(getByteTimeDomainData).toHaveBeenCalled());
-      const rec = MockSpeechRecognition.instances[0];
-      act(() => rec.emitResult([{ transcript: "取消前文本", isFinal: false }]));
-      expect(screen.getByTestId("interim").textContent).toBe("取消前文本");
+    const rec = await startHarness();
+    act(() => rec.emitResult([{ transcript: "取消前文本", isFinal: false }]));
+    expect(screen.getByTestId("interim").textContent).toBe("取消前文本");
 
-      fireEvent.click(screen.getByText("cancel"));
-      expect(screen.getByTestId("state").textContent).toBe("idle");
-      expect(screen.getByTestId("interim").textContent).toBe("");
-      expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("cancel"));
+    expect(screen.getByTestId("state").textContent).toBe("idle");
+    expect(screen.getByTestId("interim").textContent).toBe("");
+    expect(rec.aborted).toBe(true);
 
-      rafCalled = false;
-      fireEvent.click(screen.getByText("start"));
-      await waitFor(() => expect(trackStop).toHaveBeenCalledTimes(1));
-      unmount();
-
-      expect(MockSpeechRecognition.instances.at(-1)?.aborted).toBe(true);
-      expect(trackStop).toHaveBeenCalledTimes(2);
-      expect(ctxClose).toHaveBeenCalled();
-      expect(rafCancel).toHaveBeenCalledWith(42);
-    } finally {
-      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: prevMediaDevices });
+    const next = await startHarness();
+    act(() => next.emitAudioStart());
+    unmount();
+    for (const instance of [rec, next]) {
+      expect(instance.aborted).toBe(true);
+      expect(instance.onresult).toBeNull();
+      expect(instance.onend).toBeNull();
+      expect(instance.onerror).toBeNull();
+      expect(instance.onaudiostart).toBeNull();
+      expect(instance.onspeechstart).toBeNull();
     }
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(audioContext).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it("joins CJK and ASCII segments cleanly via appendVoiceSegment", () => {
@@ -280,9 +313,9 @@ describe("useVoiceCaret state machine", () => {
 });
 
 describe("Code mode UX & VoiceCaret integration", () => {
-  it("renders VoiceCaretButton in UnifiedComposer, appends transcript, cancels with Esc, and shows hints", () => {
+  it("previews dictation in UnifiedComposer, inserts on confirmation and discards a second run with Esc", async () => {
     stubBaseFetch();
-    (window as any).SpeechRecognition = MockSpeechRecognition;
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
     const { container } = render(
       <UnifiedComposer
         thread={{ key: "coder/s1", roleId: "coder", sessionId: "s1", title: "T1", updated: 1, running: false }}
@@ -305,24 +338,26 @@ describe("Code mode UX & VoiceCaret integration", () => {
     expect(micBtn).toHaveAttribute("data-voice-state", "idle");
     expect(micBtn).toHaveAttribute("aria-pressed", "false");
 
-    fireEvent.click(micBtn);
-    const rec = MockSpeechRecognition.instances[0];
-    act(() => rec.emitStart());
-
+    const rec = await startDictation();
+    expect(micBtn).toHaveAttribute("aria-pressed", "true");
     const caret = container.querySelector(".crane-voice-caret");
     expect(caret).not.toBeNull();
     expect(caret?.querySelectorAll(".crane-voice-bar")).toHaveLength(5);
-    expect(caret?.querySelector(".crane-voice-spark")).not.toBeNull();
     expect(caret?.querySelector(".crane-voice-interim")).not.toBeNull();
-    expect(caret?.querySelector(".crane-voice-cancel")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "取消语音输入" })).toBeInTheDocument();
 
-    act(() => rec.emitResult([{ transcript: "新增语音功能", isFinal: true }]));
+    confirmDictation(rec, textarea, "新增语音功能");
     expect(textarea.value).toBe("新增语音功能");
     expect(document.activeElement).toBe(textarea);
 
-    act(() => rec.emitResult([{ transcript: "未提交片段", isFinal: false }]));
-    fireEvent.keyDown(window, { key: "Escape" });
+    const next = await startDictation();
+    act(() => next.emitResult([{ transcript: "未提交片段", isFinal: false }]));
+    expect(screen.getByText("未提交片段")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "本机听写" }), { key: "Escape" });
+    expect(next.aborted).toBe(true);
     expect(container.querySelector(".crane-voice-caret")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "本机听写" })).toBeNull();
+    expect(document.activeElement).toBe(micBtn);
     expect(textarea.value).toBe("新增语音功能");
   });
 
@@ -412,7 +447,7 @@ describe("BotStage & RoomStage UX & VoiceCaret integration", () => {
 
   it("renders stationary Bot hero button, context-aware starter chips, voice caret, and reply copy in BotStage", async () => {
     stubBaseFetch();
-    (window as any).SpeechRecognition = MockSpeechRecognition;
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
 
@@ -443,12 +478,7 @@ describe("BotStage & RoomStage UX & VoiceCaret integration", () => {
 
     // Voice input appends to BotStage composer
     fireEvent.change(botInput, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
-    const rec = MockSpeechRecognition.instances[0];
-    act(() => {
-      rec.emitStart();
-      rec.emitResult([{ transcript: "查看最新日志", isFinal: true }]);
-    });
+    confirmDictation(await startDictation(), botInput, "查看最新日志");
     expect(botInput.value).toBe("查看最新日志");
     expect(document.activeElement).toBe(botInput);
 
@@ -474,7 +504,7 @@ describe("BotStage & RoomStage UX & VoiceCaret integration", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("这是完整的 Bot 回复"));
   });
 
-  it("renders compact VoiceCaretButton in RoomStage, preserves labels, and shows accessible status on unsupported", () => {
+  it("renders compact VoiceCaretButton in RoomStage, preserves labels, and shows accessible status on unsupported", async () => {
     stubBaseFetch();
     const { container } = render(
       <RoomStage
@@ -505,13 +535,8 @@ describe("BotStage & RoomStage UX & VoiceCaret integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭语音提示" }));
     expect(container.querySelector(".crane-voice-status")).toBeNull();
 
-    (window as any).SpeechRecognition = MockSpeechRecognition;
-    fireEvent.click(voiceBtn);
-    const rec = MockSpeechRecognition.instances[0];
-    act(() => {
-      rec.emitStart();
-      rec.emitResult([{ transcript: "同步群聊结论", isFinal: true }]);
-    });
+    vi.stubGlobal("SpeechRecognition", MockSpeechRecognition);
+    confirmDictation(await startDictation(), roomInput, "同步群聊结论");
     expect(roomInput.value).toBe("同步群聊结论");
     expect(document.activeElement).toBe(roomInput);
   });

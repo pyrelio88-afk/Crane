@@ -90,8 +90,6 @@
 .crane-thread-scroll .crane-starter-chip > svg {
   flex: none;
   color: var(--cr-accent);
-  width: 18px;
-  height: 18px;
 }
 .crane-thread-scroll .crane-transcript .crane-starter-chip:is(:hover, :focus-visible) {
   background: var(--cr-accent-soft) !important;
@@ -159,7 +157,7 @@
 .crane-branchbar .crane-branchbar-btn:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) {
   background: var(--cr-accent-soft) !important;
 }
-.crane-branchbar .crane-branchbar-btn > svg { flex: none; width: 14px; height: 14px; }
+.crane-branchbar .crane-branchbar-btn > svg { flex: none; }
 
 /* When the split button collapses the disclosure still needs to name its action. */
 .crane-gitactions-label { display: none; }
@@ -176,7 +174,6 @@
     font-size: var(--cr-fs-2);
   }
   .crane-thread-toolbar .crane-gitactions-label { display: inline; }
-  .crane-thread-toolbar .crane-gitactions-caret > svg { width: 14px; height: 14px; }
   .crane-thread-toolbar .crane-gitactions-caret:is(:hover, [aria-expanded="true"]) { background: var(--cr-accent-soft); }
 }
 

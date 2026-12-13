@@ -22,7 +22,7 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
     private let approvalLabel = UILabel()
     private let allowButton = UIButton(type: .system)
     private let denyButton = UIButton(type: .system)
-    private var approvalHeight: NSLayoutConstraint!
+    private lazy var approvalHeight = approvalBar.heightAnchor.constraint(equalToConstant: 0)
     private var shownApproval: PendingApproval?
     let clock = FrameClock()
     var keepClockRunning = false
@@ -114,8 +114,7 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
             sendButton.centerYAnchor.constraint(equalTo: composer.centerYAnchor),
             sendButton.widthAnchor.constraint(equalToConstant: 52),
         ])
-        approvalHeight = approvalBar.heightAnchor.constraint(equalToConstant: 0)
-        approvalHeight.isActive = true
+        approvalsChanged()
     }
 
     override func viewDidLayoutSubviews() {
@@ -238,6 +237,8 @@ final class ConversationViewController: UIViewController, UITableViewDataSource,
     // MARK: approvals
 
     func approvalsChanged() {
+        // On iPhone the first refresh arrives on the sidebar, before this view is pushed.
+        guard isViewLoaded else { return }
         let pending = state.map { model.approvals(for: $0.path) } ?? []
         shownApproval = pending.first
         if let a = shownApproval {

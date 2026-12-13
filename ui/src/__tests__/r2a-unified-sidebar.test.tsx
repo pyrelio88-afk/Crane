@@ -176,6 +176,24 @@ describe("UnifiedSidebar", () => {
     expect(screen.getAllByLabelText("已置顶")).toHaveLength(2);
   });
 
+  it("announces activity only on the running Bot or derived session and clears it on completion", () => {
+    render(<Host />);
+    const bot = screen.getByRole("button", { name: /^Synthetic Dot/ });
+    const session = screen.getByRole("button", { name: /^整理需求/ });
+    const source = useSidebarSources.getState().bot!;
+    session.focus();
+    for (const running of [["dot"], ["dot::sub-1"], []]) {
+      act(() => useSidebarSources.setState({ bot: { ...source, running } }));
+      for (const [row, key] of [[bot, "dot"], [session, "dot::sub-1"]] as const) {
+        const busy = running.includes(key);
+        expect(row.querySelectorAll('[data-attention="running"]')).toHaveLength(busy ? 1 : 0);
+        if (busy) expect(row).toHaveAccessibleName(/进行中/);
+        else expect(row).not.toHaveAccessibleName(/进行中/);
+      }
+      expect(session).toHaveFocus();
+    }
+  });
+
   it("opens the chosen conversation through the store (a derived Bot session keeps its session id)", () => {
     const open = vi.spyOn(useAppStore.getState(), "openConversation");
     render(<Host />);
