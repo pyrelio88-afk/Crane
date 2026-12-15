@@ -6,9 +6,11 @@ import { launchBrowser, startCore } from "./harness.mjs";
 
 test("长项目：缩放后确认键可见；手动滚回说明时不盲删；仍可明确删除和恢复", async (t) => {
   const core = await startCore();
-  t.after(() => core.stop());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); } finally { await core.stop(); }
+  });
+  browser = await launchBrowser();
   const wide = { width: 1440, height: 900 };
   const page = await browser.newPage({ viewport: wide, reducedMotion: "reduce" });
   const id = "reflow", primaryRepo = join(core.userHome, id), name = "长中文项目" + "Super123".repeat(17);

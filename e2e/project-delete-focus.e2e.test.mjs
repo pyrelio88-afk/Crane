@@ -6,9 +6,11 @@ import { launchBrowser, startCore } from "./harness.mjs";
 
 test("删除项目：双击后焦点随进度进入错误提示，重新统计后仍需明确确认", async (t) => {
   const core = await startCore();
-  t.after(() => core.stop());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); } finally { await core.stop(); }
+  });
+  browser = await launchBrowser();
   const page = await browser.newPage({ reducedMotion: "reduce" });
   const id = "focus-test", primaryRepo = join(core.userHome, id);
   mkdirSync(primaryRepo);
