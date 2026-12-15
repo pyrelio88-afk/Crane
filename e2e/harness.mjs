@@ -1,6 +1,6 @@
 // 端到端测试的公共设施：在临时 CRANE_HOME 里启动打包后的 Core（core-dist/cli.mjs），用本机回环会话拿令牌，
 // 用 Playwright 无头 Chromium 打开真实 UI。Key 一律是合成占位值，测试产物（截图、指标）写到 E2E_OUT。
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -59,11 +59,36 @@ export async function startCore({ home = mkdtempSync(join(tmpdir(), "crane-e2e-h
     try { return JSON.parse(text); } catch { return text; }
   };
   const stop = async () => {
-    if (child.exitCode === null) {
-      child.kill("SIGTERM");
-      await new Promise((r) => { const t = setTimeout(() => { child.kill("SIGKILL"); r(); }, 5000); child.once("exit", () => { clearTimeout(t); r(); }); });
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise((r) => child.once("close", r));
+      const wait = (ms) => new Promise((r) => {
+        const t = setTimeout(r, ms);
+        closed.then(() => { clearTimeout(t); r(); });
+      });
+      await fetch(`${base}/api/shutdown`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => {});
+      await wait(3000);
+      if (child.exitCode === null && child.signalCode === null) {
+        if (process.platform === "win32" && child.pid) {
+          const systemDir = join(process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows", "System32");
+          spawnSync(join(systemDir, "taskkill.exe"), ["/F", "/T", "/PID", String(child.pid)], {
+            stdio: "ignore", windowsHide: true, timeout: 5000,
+          });
+          try { child.kill(); } catch {}
+        } else {
+          try { child.kill("SIGTERM"); } catch {}
+          await wait(1500);
+          if (child.exitCode === null && child.signalCode === null) {
+            try { child.kill("SIGKILL"); } catch {}
+          }
+        }
+        await wait(2000);
+      }
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   };
   return { base, home, userHome, token, api, pid: child.pid, listenMs, startedAt, log: () => log, stop };
 }

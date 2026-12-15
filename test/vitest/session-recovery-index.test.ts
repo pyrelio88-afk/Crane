@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Crane } from "../../src/engine.ts";
@@ -13,7 +14,7 @@ const homes: string[] = [];
 const instances: Crane[] = [];
 afterEach(async () => {
   for (const crane of instances.splice(0).reverse()) await crane.close();
-  for (const home of homes.splice(0)) rmSync(home, { force: true, maxRetries: 5, recursive: true });
+  for (const home of homes.splice(0)) await rm(home, { force: true, maxRetries: 5, retryDelay: 50, recursive: true });
 });
 
 const header = { id: 1, ts: 1, turn: 0, type: "session_start", v: 2, roleId: "r" };
@@ -30,8 +31,9 @@ function fixture(size = RECOVERY_INDEX_THRESHOLD, roleOverrides = {}) {
     instances.push(core);
     return core;
   };
-  const seed = start();
-  const path = (sid: string) => seed.agent("r").memory.sessionPath(sid);
+  const sessionsDir = join(dirs.home, "roles", "r", "sessions");
+  mkdirSync(sessionsDir, { recursive: true });
+  const path = (sid: string) => join(sessionsDir, `${sid}.jsonl`);
   for (let i = 0; i < size; i++) writeFileSync(path(`s${i}`), jsonl(header, prompt, done));
   return { start, path, index: join(dirs.home, "state", "session-recovery-index.json") };
 }
@@ -228,19 +230,29 @@ it("skips indexing logs larger than 16 MiB while still recovering and listing th
   });
 });
 
-it("caps indexed entries at 4096 sessions without dropping overflow sessions", () => {
+it("caps indexed entries at 4096 sessions without dropping overflow sessions", async () => {
   const total = 4098;
-  const { start, index } = fixture(total);
+  const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const { start, path, index } = fixture(0);
+  const record = jsonl(header, prompt, done);
+  for (let i = 0; i < total; i++) {
+    writeFileSync(path(`s${i}`), record);
+    if (i > 0 && i % 256 === 0) await yieldLoop();
+  }
+  await yieldLoop();
   const cold = start();
   expect(cold.recover()).toEqual([]);
+  await yieldLoop();
   const envelope = JSON.parse(readFileSync(index, "utf8"));
   const entries = JSON.parse(envelope.payload) as unknown[];
   expect(entries).toHaveLength(4096);
   expect(loaded(cold)).toBe(2);
   expect(cold.sessions("r")).toHaveLength(total);
 
+  await yieldLoop();
   const warm = start();
   expect(warm.recover()).toEqual([]);
+  await yieldLoop();
   expect(loaded(warm)).toBe(2);
   expect(warm.sessions("r")).toHaveLength(total);
 }, 60_000);

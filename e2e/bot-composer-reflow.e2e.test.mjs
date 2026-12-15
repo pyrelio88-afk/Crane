@@ -4,11 +4,13 @@ import { launchBrowser, startCore } from "./harness.mjs";
 
 test("Bot 长草稿从宽屏缩至横向短屏，顶栏、输入和发送仍可同时操作", async (t) => {
   const core = await startCore({ env: { PATH: "", CRANE_NO_TERMINAL: "1" } });
-  t.after(() => core.stop());
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); } finally { await core.stop(); }
+  });
   const name = "小鹤" + "LongUnbrokenName".repeat(3);
   await core.api("/api/bots", { method: "POST", body: JSON.stringify({ name, transport: "native" }) });
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", serviceWorkers: "block" });
   await page.route("**/*", (route) => new URL(route.request().url()).origin === core.base ? route.continue() : route.abort());
   const button = (name) => page.getByRole("button", { name, exact: true });

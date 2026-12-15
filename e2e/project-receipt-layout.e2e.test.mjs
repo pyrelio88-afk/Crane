@@ -8,9 +8,11 @@ import { launchBrowser, startCore } from "./harness.mjs";
 // actual hit targets, including the draft that kept focus during the late reply.
 test("删除甲项目后，恢复入口和甲会话的发送失败提示不遮挡乙会话的编辑与发送", async (t) => {
   const core = await startCore();
-  t.after(() => core.stop());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); } finally { await core.stop(); }
+  });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   const api = (path, data, method = "POST") => core.api("/api/" + path, { method, body: JSON.stringify(data) });
   const threads = new Map();

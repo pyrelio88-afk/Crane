@@ -6,9 +6,11 @@ import { launchBrowser, startCore } from "./harness.mjs";
 
 test("窄窗口临时限制侧栏：搜索仍可用，未改变宽度的操作不覆盖已保存的偏好", async (t) => {
   const core = await startCore();
-  t.after(() => core.stop());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); } finally { await core.stop(); }
+  });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1440, height: 640 }, reducedMotion: "reduce" });
   const primaryRepo = join(core.userHome, "wide-project");
   mkdirSync(primaryRepo);

@@ -3236,7 +3236,7 @@ export class Crane {
         const key = this.key(roleId, sid);
         const alreadyLoaded = this.logs.has(key);
         const path = agent.memory.sessionPath(sid);
-        if (index && !alreadyLoaded && index.verify(key, path, recoveryFileStamp(path))) continue;
+        if (index && !alreadyLoaded && index.hasCandidate(key) && index.verify(key, path, recoveryFileStamp(path))) continue;
         const log = this.trySession(roleId, sid, Boolean(index && !alreadyLoaded));
         if (!log) continue; // corrupt file: left untouched, listed as corrupt, never blocks startup
         const summary = log.verifiedSettledSummary();

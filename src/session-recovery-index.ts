@@ -42,6 +42,11 @@ export function recoveryFileStamp(path: string): RecoveryFileStamp | undefined {
   } catch { /* A non-indexable log still uses the regular reader. */ }
 }
 
+export function recoveryFdStampId(fd: number): string | undefined {
+  try { return stampIdFromStat(fstatSync(fd, { bigint: true })); }
+  catch { return undefined; }
+}
+
 export const recoveryDigest = (source: string | Buffer) => createHash("sha256").update(source).digest("hex");
 
 export function isRecoveryTurnStatus(status: unknown): status is TurnStatus {
@@ -99,6 +104,8 @@ export class SessionRecoveryIndex {
     }
     return offset === size ? buf.subarray(0, size) : undefined;
   }
+
+  hasCandidate(key: string): boolean { return this.previous.has(key); }
 
   verify(key: string, path: string, stamp?: RecoveryFileStamp): boolean {
     const entry = this.previous.get(key);

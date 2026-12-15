@@ -10,7 +10,7 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, ftruncateSync, openSy
 import type { Message, Risk, Rule, ToolCall, Usage } from "./types.ts";
 import type { Mode, TodoItem, TurnStatus } from "./types/session.ts";
 import { redactDeep } from "./security/redact.ts";
-import { isRecoveryTurnStatus, recoveryDigest, recoveryFileStamp, type SettledSessionSummary } from "./session-recovery-index.ts";
+import { isRecoveryTurnStatus, recoveryDigest, recoveryFdStampId, recoveryFileStamp, type SettledSessionSummary } from "./session-recovery-index.ts";
 
 /** Persisted session updates. */
 export type SessionUpdate =
@@ -125,11 +125,11 @@ export class SessionLog {
     // Corruption is reported as SessionCorruptError (status 409) so callers can isolate one bad file
     // without taking down startup, lists or search. Bytes on disk are never modified in that case.
     const stamp = indexSettled ? recoveryFileStamp(this.path) : undefined;
-    let original: Buffer;
-    let fd: number | undefined;
+    let original: Buffer, fdStampId: string | undefined, fd: number | undefined;
     try {
       fd = openSync(this.path, "r");
       original = readFileSync(fd);
+      if (stamp) fdStampId = recoveryFdStampId(fd);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
@@ -185,8 +185,7 @@ export class SessionLog {
     const endsWithJsonObjectLf = original.at(-1) === 10 &&
       (original.at(-2) === 125 || (original.at(-2) === 13 && original.at(-3) === 125));
     if (last?.type === "done" && isRecoveryTurnStatus(last.status) && stamp &&
-        original.length === stamp.size && endsWithJsonObjectLf &&
-        recoveryFileStamp(this.path)?.id === stamp.id) {
+        original.length === stamp.size && endsWithJsonObjectLf && repairAt === undefined && fdStampId === stamp.id) {
       this.settledSummary = {
         metadata: {
           stamp: stamp.id,

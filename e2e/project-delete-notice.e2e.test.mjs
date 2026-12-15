@@ -6,9 +6,11 @@ import { launchBrowser, startCore } from "./harness.mjs";
 
 test("连续操作：上次删除的恢复入口不遮挡引导或下个项目，退出侧栏后仍可恢复", async (t) => {
   const core = await startCore();
-  t.after(() => core.stop());
-  const browser = await launchBrowser();
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => {
+    try { await browser?.close(); } finally { await core.stop(); }
+  });
+  browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   const post = (path, data) => core.api("/api/" + path, { method: "POST", body: JSON.stringify(data) });
   const name = "春运线路运力与旅客出行安排及车站指导工作小组年度复核记录第十二版";
